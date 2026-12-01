@@ -39,3 +39,13 @@ mobile/android/app/release/
 
 # ---- 压测报告：归档用，不入库（体积大且含本机路径/时间戳）----
 reports/
+
+# ---- iOS 壳工程：只保留源码，构建与本地配置不入库 ----
+mobile/ios/build/
+mobile/ios/DerivedData/
+mobile/ios/*.xcworkspace/xcuserdata/
+mobile/ios/*.xcodeproj/xcuserdata/
+mobile/ios/*.xcodeproj/project.xcworkspace/xcuserdata/
+mobile/ios/Pods/
+*.xcuserstate
+.DS_Store
