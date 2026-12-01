@@ -185,6 +185,9 @@ function renderLogin() {
           '<div class="field"><label>密码 <i>*</i></label><input id="rw" type="password" placeholder="至少 6 位"></div>' +
           '<button class="btn primary" id="regBtn">开通试用（14 天）</button>') +
       '<div class="tip">' + (tab === 'login' ? '忘记密码请联系企业管理员或平台客服。' : '开通即得 1000 算力，14 天内可试用全部功能。') + '</div>' +
+      '<div style="margin-top:14px;padding-top:12px;border-top:1px dashed var(--line);text-align:center">' +
+        '<a href="/app.html" style="font-size:13px;font-weight:600;color:var(--brand)">📱 进入移动端 APP (H5) 预览台 →</a>' +
+      '</div>' +
       '</div></div>';
     document.querySelectorAll('.login-tabs button').forEach(b => b.onclick = () => { tab = b.dataset.tab; draw(); });
     if (tab === 'login') $('#loginBtn').onclick = async () => {

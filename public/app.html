@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#080b14">
+  <title>全域智营 APP · AI 直播语音中控 (H5)</title>
+  <link rel="stylesheet" href="/css/h5.css">
+</head>
+<body>
+  <button class="floating-exit-full" id="exitFullBtn" title="恢复手机壳演示视图">📱 返回手机壳预览</button>
+
+  <div class="showcase-stage">
+    <!-- PC 端侧边演示控制台（手机真机访问时自动隐藏） -->
+    <aside class="studio-deck" id="studioDeck">
+      <div class="deck-card">
+        <div class="deck-tag"><i></i>APP 形态预览 · 实时联调后端</div>
+        <h1>全域智营 · 直播语音 APP</h1>
+        <p>面向未来原生 APP（iOS / Android）的 H5 交互与业务闭环后台。已直连真实多租户 API 与 <code>/ws/live</code> 云播控指令流，所有操作与 PC 管理端实时同步。</p>
+      </div>
+
+      <div class="deck-card">
+        <div class="deck-sec-title">
+          <span>机型与视图切换</span>
+          <span id="deckAuthTag" class="pill muted">未登录</span>
+        </div>
+        <div class="deck-pills">
+          <button class="deck-pill active" data-device="iphone">iPhone 16 Pro</button>
+          <button class="deck-pill" data-device="android">Android 旗舰</button>
+          <button class="deck-pill" data-device="full">纯 H5 无边框</button>
+        </div>
+      </div>
+
+      <div class="deck-card">
+        <div class="deck-sec-title"><span>核心模块一键导览</span><span>4 大 Tab</span></div>
+        <div class="deck-grid">
+          <button class="deck-btn" data-jump="home">🏠 <b>工作台</b></button>
+          <button class="deck-btn" data-jump="live">🎙️ <b>直播中控台</b></button>
+          <button class="deck-btn" data-jump="live-cfg">🎛️ <b>8种播报模式</b></button>
+          <button class="deck-btn" data-jump="scripts">✨ <b>AI话术/合规</b></button>
+          <button class="deck-btn" data-jump="voices">🔊 <b>声音克隆库</b></button>
+          <button class="deck-btn" data-jump="keywords">⚡ <b>关键词规则</b></button>
+          <button class="deck-btn" data-jump="redeem">💳 <b>卡密兑时长</b></button>
+          <button class="deck-btn" data-jump="mine">📊 <b>场次对账单</b></button>
+        </div>
+      </div>
+
+      <div class="deck-card">
+        <div class="deck-sec-title">
+          <span>直播间互动模拟器</span>
+          <span id="deckWsTag" class="pill muted">待开播</span>
+        </div>
+        <div class="deck-grid">
+          <button class="deck-btn" data-sim="welcome">👋 观众进场</button>
+          <button class="deck-btn" data-sim="follow">➕ 观众点关注</button>
+          <button class="deck-btn" data-sim="thumb">👍 点赞互动</button>
+          <button class="deck-btn" data-sim="price">💬 公屏问价格</button>
+          <button class="deck-btn" data-sim="slow">⏳ 慢回复对齐</button>
+          <button class="deck-btn" data-sim="insert">📢 紧急插播</button>
+        </div>
+        <p style="margin-top:9px;font-size:11.5px;color:var(--ink-3)">提示：在中控台点「立即开播」后点击上方按钮，可实时观察五类互动语节流与 <code>dengdanmu</code> 段末等待对齐。</p>
+      </div>
+
+      <div class="deck-links">
+        <a class="deck-link" href="/">🖥️ 切回 PC 管理后台</a>
+        <a class="deck-link" href="/player.html" target="_blank" id="deckPlayerLink">🎧 独立云播放器</a>
+      </div>
+    </aside>
+
+    <!-- 手机硬件外框 & 原生感屏幕 -->
+    <div class="phone-shell" id="phoneShell">
+      <div class="phone-screen" id="phoneScreen">
+        <!-- 顶部系统状态栏 & 灵动岛 -->
+        <div class="status-bar">
+          <span id="statusClock">09:41</span>
+          <div class="dynamic-island" id="dynamicIsland">
+            <i class="island-dot"></i>
+            <span id="islandText">AI LivePilot</span>
+          </div>
+          <div class="status-icons">
+            <span>5G</span>
+            <span class="bat-icon"><i></i></span>
+          </div>
+        </div>
+
+        <!-- 屏幕内 Toast 宿主 -->
+        <div id="toastHost"></div>
+
+        <!-- 未登录/强制改密视图 -->
+        <div id="authRoot" class="app-viewport" style="display:none;padding-bottom:28px"></div>
+
+        <!-- 已登录主视图 -->
+        <main class="app-viewport" id="viewport" style="display:none"></main>
+
+        <!-- 底部毛玻璃 TabBar -->
+        <nav class="tabbar" id="tabbar" style="display:none">
+          <div class="tabbar-inner">
+            <button class="tab-btn active" data-tab="home">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6h-5v6H4a1 1 0 0 1-1-1v-9.5z" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>工作台</span>
+            </button>
+            <button class="tab-btn" data-tab="live">
+              <i class="tab-live-dot" id="tabLiveDot" style="display:none"></i>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>直播中控</span>
+            </button>
+            <button class="tab-btn" data-tab="studio">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 3l1.9 4.6L18.5 9l-4.6 1.9L12 15.5l-1.9-4.6L5.5 9l4.6-1.4L12 3z" stroke-linejoin="round"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15zM5 16l.7 1.6L7.3 18.3l-1.6.7L5 20.6l-.7-1.6-1.6-.7 1.6-.7L5 16z" stroke-linejoin="round"/></svg>
+              <span>话术音色</span>
+            </button>
+            <button class="tab-btn" data-tab="mine">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="8" r="4"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0" stroke-linecap="round"/></svg>
+              <span>我的</span>
+            </button>
+          </div>
+          <div class="home-indicator"></div>
+        </nav>
+
+        <!-- 屏幕内底部抽屉 Bottom Sheet -->
+        <div class="sheet-mask hidden" id="sheetMask">
+          <div class="sheet-panel" id="sheetPanel">
+            <div class="sheet-handle"></div>
+            <div class="sheet-head">
+              <h3 id="sheetTitle">详情</h3>
+              <button class="icon-btn" id="sheetCloseBtn" style="width:28px;height:28px;border-radius:8px">✕</button>
+            </div>
+            <div class="sheet-body" id="sheetBody"></div>
+            <div class="sheet-foot" id="sheetFoot" style="display:none"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/js/h5.js"></script>
+</body>
+</html>
