@@ -160,9 +160,12 @@ test('能抓到：包名与源码目录不一致', () => {
 
 test('能抓到：构建脚本里写了明文签名口令', () => {
   const { dir, cleanup } = sandbox((d) => {
+    // 锚点要选一个改签名配置时不会跟着变的：原来用的注释块已经被正式配置替换掉了
     const g = path.join(d, 'app/build.gradle');
-    fs.writeFileSync(g, fs.readFileSync(g, 'utf8')
-      .replace('// signingConfigs {', 'signingConfigs {\n        release { storePassword "hunter2" }\n    }\n    // signingConfigs {'));
+    const src = fs.readFileSync(g, 'utf8');
+    assert.ok(/buildTypes\s*\{/.test(src), '找不到 buildTypes，测试锚点失效');
+    fs.writeFileSync(g, src.replace(/buildTypes\s*\{/,
+      'signingConfigs {\n        release { storePassword "hunter2" }\n    }\n    buildTypes {'));
   });
   try {
     const r = run(dir);

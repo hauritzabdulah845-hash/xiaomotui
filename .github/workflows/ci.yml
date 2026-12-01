@@ -79,6 +79,12 @@ jobs:
       - name: 演示数据脚本可运行（不写库）
         run: node scripts/seed-demo.js --dry-run
 
+      # TTS 是「没有 key 就没法验证」的模块，所以最容易腐烂 ——
+      # 端点换了、字段改名了，配了 key 才会炸，而那时已经在客户现场。
+      # --offline 用本地假厂商把四家的协议走一遍，不需要任何 key。
+      - name: TTS 四家适配器离线自检（不需要 key）
+        run: node scripts/check-tts.js --offline
+
       # iOS 构建已降级为手动触发（要开发者账号），
       # 但「H5 ↔ 原生壳」的契约不能没人守：
       # 契约一断，壳装上了按什么都没反应，而且不报错。

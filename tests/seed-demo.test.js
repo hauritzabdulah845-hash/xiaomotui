@@ -36,6 +36,8 @@ function sandbox() {
 function runSeed(dir, extra = []) {
   return execFileSync(process.execPath, [path.join(dir, 'scripts/seed-demo.js'), ...extra], {
     cwd: dir, encoding: 'utf8', stdio: 'pipe', timeout: 60000,
+    // 沙箱里的库和 8787 上那个服务毫无关系，跳过探针（探针只能看到「端口上有本产品」）
+    env: Object.assign({}, process.env, { SEED_SKIP_PORT_PROBE: '1' }),
   });
 }
 

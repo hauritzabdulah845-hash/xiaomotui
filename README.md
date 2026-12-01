@@ -45,11 +45,17 @@ node server.js              # 或双击 start.bat
 
 打开 `http://127.0.0.1:8787`
 
-**语音链路自检**（配完 TTS key 后必跑）：
+**语音链路自检**：
 
 ```bash
-node scripts/check-tts.js --all
+node scripts/check-tts.js --offline   # 不需要 key：本地假厂商验证四家适配器（10 项）
+node scripts/check-tts.js --all       # 配完 key 后：真实合成 + 真实复刻
 ```
+
+> `--offline` 证明的是「代码与厂商协议对得上」，不证明 key 有效。
+> 没有 key 时这是唯一能确认 TTS 没腐烂的办法 ——
+> 端点写错、字段改名这类问题，配了 key 才会炸，而那时往往已经在客户现场。
+> CI 每次 push 都会跑它。
 
 退出码 0 = 全通；详见 `docs/上线自检清单.md`。
 
@@ -165,6 +171,7 @@ zhixun-livecloud/
 │   ├── 云播控WS指令流与播放器.md   # ★★★ v2.3 协议、状态机、播放器与端到端实测
 │   ├── 接口对接方案.md            # ★★★ 四种对接形态、鉴权、WS、桥接、自定义 TTS
 │   ├── 接口清单.md                # 自动生成（勿手改），CI 校验不脱节
+│   ├── Android 发版与签名.md      # ★★ 签名密钥生成/备份/Secrets/上架检查清单
 │   ├── 客户演示脚本.md            # 15 分钟演示动线
 │   └── 常见异议应答.md            # 15 条异议标准答法
 ├── tests/

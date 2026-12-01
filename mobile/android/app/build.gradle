@@ -16,15 +16,30 @@ android {
         versionName "2.4.1"
     }
 
-    /* 生产签名：把 keystore 放 ../keystore/ 并在这里引用，不要提交到仓库 */
-    // signingConfigs {
-    //     release {
-    //         storeFile file("../keystore/zhixun.jks")
-    //         storePassword System.getenv("ZX_STORE_PASSWORD")
-    //         keyAlias System.getenv("ZX_KEY_ALIAS")
-    //         keyPassword System.getenv("ZX_KEY_PASSWORD")
-    //     }
-    // }
+    /**
+     * 生产签名。
+     *
+     * 设计原则：**没有环境变量就自动跳过，绝不失败**。
+     * 原因：CI 上「还没配签名」不该堵住构建 —— 能出未签名包也比构建失败有用。
+     * 密码只从环境变量读，不写进这个文件，因为它会进 git。
+     *
+     * 四个变量：ZX_STORE_FILE / ZX_STORE_PASSWORD / ZX_KEY_ALIAS / ZX_KEY_PASSWORD
+     */
+    def signingReady = ['ZX_STORE_FILE', 'ZX_STORE_PASSWORD', 'ZX_KEY_ALIAS', 'ZX_KEY_PASSWORD']
+            .every { System.getenv(it) }
+    signingConfigs {
+        if (signingReady) {
+            release {
+                storeFile file(System.getenv('ZX_STORE_FILE'))
+                storePassword System.getenv('ZX_STORE_PASSWORD')
+                keyAlias System.getenv('ZX_KEY_ALIAS')
+                keyPassword System.getenv('ZX_KEY_PASSWORD')
+                // v1 关掉：targetSdk 24+ 不需要，留着反而增加 Janus 类风险面
+                enableV1Signing false
+                enableV2Signing true
+            }
+        }
+    }
 
     buildTypes {
         debug {
@@ -36,7 +51,7 @@ android {
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            // signingConfig signingConfigs.release
+            if (signingReady) signingConfig signingConfigs.release
         }
     }
 

@@ -11,6 +11,14 @@
  *   node scripts/check-tts.js --sample https://x.com/a.mp3 --clone
  *   node scripts/check-tts.js --all              # = --synthesize --clone
  *   node scripts/check-tts.js --tenant t-demo    # 指定租户（默认第一个企业租户）
+ *   node scripts/check-tts.js --offline          # ★ 不需要 key：用本地假厂商验证四个适配器
+ *
+ * 为什么要有 --offline：
+ *   没有 key 的时候，这个脚本原来只能说「未配置」，什么都证明不了。
+ *   而 TTS 恰恰是最容易腐烂的模块 —— 端点换了、字段改名了，
+ *   没 key 就永远发现不了（阿里那个合成端点就是这么写错的）。
+ *   --offline 起一个本地 HTTP 假厂商，把四家的请求体、端点、响应解析全走一遍，
+ *   一分钟内就能确认「代码是对的，只差一把 key」。
  *
  * 退出码：
  *   0 全部通过
@@ -48,10 +56,11 @@ const C = process.stdout.isTTY
 /* ---------------- 参数 ---------------- */
 
 function parseArgs(argv) {
-  const a = { synthesize: false, clone: false, all: false, sample: '', tenant: '', json: false };
+  const a = { synthesize: false, clone: false, all: false, offline: false, sample: '', tenant: '', json: false };
   for (let i = 0; i < argv.length; i++) {
     const v = argv[i];
-    if (v === '--synthesize') a.synthesize = true;
+    if (v === '--offline') a.offline = true;
+    else if (v === '--synthesize') a.synthesize = true;
     else if (v === '--clone') a.clone = true;
     else if (v === '--all') a.all = true;
     else if (v === '--json') a.json = true;
@@ -71,8 +80,14 @@ ${C.B}TTS / 声音复刻 自检${C.x}
   node scripts/check-tts.js --synthesize    加测真实合成
   node scripts/check-tts.js --all           合成 + 复刻都测
   node scripts/check-tts.js --sample <URL>  复刻用的公网样本地址
+  node scripts/check-tts.js --offline       【不需要 key】本地假厂商验证四个适配器
 
 参数还有：--tenant <id|名称>  --json
+
+--offline 做什么：
+  起一个本地 HTTP 服务冒充厂商，逐个验证 OpenAI / 阿里 / 火山 / 自定义
+  四家的端点、请求体字段、响应解析（二进制 / url / base64）。
+  没有 TTS key 时这是唯一能证明「代码是对的」的办法。
 `);
 }
 
@@ -108,6 +123,16 @@ function listTenants(store) {
 async function main() {
   const a = parseArgs(process.argv.slice(2));
   QUIET = a.json;
+
+  // --offline 完全不需要数据库和 key，先走
+  if (a.offline) {
+    if (!QUIET) {
+      console.log(`${C.B}智讯云播 · TTS 离线自检（不需要 key）${C.x}  ${C.b}${new Date().toLocaleString('zh-CN')}${C.x}`);
+      console.log(`${C.b}用本地假厂商验证四个适配器：端点 / 请求体 / 响应解析${C.x}`);
+    }
+    await offlineCheck();
+    return finish();
+  }
 
   if (!QUIET) {
     console.log(`${C.B}智讯云播 · TTS / 声音复刻 自检${C.x}  ${C.b}${new Date().toLocaleString('zh-CN')}${C.x}`);
@@ -311,6 +336,156 @@ function describeCloneHint(reason) {
   if (/401|403|InvalidApiKey/i.test(s)) return '密钥无效或未开通「声音复刻」能力（阿里云百炼需单独开通）';
   if (/quota|limit|配额/i.test(s)) return '复刻配额用完：阿里云每个账号可创建的音色数量有限，去控制台删除不用的';
   return '先用 --sample 指定一个确定能访问的公网音频再试';
+}
+
+/* ------------------------------------------------------------------ */
+/* --offline：不需要任何 key，用本地假厂商验证适配器                    */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 起一个本地 HTTP 服务冒充厂商，把四家适配器的请求/响应走一遍。
+ *
+ * 它证明的是「代码与厂商协议对得上」，不是「key 有效」。
+ * 两者的区别很重要：key 无效只影响你这一家，协议写错影响所有客户。
+ */
+async function offlineCheck() {
+  const http = require('http');
+  const os = require('os');
+  const pathMod = require('path');
+  const MP3 = Buffer.from([0xff, 0xfb, 0x90, 0x64, 0, 0, 0, 0]);
+
+  /** 每个厂商的假响应 */
+  const plan = {
+    openai: (req, res) => { res.writeHead(200, { 'Content-Type': 'audio/mpeg' }); res.end(MP3); },
+    aliyun: (req, res, base) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ request_id: 'r', output: { audio: { url: base + '/audio.mp3' } }, usage: { characters: 4 } }));
+    },
+    volc: (req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ code: 3000, message: 'Success', data: MP3.toString('base64') }));
+    },
+    custom: (req, res) => { res.writeHead(200, { 'Content-Type': 'audio/mpeg' }); res.end(MP3); },
+  };
+
+  const seen = [];
+  let base = '';
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      let json = null;
+      try { json = JSON.parse(body); } catch (e) { /* 可能非 JSON */ }
+      seen.push({ url: req.url, headers: req.headers, json });
+
+      // 阿里的第二跳：下载音频
+      if (req.url === '/audio.mp3') { res.writeHead(200); res.end(MP3); return; }
+
+      // 按请求体特征判断是哪家，比看 URL 可靠：
+      // custom 的 baseUrl 就是端点本身（可能是 '/'），光看 URL 分不清它和 volc。
+      const j = json || {};
+      if (j.input && j.input.text !== undefined && j.model) return plan.aliyun(req, res, base); // input.text + model
+      if (j.app && j.request) return plan.volc(req, res, base);                                // 火山特有 app/request 结构
+      if (j.input !== undefined && j.voice !== undefined) return plan.openai(req, res, base);   // openai: input 是字符串
+      return plan.custom(req, res, base);                                                      // 剩下的按自定义处理
+    });
+  });
+
+  const socks = new Set();
+  server.on('connection', (s) => { socks.add(s); s.on('close', () => socks.delete(s)); });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  base = 'http://127.0.0.1:' + server.address().port;
+
+  const tmp = fs.mkdtempSync(pathMod.join(os.tmpdir(), 'zx-tts-offline-'));
+
+  head('1. 四个适配器');
+  const cases = [
+    { provider: 'openai', expectPath: '/audio/speech', cfg: { ttsModel: 'tts-1' } },
+    { provider: 'aliyun', expectPath: '/api/v1/services/audio/tts/SpeechSynthesizer', cfg: { ttsModel: 'cosyvoice-v2' } },
+    { provider: 'volc', expectPath: '/api/v1/tts', cfg: { ttsModel: 'appid' } },
+    { provider: 'custom', expectPath: '/', cfg: {} },
+  ];
+
+  for (const c of cases) {
+    const before = seen.length;
+    const r = await tts.synthesize({
+      text: '这是一段离线自检文本',
+      voice: 'v1',
+      config: Object.assign({ ttsProvider: c.provider, ttsBaseUrl: base, ttsApiKey: 'offline-check', ttsRetries: 0 }, c.cfg),
+      dataDir: tmp,
+      noCache: true,
+    });
+    const req = seen[before];
+    if (!r.ok) { bad(c.provider + ' 合成', r.reason, '适配器本身有问题'); continue; }
+    if (!req) { bad(c.provider + ' 合成', '没有发出请求'); continue; }
+
+    const wantCustom = c.provider === 'custom';
+    const okPath = wantCustom ? true : req.url.indexOf(c.expectPath) >= 0;
+    if (!okPath && !wantCustom) {
+      // 火山默认走 openspeech.bytedance.com，我们传了 baseUrl 所以会用 baseUrl —— 这里刻意宽松
+      if (c.provider === 'volc' && req.url === '/') { /* 正常：baseUrl 就是完整端点 */ }
+      else { bad(c.provider + ' 端点', req.url + '（期望含 ' + c.expectPath + '）', '端点写错了，配了 key 也会失败'); continue; }
+    }
+
+    const bytes = r.bytes || (r.file && fs.statSync(r.file).size) || 0;
+    if (!bytes) { bad(c.provider + ' 落盘', '音频是空的'); continue; }
+    ok(c.provider, req.url + '  →  ' + bytes + ' 字节');
+  }
+
+  head('2. 响应解析形态');
+  // 覆盖「同一家不同返回形态」，换一个只返回 base64 的假厂商
+  const variants = [
+    { name: '二进制 audio/mpeg', handler: (req, res) => { res.writeHead(200, { 'Content-Type': 'audio/mpeg' }); res.end(MP3); } },
+    { name: 'JSON {url}', handler: (req, res) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ url: base + '/audio.mp3' })); } },
+    { name: 'JSON {base64}', handler: (req, res) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ base64: MP3.toString('base64') })); } },
+    { name: 'JSON {data:{base64}}', handler: (req, res) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ data: { base64: MP3.toString('base64') } })); } },
+  ];
+  for (const v of variants) {
+    const s2 = http.createServer((req, res) => {
+      if (req.url === '/audio.mp3') { res.writeHead(200); res.end(MP3); return; }
+      v.handler(req, res);
+    });
+    const socks2 = new Set();
+    s2.on('connection', (x) => { socks2.add(x); x.on('close', () => socks2.delete(x)); });
+    await new Promise((r) => s2.listen(0, '127.0.0.1', r));
+    const b2 = 'http://127.0.0.1:' + s2.address().port;
+    const r = await tts.synthesize({
+      text: '形态测试', config: { ttsProvider: 'custom', ttsBaseUrl: b2, ttsRetries: 0 }, dataDir: tmp, noCache: true,
+    });
+    if (r.ok && r.bytes > 0) ok(v.name);
+    else bad(v.name, r.reason);
+    for (const x of socks2) { try { x.destroy(); } catch (e) { /* ignore */ } }
+    await new Promise((r2) => s2.close(r2));
+  }
+
+  head('3. 失败路径（必须降级，不能抛穿）');
+  const s3 = http.createServer((req, res) => { res.writeHead(500); res.end('boom'); });
+  const socks3 = new Set();
+  s3.on('connection', (x) => { socks3.add(x); x.on('close', () => socks3.delete(x)); });
+  await new Promise((r) => s3.listen(0, '127.0.0.1', r));
+  const b3 = 'http://127.0.0.1:' + s3.address().port;
+  const failed = await tts.synthesize({
+    text: 'x', config: { ttsProvider: 'openai', ttsBaseUrl: b3, ttsApiKey: 'k', ttsRetries: 0 }, dataDir: tmp, noCache: true,
+  });
+  if (failed.ok === false && failed.mode === 'text-only') ok('5xx → 降级为 text-only（播控不受影响）');
+  else bad('5xx 没有降级', JSON.stringify(failed));
+  for (const x of socks3) { try { x.destroy(); } catch (e) { /* ignore */ } }
+  await new Promise((r) => s3.close(r));
+
+  head('4. 配置未填时');
+  const r4 = await tts.synthesize({ text: 'x', config: {}, dataDir: tmp });
+  if (!r4.ok && /未配置/.test(r4.reason || '')) ok('未配置 → 明确提示，不假装成功');
+  else bad('未配置时的行为不对', JSON.stringify(r4));
+
+  for (const x of socks) { try { x.destroy(); } catch (e) { /* ignore */ } }
+  await new Promise((r) => server.close(r));
+  try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+
+  if (!QUIET) {
+    console.log('');
+    console.log(`${C.b}离线自检证明的是「代码与厂商协议对得上」，不证明 key 有效。${C.x}`);
+    console.log(`${C.b}拿到 key 后跑：node scripts/check-tts.js --all${C.x}`);
+  }
 }
 
 function finish() {

@@ -131,6 +131,52 @@ test('buildClone: 相对路径 + publicBaseUrl 会拼成绝对 URL', async () =>
   } finally { global.fetch = orig; }
 });
 
+test('buildClone: 端点必须是 customization（不是多模态端点）', async () => {
+  /*
+   * 之前的用例把 global.fetch 整个 mock 掉了，只检查 body，
+   * 于是「请求打到哪个 URL」从来没被验证过。
+   * 而这一点恰恰会错：DashScope 有三个容易混的端点
+   *   /api/v1/services/audio/tts/customization      ← 音色管理（创建/查询/删除）
+   *   /api/v1/services/audio/tts/SpeechSynthesizer  ← 合成
+   *   /api/v1/services/aigc/multimodal-generation/generation ← 声音管理（多模态）
+   * 打错了会返回参数错误，而没配 key 时永远发现不了。
+   */
+  const captured = [];
+  const orig = global.fetch;
+  global.fetch = async (url) => {
+    captured.push(String(url));
+    return { ok: true, json: async () => ({ output: { voice_id: 'cosyvoice-v2-a-1' }, request_id: 'r' }) };
+  };
+  try {
+    await voiceClone.buildClone({
+      name: 'x', url: 'https://a.com/a.mp3',
+      settings: { ttsProvider: 'aliyun', ttsApiKey: 'sk-test' },
+    });
+    assert.equal(captured.length, 1);
+    assert.ok(captured[0].endsWith('/api/v1/services/audio/tts/customization'),
+      '音色复刻端点错了：' + captured[0]);
+    assert.ok(!captured[0].includes('multimodal-generation'),
+      '用了多模态端点做音色复刻');
+  } finally { global.fetch = orig; }
+});
+
+test('queryClone / deleteClone 也打同一个 customization 端点', async () => {
+  const captured = [];
+  const orig = global.fetch;
+  global.fetch = async (url, opt) => {
+    captured.push({ url: String(url), action: JSON.parse(opt.body).input.action });
+    return { ok: true, json: async () => ({ output: { status: 'OK' }, request_id: 'r' }) };
+  };
+  try {
+    await voiceClone.queryClone('v1', { ttsProvider: 'aliyun', ttsApiKey: 'k' });
+    await voiceClone.deleteClone('v1', { ttsProvider: 'aliyun', ttsApiKey: 'k' });
+    for (const c of captured) {
+      assert.ok(c.url.endsWith('/api/v1/services/audio/tts/customization'), '端点错了：' + c.url);
+    }
+    assert.deepEqual(captured.map((c) => c.action), ['query_voice', 'delete_voice']);
+  } finally { global.fetch = orig; }
+});
+
 test('buildClone: 服务商报错时返回失败而不是抛异常', async () => {
   const orig = global.fetch;
   global.fetch = async () => ({ ok: false, status: 401, json: async () => ({ message: 'InvalidApiKey' }) });

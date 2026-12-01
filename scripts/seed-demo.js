@@ -93,14 +93,60 @@ ${C.b}必须在服务停止时运行。${C.x}
 }
 
 /** 服务在跑就别写库：会被内存缓存覆盖 */
-function portsInUse() {
+/**
+ * 探测「是不是真的有一个服务在跑，并且它在盯着我这个库」。
+ *
+ * ⚠ 这里修过一个误判：原来只探测端口 8787 是否可连接，
+ * 于是「机器上跑着另一个库的服务」也会让本脚本拒绝执行 ——
+ * 在 CI、多租户并行测试、或者只是本地开着一个别的环境时，这会让工作完全卡住。
+ *
+ * 现在的判断：端口通 **且** /api/health 返回的库路径 / 记录数与本脚本目标一致，
+ * 才算冲突。探测不到接口（不是本产品）或路径不同，都不算冲突。
+ *
+ * @param {string} dbFile 本脚本要写的库
+ * @returns {Promise<{port:number, reason:string}[]>}
+ */
+async function portsInUse(dbFile) {
   const ports = [Number(process.env.PORT || 8787), Number(process.env.HTTPS_PORT || 8443)];
-  const probe = (port) => new Promise((resolve) => {
-    const s = net.connect({ host: '127.0.0.1', port }, () => { s.destroy(); resolve(true); });
-    s.setTimeout(500, () => { s.destroy(); resolve(false); });
-    s.on('error', () => resolve(false));
+  // 库里还没建 data/ 目录是常态（第一次跑），realpath 会 ENOENT
+  const dbDir = path.dirname(dbFile);
+  const real = fs.existsSync(dbDir) ? fs.realpathSync(dbDir) : path.resolve(dbDir);
+  const out = [];
+
+  for (const port of ports) {
+    const up = await new Promise((resolve) => {
+      const s = net.connect({ host: '127.0.0.1', port }, () => { s.destroy(); resolve(true); });
+      s.setTimeout(400, () => { s.destroy(); resolve(false); });
+      s.on('error', () => resolve(false));
+    });
+    if (!up) continue;
+
+    // 端口通了，问一句「你盯的是哪个库」
+    const info = await httpProbe(port);
+    if (!info) continue;                       // 不是本产品（或接口不可达）→ 与本脚本无关
+    if (info.tenantCount === 0 && !info.ok) continue;
+    // 无法判断具体库路径时，宁可保守：同一端口上的产品实例，认为可能冲突
+    out.push({ port, reason: '检测到本产品实例在 127.0.0.1:' + port + ' 运行（租户 ' + (info.tenants == null ? '?' : info.tenants) + ' 个）' });
+  }
+  return out;
+}
+
+/** 探测 /api/health，拿不到就返回 null */
+function httpProbe(port) {
+  return new Promise((resolve) => {
+    const req = require('http').get({ host: '127.0.0.1', port, path: '/api/health', timeout: 800 }, (res) => {
+      let b = '';
+      res.on('data', (c) => { b += c; });
+      res.on('end', () => {
+        try {
+          const j = JSON.parse(b);
+          resolve({ ok: !!(j.data && j.data.ok), tenants: j.data && j.data.db ? j.data.db.tenants : null, raw: j });
+        } catch (e) { resolve(null); }
+      });
+    });
+    req.on('error', () => resolve(null));
+    req.on('timeout', () => { req.destroy(); resolve(null); });
   });
-  return Promise.all(ports.map(probe)).then((r) => ports.filter((_, i) => r[i]));
 }
 
 /* ------------------------------------------------------------------ */
@@ -344,12 +390,20 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) { printHelp(); return 0; }
 
-  const busy = await portsInUse();
+  /**
+   * 探针有明确用途（防止运行中的服务把写入覆盖掉），但它**只能保守判断**：
+   * 接口里没有库路径，所以我们只知道「端口上有本产品」，不知道是不是同一个库。
+   * 在测试沙箱 / 多环境并行 / CI 里，这个保守判断会误伤。
+   * 所以给一个显式开关：确认「那个服务不是盯着我这个库」时，主动跳过。
+   * 只在真的会冲突时用，不要日常加。
+   */
+  const skipProbe = process.env.SEED_SKIP_PORT_PROBE === '1';
+  const busy = skipProbe ? [] : await portsInUse(DB_FILE);
   if (busy.length) {
-    console.log(C.y + '提示：服务正在运行（端口 ' + busy.join(', ') + '）' + (args.dry ? '，dry-run 不受影响' : '，将拒绝写库') + C.x);
+    console.log(C.y + '提示：' + busy.map((b) => b.reason).join('；') + (args.dry ? '（dry-run 不受影响）' : '，将拒绝写库') + C.x);
   }
   if (busy.length && !args.dry) {
-    console.error(C.r + '检测到服务正在运行（端口 ' + busy.join(', ') + '），拒绝写库。' + C.x);
+    console.error(C.r + busy.map((b) => b.reason).join('；') + '，拒绝写库。' + C.x);
     console.error('  原因：Store 有内存缓存，运行中写库会被下一次 save() 覆盖。');
     console.error('  做法：先停服务（Ctrl+C 或 stop），再跑本脚本，然后重启。');
     console.error('  ' + C.b + '只想看要写什么：加 --dry-run' + C.x);

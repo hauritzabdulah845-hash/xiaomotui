@@ -72,7 +72,7 @@ jobs:
         working-directory: mobile/android
         run: ./gradlew --no-daemon assembleRelease --stacktrace
 
-      - name: 配置签名（仅在 4 个 secret 齐全时）
+      - name: 判断能否签名
         id: signing
         env:
           KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -82,47 +82,56 @@ jobs:
         run: |
           if [ -z "$KS_B64" ] || [ -z "$KS_PASS" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASS" ]; then
             echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "::notice title=跳过签名::未配置 Android 签名 Secrets，只产出 debug 包和未签名 release 包。"
+            echo "::notice title=跳过签名::未配置 Android 签名 Secrets，只产出 debug 包和未签名 release 包。配置方式见 docs/Android 发版与签名.md"
             exit 0
           fi
           echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
           echo "ready=true" >> "$GITHUB_OUTPUT"
 
-      - name: 出正式签名包
+      # 签名走 Gradle（而不是事后 apksigner 二次签名）：
+      # 少一步、少一个中间产物，而且 AGP 会顺带做 zip 对齐和 v2/v3 签名。
+      # 密码只从环境变量进来，永远不落盘到仓库文件里。
+      - name: 构建正式签名包
         if: steps.signing.outputs.ready == 'true'
         working-directory: mobile/android
         env:
-          KS_PATH: ${{ runner.temp }}/release.jks
-          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ZX_STORE_FILE: ${{ runner.temp }}/release.jks
+          ZX_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ZX_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ZX_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon assembleRelease bundleRelease --stacktrace
+
+      - name: 验证签名确实生效
+        if: steps.signing.outputs.ready == 'true'
+        working-directory: mobile/android
         run: |
-          # 不把密码写进 build.gradle：那样会随仓库泄露。
-          # 这里用 apksigner 对已构建的未签名包二次签名，密码只在环境变量里活一次。
+          # 「构建成功」不等于「签上了」：Gradle 少一行 signingConfig 也会成功，
+          # 只是出来一个 unsigned 包。所以这里必须用 apksigner 反查证书。
           SIGTOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          APK=app/build/outputs/apk/release/app-release-unsigned.apk
-          if [ ! -f "$APK" ]; then
-            echo "::error::找不到未签名 release 包：$APK"
-            ls -R app/build/outputs/apk || true
+          APK=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
+          echo "检查：$APK"
+          "$SIGTOOLS/apksigner" verify --verbose --print-certs "$APK" | head -20
+          if "$SIGTOOLS/apksigner" verify "$APK" > /dev/null 2>&1; then
+            echo "::notice title=签名验证通过::$APK"
+          else
+            echo "::error title=签名没生效::构建出来了但 apksigner 验不过，检查 signingConfig 与 ZX_* 环境变量"
             exit 1
           fi
-          "$SIGTOOLS/apksigner" sign \
-            --ks "$KS_PATH" --ks-pass "pass:$KS_PASS" \
-            --ks-key-alias "$KEY_ALIAS" --key-pass "pass:$KEY_PASS" \
-            --out app/build/outputs/apk/release/app-release-signed.apk "$APK"
-          "$SIGTOOLS/apksigner" verify --print-certs app/build/outputs/apk/release/app-release-signed.apk
 
       - name: 收集产物
         run: |
           mkdir -p artifacts
           find mobile/android -name '*.apk' -not -path '*/intermediates/*' -exec cp {} artifacts/ \;
+          find mobile/android -name '*.aab' -not -path '*/intermediates/*' -exec cp {} artifacts/ \;
           ls -lh artifacts/ || true
 
       - name: 上传产物
         uses: actions/upload-artifact@v4
         with:
           name: android-apk-${{ github.sha }}
-          path: artifacts/*.apk
+          path: |
+            artifacts/*.apk
+            artifacts/*.aab
           if-no-files-found: error
           retention-days: 30
 
