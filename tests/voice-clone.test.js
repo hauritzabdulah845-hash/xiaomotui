@@ -185,3 +185,112 @@ test('样本规则：5–30 秒、8MB、四种以上格式', () => {
   assert.ok(s.maxBytes <= 10 * 1024 * 1024);
   assert.ok(s.formats.includes('mp3') && s.formats.includes('wav'));
 });
+
+/* ---------------- v2.4.2：volc / custom 的状态查询闭环 ---------------- */
+
+test('四家实现的 query / list / delete 映射齐全（openai 仍只做合成）', () => {
+  const Q = voiceClone._internal.QUERY_IMPL;
+  const L = voiceClone._internal.LIST_IMPL;
+  const D = voiceClone._internal.DELETE_IMPL;
+  for (const p of ['aliyun', 'volc', 'custom']) {
+    assert.strictEqual(typeof Q[p], 'function', p + ' 缺 query');
+    assert.strictEqual(typeof L[p], 'function', p + ' 缺 list');
+    assert.strictEqual(typeof D[p], 'function', p + ' 缺 delete');
+  }
+  assert.strictEqual(voiceClone.realCapable({ ttsProvider: 'openai', ttsApiKey: 'k' }), false);
+});
+
+test('volcCloneUrl: 根域名与完整 TTS 地址都收敛到同一个复刻端点', () => {
+  const f = voiceClone._internal.volcCloneUrl;
+  const expect = 'https://openspeech.bytedance.com/api/v1/mega_tts/voice_clone';
+  assert.strictEqual(f({ baseUrl: 'https://openspeech.bytedance.com', provider: 'volc' }), expect);
+  assert.strictEqual(f({ baseUrl: 'https://openspeech.bytedance.com/api/v1/tts', provider: 'volc' }), expect);
+  assert.strictEqual(f({ baseUrl: '', provider: 'volc' }), expect);
+});
+
+test('normalizeStatus: 各家状态字符串归一到三态', () => {
+  const n = voiceClone._internal.normalizeStatus;
+  const S = voiceClone.STATUS;
+  assert.strictEqual(n('OK'), S.READY);
+  assert.strictEqual(n('DEPLOYED'), S.READY);
+  assert.strictEqual(n('UNDEPLOYED'), S.FAILED);
+  assert.strictEqual(n('FAILED'), S.FAILED);
+  assert.strictEqual(n('PENDING'), S.PENDING);
+  assert.strictEqual(n(undefined), S.PENDING);
+});
+
+test('queryClone: volc 不再返回 null，能查到训练完成', async () => {
+  const orig = global.fetch;
+  const calls = [];
+  global.fetch = async (url, opt) => {
+    calls.push({ url, opt });
+    return { ok: true, json: async () => ({ output: { status: 'OK' }, request_id: 'req-v' }) };
+  };
+  try {
+    const r = await voiceClone.queryClone('vc-1', {
+      ttsProvider: 'volc', ttsApiKey: 'k', ttsBaseUrl: 'http://127.0.0.1:9099/api/v1/tts',
+    });
+    assert.ok(r, 'volc 必须返回状态对象，不能是 null');
+    assert.strictEqual(r.status, voiceClone.STATUS.READY);
+    assert.strictEqual(r.requestId, 'req-v');
+    assert.strictEqual(calls[0].url, 'http://127.0.0.1:9099/api/v1/mega_tts/voice_clone');
+    assert.strictEqual(JSON.parse(calls[0].opt.body).action, 'query_voice');
+    assert.ok(calls[0].opt.headers.Authorization.startsWith('Bearer;'));
+  } finally { global.fetch = orig; }
+});
+
+test('queryClone: custom 走 ttsBaseUrl 原址，三种状态都能归一', async () => {
+  const orig = global.fetch;
+  let status = '训练中';
+  global.fetch = async () => ({ ok: true, json: async () => ({ status }) });
+  const cfg = { ttsProvider: 'custom', ttsBaseUrl: 'http://127.0.0.1:9099/clone' };
+  try {
+    status = 'OK';
+    assert.strictEqual((await voiceClone.queryClone('v', cfg)).status, voiceClone.STATUS.READY);
+    status = 'UNDEPLOYED';
+    assert.strictEqual((await voiceClone.queryClone('v', cfg)).status, voiceClone.STATUS.FAILED);
+    status = 'RUNNING';
+    assert.strictEqual((await voiceClone.queryClone('v', cfg)).status, voiceClone.STATUS.PENDING);
+  } finally { global.fetch = orig; }
+});
+
+test('listClones / deleteClone: volc 与 custom 不再恒为空 / 恒失败', async () => {
+  const orig = global.fetch;
+  global.fetch = async (url, opt) => {
+    const action = JSON.parse(opt.body).action;
+    if (action === 'list_voice') {
+      return { ok: true, json: async () => ({ voice_list: [{ voice_id: 'v-1', status: 'OK' }] }) };
+    }
+    return { ok: true, json: async () => ({ ok: true }) };
+  };
+  try {
+    for (const cfg of [
+      { ttsProvider: 'volc', ttsApiKey: 'k', ttsBaseUrl: 'http://127.0.0.1:9099' },
+      { ttsProvider: 'custom', ttsBaseUrl: 'http://127.0.0.1:9099/clone' },
+    ]) {
+      const list = await voiceClone.listClones(cfg);
+      assert.strictEqual(list.length, 1);
+      assert.strictEqual(list[0].voiceId, 'v-1');
+      assert.strictEqual(list[0].status, voiceClone.STATUS.READY);
+      assert.strictEqual((await voiceClone.deleteClone('v-1', cfg)).ok, true);
+    }
+  } finally { global.fetch = orig; }
+});
+
+test('buildClone: volc 填完整 TTS 地址时复刻端点仍正确（不 404）', async () => {
+  const orig = global.fetch;
+  let hit = '';
+  global.fetch = async (url) => {
+    hit = url;
+    return { ok: true, json: async () => ({ voice_id: 'vc-xyz', reqid: 'r1' }) };
+  };
+  try {
+    const r = await voiceClone.buildClone({
+      name: '晓雅', url: 'https://live.example.com/api/voice/sample/a.mp3',
+      settings: { ttsProvider: 'volc', ttsApiKey: 'k', ttsBaseUrl: 'https://openspeech.bytedance.com/api/v1/tts' },
+    });
+    assert.strictEqual(r.ok, true, r.reason);
+    assert.strictEqual(r.voiceId, 'vc-xyz');
+    assert.strictEqual(hit, 'https://openspeech.bytedance.com/api/v1/mega_tts/voice_clone');
+  } finally { global.fetch = orig; }
+});

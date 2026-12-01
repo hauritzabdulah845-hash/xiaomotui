@@ -213,14 +213,26 @@ test('编解码器：只加密登记过的字段，其余原样，且不污染�
 test('编解码器：settings 是单对象（不是数组），也要能加解密', () => {
   const box = sb.createSecretBox({ envKey: crypto.randomBytes(32).toString('hex') });
   const codec = sb.makeCodec(box);
-  const s = { platformName: 'A', douyinClientSecret: 'sec-1', aiApiKey: 'sk-1' };
+  const s = { platformName: 'A', douyinClientSecret: 'sec-1', aiApiKey: 'sk-1', ttsApiKey: 'volc-key-1' };
   const enc = codec.encode('settings', s);
   assert.ok(enc.douyinClientSecret.startsWith(sb.PREFIX));
   assert.ok(enc.aiApiKey.startsWith(sb.PREFIX));
+  assert.ok(enc.ttsApiKey.startsWith(sb.PREFIX), 'ttsApiKey 也必须落密文');
   assert.equal(enc.platformName, 'A');
   const dec = codec.decode('settings', Object.assign({}, enc));
   assert.equal(dec.douyinClientSecret, 'sec-1');
   assert.equal(dec.aiApiKey, 'sk-1');
+  assert.equal(dec.ttsApiKey, 'volc-key-1');
+});
+
+test('加密白名单：ttsApiKey 已登记，老库明文值读出来不丢', () => {
+  assert.ok(sb.SECRET_FIELDS.settings.includes('ttsApiKey'));
+  const box = sb.createSecretBox({ envKey: crypto.randomBytes(32).toString('hex') });
+  const codec = sb.makeCodec(box);
+  const legacy = codec.decode('settings', { ttsApiKey: 'legacy-plain-key' });
+  assert.equal(legacy.ttsApiKey, 'legacy-plain-key');
+  const upgraded = codec.encode('settings', legacy);
+  assert.ok(upgraded.ttsApiKey.startsWith(sb.PREFIX), '下次保存自动升级为密文');
 });
 
 /* ================================================================== */

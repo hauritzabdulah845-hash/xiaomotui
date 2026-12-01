@@ -94,9 +94,16 @@ function openStore() {
     bad('数据库文件', DB_FILE + ' 不存在', '先启动一次 node server.js 让 seed 生成库');
     return null;
   }
-  const keyInfo = sb.resolveKey(DATA_DIR);
-  const box = keyInfo && keyInfo.key ? sb.createSecretBox(keyInfo.key) : null;
-  const codec = box ? sb.makeCodec(box) : null;
+  /**
+   * 与 server.js 用同一份字段加密密钥，否则读库拿到的是 enc:v1: 密文，
+   * 自检会把密文当成 API Key（本次因 mock 不校验而假通过，接真实服务商必 401）。
+   * 之前误把 DATA_DIR 字符串传给 resolveKey(opts)，结果 source:'none' / codec=null。
+   */
+  const envKey = process.env.OMNI_SECRET_KEY;
+  const keyFile = process.env.OMNI_SECRET_KEY_FILE || path.join(DATA_DIR, 'secret.key');
+  const hasKey = !!(envKey && String(envKey).trim()) || fs.existsSync(keyFile);
+  const box = hasKey ? sb.createSecretBox({ envKey, keyFile, quiet: true }) : null;
+  const codec = box && box.ready ? sb.makeCodec(box) : null;
   const store = new Store(DB_FILE, { codec });
   return store;
 }
@@ -159,13 +166,16 @@ async function main() {
   info('格式 / 超时', `${desc.format || 'mp3'} / ${desc.timeoutMs || '-'}ms`);
 
   if (!desc.configured) {
-    bad('TTS 未配置', '', 'PC 管理端 → 系统与管理 → 语音合成与音色复刻，填服务商 + API Key；或设环境变量 TTS_PROVIDER / TTS_API_KEY');
+    bad('TTS 未配置', '', 'PC 管理端 → 系统与管理 → 语音合成与音色复刻，填服务商 + API Key（配置存各租户 DB.settings，暂不支持环境变量覆盖）');
   } else {
     ok('TTS 已配置', desc.provider);
   }
 
   const keyOk = !!(settings.ttsApiKey && String(settings.ttsApiKey).trim());
-  if (desc.configured) {
+  if (/^enc:v1:/.test(String(settings.ttsApiKey || ''))) {
+    bad('API Key 未能解密', '库里是密文，但自检没拿到字段加密密钥',
+      '确认 data/secret.key 与数据库一起备份，或设置 OMNI_SECRET_KEY 环境变量');
+  } else if (desc.configured) {
     if (keyOk) ok('API Key', '已存在（长度 ' + String(settings.ttsApiKey).length + '）');
     else bad('API Key', '为空', '请重新填写并保存（掩码 ****** 表示未改，不代表有值）');
   }

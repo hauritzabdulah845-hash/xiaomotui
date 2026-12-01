@@ -484,6 +484,7 @@ async function synthesizeFor(text, opts) {
 
   const r = await tts.synthesize({
     text, voice, speed: o.speed, format: ext, config: settings,
+    dataDir: DATA_DIR, // 与 /api/live/audio 的 TTS_CACHE_DIR 同源；不传会按 cwd 写，换目录启动就 404
   });
   if (!r.ok || !r.file) return null;
   return {
