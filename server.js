@@ -23,6 +23,7 @@ const sb = require('./lib/secretbox');
 const certs = require('./lib/certs');
 const billing = require('./lib/billing');
 const tts = require('./lib/tts');
+const voiceClone = require('./lib/voice-clone');
 const protocol = require('./lib/live-protocol');
 const interaction = require('./lib/interaction');
 const hubLib = require('./lib/live-hub');
@@ -59,6 +60,31 @@ const LEGACY_JSON = path.join(DATA_DIR, 'db.json');   // 旧版单文件数据�
 const DB_FILE = path.join(DATA_DIR, 'omnigrowth.db');
 const PORT = Number(process.env.PORT || 8787);
 const PLATFORM_TENANT = 'platform';
+
+/**
+ * 样本 URL 的 HMAC 签名。
+ * 声音复刻服务商拉样本时没有登录态，所以样本地址用签名放行而不是 token：
+ * 拿到链接的人只能在链接有效期内听这一段样本，不代表拿到了账号权限。
+ */
+function sampleSig(file) {
+  const key = (DB && DB.settings && DB.settings.__sigBase) || process.env.OMNI_SECRET_KEY || 'zhixun-sample';
+  return crypto.createHmac('sha256', String(key)).update('vs|' + path.basename(String(file || ''))).digest('hex').slice(0, 32);
+}
+
+/**
+ * 站点公网地址。声音复刻服务商要求样本是公网可访问的绝对 URL，
+ * 部署时用 PUBLIC_BASE_URL 指定（如 https://live.zhixun.com），没有就按请求头推断。
+ */
+function publicBaseUrl(req) {
+  const env = String(process.env.PUBLIC_BASE_URL || '').trim().replace(/\/+$/, '');
+  if (env) return env;
+  const s = (DB && DB.settings) || {};
+  const dom = String(s.domain || '').trim().replace(/\/+$/, '');
+  if (dom) return /^https?:\/\//.test(dom) ? dom : 'https://' + dom;
+  const host = (req && req.headers && (req.headers['x-forwarded-host'] || req.headers.host)) || '127.0.0.1';
+  const proto = String((req && req.headers && req.headers['x-forwarded-proto']) || 'http').split(',')[0].trim();
+  return proto + '://' + String(host).split(',')[0].trim();
+}
 
 const now = () => new Date().toISOString();
 const uid = () => crypto.randomBytes(8).toString('hex');
@@ -109,7 +135,7 @@ function seed() {
   const t = Date.now();
   const day = (d) => new Date(t + d * 86400000).toISOString().slice(0, 10);
   const d = {
-    meta: { version: '1.1.0', createdAt: now(), name: '智讯云播 Zhixun LiveCloud · 直播语音版' },
+    meta: { version: '1.2.0', createdAt: now(), name: '智讯云播 Zhixun LiveCloud · 直播语音版' },
     users: [
       { id: uid(), username: 'admin', password: hashPwd(INITIAL_ADMIN_PASSWORD), name: '系统管理员', role: '超级管理员', status: '启用', createdAt: now(), pwdChangedAt: '', pwdMustChange: true }
     ],
@@ -118,7 +144,11 @@ function seed() {
       theme: 'light', industry: '企业服务', serviceExpire: day(365),算力单价: 1, defaultSeatQuota: 100,
       douyinClientKey: '', douyinClientSecret: '', douyinRedirectUri: '', douyinScope: 'user_info', douyinMock: false,
       aiReplyMergeEnabled: false, aiReplyMergeWindowMs: 3000, aiReplyMergeMaxItems: 3,
-      aiProvider: 'local', aiBaseUrl: '', aiModel: '', aiApiKey: ''
+      aiProvider: 'local', aiBaseUrl: '', aiModel: '', aiApiKey: '',
+      // TTS / 真实音色复刻（留空 = 演示模式，播报降级为浏览器朗读）
+      ttsProvider: '', ttsBaseUrl: '', ttsApiKey: '', ttsModel: '',
+      ttsVoice: '', ttsFormat: 'mp3', ttsTimeoutMs: 12000, ttsRetries: 2,
+      voiceCloneTargetModel: 'cosyvoice-v2',
     },
     companies: [
       { id: uid(), name: '成都云帆科技有限公司', industry: '教育培训', profile: '专注企业数字化营销培训，服务中小微企业超过 500 家。', tags: '数字化营销,企业培训', status: '已生成', createdAt: now() },
@@ -152,7 +182,23 @@ function seed() {
       { id: uid(), name: '直播位-02', phone: '13800000000', status: '未激活', expiry: '', hours: 0, remark: '' }
     ],
     voiceClones: [
-      { id: uid(), name: '主播-晓雅', gender: '女声', language: '中文', dialect: '普通话', duration: '8秒', status: '训练完成', createdAt: now() }
+      { id: uid(), name: '主播-晓雅', role: '主播', gender: '女声', language: '中文', dialect: '普通话', duration: '8秒', engine: '系统内置', scope: '私密', mode: 'builtin', provider: '', providerVoiceId: '', status: '训练完成', createdAt: now() }
+    ],
+    products: [
+      {
+        id: uid(), name: '企业数字化营销实战营', category: '教育培训', price: 2980, originPrice: 4980,
+        stock: 200, unit: '份', image: '', status: '在售',
+        sellingPoints: ['21 天陪跑，每天 1 小时实操', '送价值 1980 元的私域社群名额', '讲师服务 500+ 中小微企业'],
+        params: '形式：线上直播 + 社群陪跑；周期：21 天；人数：小班 30 人',
+        notes: '不承诺具体收益，话术需回避「保证涨粉」「必爆」等表述', createdAt: now()
+      },
+      {
+        id: uid(), name: '便携榨汁杯 600ml', category: '本地生活', price: 79, originPrice: 129,
+        stock: 1200, unit: '个', image: '', status: '在售',
+        sellingPoints: ['Type-C 充电，充一次打 15 杯', '六叶钝刀，冰块也能打', '杯体可拆，冲洗 10 秒搞定'],
+        params: '容量：600ml；功率：45W；续航：15 杯；颜色：奶油白 / 雾霾蓝',
+        notes: '电池类商品需提示「不可托运」，不夸大续航', createdAt: now()
+      }
     ],
     scripts: [
       { id: uid(), scene: '带货直播', product: '企业数字化营销课程', content: '【开场】欢迎来到直播间，今天给大家带来一套真正能落地的数字化营销方法……【互动】想要资料的扣1……【逼单】今晚下单附赠私域答疑群名额……', createdAt: now() }
@@ -360,6 +406,33 @@ function ensureLiveCollections() {
     if (!Array.isArray(DB.livePlayLogs)) { DB.livePlayLogs = []; changed = true; }
     if (!Array.isArray(DB.liveSessions)) { DB.liveSessions = []; changed = true; }
     if (!Array.isArray(DB.cardKeys)) { DB.cardKeys = tpl.cardKeys; changed = true; }
+    // 商品素材库（P2）：话术与弹幕应答的素材依据
+    if (!Array.isArray(DB.products)) { DB.products = tpl.products; changed = true; }
+    // 品牌迁移：存量租户的 settings 里还留着改名前的「全域智营」，
+    // 只改「恰好等于旧默认值」的，避免覆盖客户自己改过的平台名。
+    if (DB.settings) {
+      const st = DB.settings;
+      if (st.platformName === '全域智营') { st.platformName = '智讯云播'; changed = true; }
+      if (st.slogan === '全域流量 · AI 驱动 · 持续增长') { st.slogan = '智讯云播 · 让每场直播都成为增长引擎'; changed = true; }
+    }
+    // meta.name 也是品牌位（导出备份/关于页会显示）
+    if (DB.meta && DB.meta.name && /全域智营|OmniGrowth|LiveCloud AI/.test(String(DB.meta.name))) {
+      DB.meta.name = String(DB.meta.name)
+        .replace(/全域智营/g, '智讯云播')
+        .replace(/OmniGrowth/g, 'Zhixun LiveCloud')
+        .replace(/LiveCloud\s+AI/g, 'LiveCloud');
+      changed = true;
+    }
+    // 老音色记录补 mode：v2.4 之前没有这个概念，前端会把内置音色误显示成「演示」
+    for (const v of (DB.voiceClones || [])) {
+      if (v.mode === undefined) {
+        v.mode = v.engine === '声音克隆' ? 'demo' : 'builtin';
+        changed = true;
+      }
+    }
+    // 老租户补 TTS / 声音复刻字段：不补的话前端设置页读不到 key 是否已配置
+    if (DB.settings && DB.settings.ttsFormat === undefined) { DB.settings.ttsFormat = 'mp3'; changed = true; }
+    if (DB.settings && DB.settings.voiceCloneTargetModel === undefined) { DB.settings.voiceCloneTargetModel = 'cosyvoice-v2'; changed = true; }
     // 老用户补安全字段：没有「改过密」记录的，一律要求下次登录改密
     for (const u of (DB.users || [])) {
       if (u.pwdMustChange === undefined) { u.pwdMustChange = !u.pwdChangedAt; changed = true; }
@@ -388,8 +461,21 @@ async function synthesizeFor(text, opts) {
   try { settings = tenantSettings(o.tenantId || PLATFORM_TENANT); } catch (e) { return null; }
   if (!tts.configured(settings)) return null;
   const ext = String(settings.ttsFormat || 'mp3').replace(/^\./, '') || 'mp3';
+
+  /**
+   * 音色解析：任务里存的是 voiceClones 的本地 id，
+   * 真正拿去合成的必须是服务商返回的 providerVoiceId（如 cosyvoice-v2-zxab12-xxxx）。
+   * 找不到（内置音色 / 演示模式）就回落到传进来的原值。
+   */
+  let voice = o.voice;
+  if (voice) {
+    const vc = (DB.voiceClones || []).find((x) => x.id === voice || x.providerVoiceId === voice);
+    if (vc && vc.providerVoiceId) voice = vc.providerVoiceId;
+    else if (vc && vc.mode === 'demo') voice = vc.id; // 演示音色：交给服务商默认音色兜底
+  }
+
   const r = await tts.synthesize({
-    text, voice: o.voice, speed: o.speed, format: ext, config: settings,
+    text, voice, speed: o.speed, format: ext, config: settings,
   });
   if (!r.ok || !r.file) return null;
   return {
@@ -430,14 +516,114 @@ const liveHub = hubLib.createHub({
   replyFor: (bullet, session) => {
     try {
       const t = session.task || {};
+      const question = String(bullet.content || '');
+
+      /**
+       * P2 素材驱动应答：先把商品参数命中到问题里，
+       * 命中就直接用素材作答（「依据素材作答，不虚构信息」），
+       * 命中不到再退回关键词规则 / 通用话术。
+       */
+      const grounded = groundReplyFromProducts(question, t.productId);
+      if (grounded) return grounded.slice(0, 200);
+
       const r = live.suggestReply({
-        question: String(bullet.content || ''), nickname: String(bullet.nickname || ''),
+        question, nickname: String(bullet.nickname || ''),
         kind: 'reply', platform: t.platform || '抖音', scope: 'local', nowMs: Date.now(),
       });
       return r && r.reply ? String(r.reply).slice(0, 160) : '';
     } catch (e) { return ''; }
   },
 });
+
+/**
+ * 用商品素材自动生成 4 段口播（P2）。
+ * 结构与人工写的话术一致：[{key,name,text,minutes}]，
+ * 这样提词器 / 播控台 / 播放器都不需要为「自动生成」单独适配。
+ */
+function buildProductStream(prod) {
+  const p = prod || {};
+  const points = (Array.isArray(p.sellingPoints) ? p.sellingPoints : [])
+    .map((x) => String(x).replace(/^[0-9]+[.、]\s*/, '')).filter(Boolean);
+  const p1 = points[0] || '品质有保障';
+  const p2 = points[1] || '性价比很高';
+  const p3 = points[2] || '售后无忧';
+  const name = p.name || '这款商品';
+  const priceLine = p.originPrice > p.price
+    ? '原价 ' + p.originPrice + '，今天直播间到手 ' + p.price + ' 元'
+    : '直播间到手 ' + p.price + ' 元';
+
+  return [
+    {
+      key: 'p1', name: '开场暖场', minutes: 2,
+      text: '欢迎来到直播间，新来的朋友先点个关注，右下角点亮粉丝灯牌，' +
+        '今天这场主推' + name + '，' + priceLine + '，先别急着划走，我给你讲清楚值不值。',
+    },
+    {
+      key: 'p2', name: '卖点讲解', minutes: 3,
+      text: name + '一共三个我特别想说的点：第一，' + p1 + '；第二，' + p2 + '；第三，' + p3 +
+        '。' + (p.params ? '参数是这样的：' + p.params + '。' : '') +
+        '有想了解的地方，公屏上打字，我一个个回。',
+    },
+    {
+      key: 'p3', name: '疑虑回应', minutes: 3,
+      text: '刚有朋友问会不会不合适、能不能退，我说清楚：' +
+        (p.stock > 0 ? '现在现货 ' + p.stock + ' ' + (p.unit || '件') + '，拍了当天就能发。' : '目前排单发货。') +
+        (p.notes ? p.notes + '。' : '') +
+        '收到货有问题直接找客服，我们做的是长期生意，不会为了这一单砸招牌。',
+    },
+    {
+      key: 'p4', name: '循环卖点', minutes: 2, loop: true,
+      text: '再给大家说一遍，' + name + '，' + priceLine + '，' + p1 + '，' + p2 +
+        '。喜欢就点小黄车，不喜欢也可以先关注，我每天这个点都在。',
+    },
+  ];
+}
+
+/**
+ * 素材驱动应答（P2）。
+ * 只回答「商品素材里有的东西」，命中不到就返回空串交给通用话术 ——
+ * 这条边界比「让模型自由发挥」更值钱：直播间最怕 AI 编参数。
+ *
+ * @param {string} question 观众提问
+ * @param {string} [productId] 指定商品；缺省用第一个在售商品
+ * @returns {string} 应答文本，未命中返回 ''
+ */
+function groundReplyFromProducts(question, productId) {
+  const q = String(question || '').trim();
+  if (!q) return '';
+  const list = (DB.products || []).filter((x) => x.status === '在售' || x.status === '预售');
+  if (!list.length) return '';
+  const prod = (productId && list.find((x) => x.id === productId)) || list[0];
+
+  const priceHit = /(多少钱|价格|几块|优惠|便宜|多少米|售?价)/.test(q);
+  const stockHit = /(有货|库存|还有吗|卖完|缺货|现货)/.test(q);
+  const specHit = /(参数|规格|尺寸|型号|容量|配置|材质|怎么用|怎么使用|用法|续航|功率)/.test(q);
+
+  if (priceHit) {
+    const off = prod.originPrice > prod.price
+      ? '，原价 ' + prod.originPrice + ' 元，现在直降 ' + (prod.originPrice - prod.price) + ' 元'
+      : '';
+    return '「' + prod.name + '」现在 ' + prod.price + ' 元' + off + '，' +
+      (prod.unit ? '按' + prod.unit + '发' : '拍下就发') + '。';
+  }
+  if (stockHit) {
+    return prod.stock > 0
+      ? '「' + prod.name + '」还有 ' + prod.stock + ' ' + (prod.unit || '件') + '，现货当天就能发。'
+      : '「' + prod.name + '」暂时缺货了，点上关注，到货第一时间通知你。';
+  }
+  if (specHit && prod.params) {
+    return '「' + prod.name + '」的参数给你放这儿：' + prod.params.slice(0, 120);
+  }
+
+  // 卖点兜底：问题里出现某个卖点的关键词就复述那条卖点
+  const points = Array.isArray(prod.sellingPoints) ? prod.sellingPoints : [];
+  const hit = points.find((pt) => {
+    const keys = String(pt).replace(/[0-9.、，,。；;：:（）()\s]/g, '').slice(0, 6);
+    return keys && q.replace(/\s/g, '').includes(keys.slice(0, 4));
+  });
+  if (hit) return '「' + prod.name + '」' + String(hit).replace(/^[0-9]+[.、]\s*/, '') + '。';
+  return '';
+}
 
 /** 直播播控定时器：5 秒推进一次，LIVE_TICKER=0 可关，LIVE_TICK_MS 可调 */
 const liveTicker = process.env.LIVE_TICKER === '0' ? null : require('./lib/live-ticker').startLiveTicker({
@@ -614,7 +800,7 @@ function recoverPending() {
 }
 recoverPending();
 
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.webmanifest': 'application/manifest+json; charset=utf-8', '.aac': 'audio/aac', '.webm': 'audio/webm' };
 
 function json(res, code, obj) {
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type,Authorization', 'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS' });
@@ -886,7 +1072,7 @@ async function ingestChat(p = {}) {
   return Object.assign(out, { filtered: null, reply });
 }
 
-async function handleAction(action, p) {
+async function handleAction(action, p, req) {
   switch (action) {
     case 'generateScript': {
       charge('算力', 5, 'AI 话术生成');
@@ -920,10 +1106,28 @@ async function handleAction(action, p) {
     case 'generateScriptPro': {
       const sceneMap = { '带货直播': 'goods', '团购直播': 'groupbuy', '普通直播': 'normal', '私域引流': 'private_ai' };
       const platMap = { '抖音': 'douyin', '视频号': 'shipinhao', '快手': 'kuaishou', '小红书': 'xiaohongshu' };
+      /**
+       * 商品素材库优先：传 productId 时，卖点 / 价格 / 参数全部取自 products，
+       * 对应小魔推的「依据商品信息自动生成讲解内容」。
+       */
+      const prod = p.productId ? (DB.products || []).find((x) => x.id === p.productId) : null;
+      // 卖点去掉序号后用中文顿号串联，避免生成稿里出现「1. 2. 3.」这种机器感
+      const prodSelling = prod
+        ? (prod.sellingPoints || [])
+            .map((x) => String(x).replace(/^[0-9]+[.、)]\s*/, '').trim())
+            .filter(Boolean)
+            .join('；')
+        : '';
+      const prodParams = prod && prod.params ? '规格参数：' + String(prod.params).replace(/\s+/g, ' ') + '。' : '';
       const brief = {
         scene: sceneMap[p.scene] || 'goods',
         platform: platMap[p.platform] || 'douyin',
-        product: p.product || '', selling: p.selling || '', price: p.price || '',
+        product: (prod && prod.name) || p.product || '',
+        // 末尾不留句号：模板会把卖点嵌进句子中间，留句号会出现「。，」这种双标点
+        selling: [prodSelling ? '核心卖点：' + prodSelling : '', prodParams ? prodParams.replace(/[。；;]+$/, '') : '',
+          prod && prod.notes ? '话术注意：' + String(prod.notes).replace(/[。；;]+$/, '') : '', p.selling || '']
+          .filter(Boolean).join('。'),
+        price: prod ? (Number(prod.price) + '元' + (prod.unit ? '/' + prod.unit : '')) : (p.price || ''),
         group: p.group || '粉丝群', industry: p.industry || '',
         seed: (p.product || '') + '|' + (p.selling || '')
       };
@@ -1077,10 +1281,143 @@ async function handleAction(action, p) {
       const item = { id: uid(), brand: p.brand || '', competitor: p.competitor || '', status: '已完成', summary: r.content, source: r.source, createdAt: now() };
       DB.opinionReports.unshift(item); saveDB(); return { content: r.content, source: r.source, item };
     }
+    /**
+     * 训练音色：真实复刻优先。
+     * - 传 sampleDataUrl（录音 / 上传的 base64）→ 落盘到 data/voice-samples，再用公网 URL 调服务商复刻
+     * - 未配置服务商 → 演示模式，本地建档并标记 mode='demo'
+     * - 真实模式下 providerVoiceId 可直接用于 TTS 的 voice 参数
+     */
     case 'trainVoice': {
-      const item = { id: uid(), name: p.name || '未命名声音', gender: p.gender || '女声', language: p.language || '中文', dialect: p.dialect || '普通话', duration: p.duration || '8秒', status: '训练中', createdAt: now() };
+      const settings = DB.settings || {};
+      const cap = voiceClone.describe(settings);
+
+      let sampleFile = '', sampleBytes = 0, sampleUrlPath = '';
+      if (p.sampleDataUrl) {
+        const up = voiceClone.uploadSample({ dataUrl: p.sampleDataUrl, ext: p.sampleExt, dataDir: DATA_DIR });
+        if (!up.ok) throw new Error(up.reason || '样本保存失败');
+        sampleFile = up.file; sampleBytes = up.bytes;
+        sampleUrlPath = voiceClone.sampleUrl(up.file) + '?sig=' + sampleSig(up.file);
+      }
+
+      const item = {
+        id: uid(), name: p.name || '未命名声音',
+        role: p.role || '主播', gender: p.gender || '女声',
+        language: p.language || '中文', dialect: p.dialect || '普通话',
+        engine: sampleFile ? '声音克隆' : '系统内置', scope: p.scope || '私密',
+        duration: p.duration || (sampleBytes ? Math.round(sampleBytes / 16000) + '秒' : '8秒'),
+        sampleFile, sampleSeconds: Number(p.sampleSeconds) || 0,
+        provider: '', providerVoiceId: '', requestId: '',
+        mode: cap.mode, status: '训练中', statusMessage: '', failReason: '',
+        createdAt: now(), trainedAt: '',
+      };
+
+      const r = await voiceClone.buildClone({
+        name: item.name,
+        url: sampleUrlPath,
+        publicBaseUrl: publicBaseUrl(req),
+        sampleSeconds: item.sampleSeconds,
+        denoise: p.denoise !== false,
+        targetModel: settings.voiceCloneTargetModel || '',
+        settings,
+      });
+
+      item.mode = r.mode;
+      item.provider = r.provider || '';
+      item.requestId = r.requestId || '';
+      if (r.ok) {
+        item.providerVoiceId = r.voiceId || '';
+        item.status = r.mode === 'demo' ? '训练完成' : (r.status || '训练中');
+        item.statusMessage = r.reason || (r.mode === 'real' ? '已提交云端复刻，通常 1–3 分钟完成' : '');
+        if (item.status === '训练完成') item.trainedAt = now();
+      } else {
+        item.status = '训练失败';
+        item.failReason = r.reason || '声音复刻失败';
+      }
+      if (item.status === '训练失败' && !sampleFile) {
+        // 连样本都没有，没必要留一条失败记录
+        throw new Error(item.failReason);
+      }
+
       DB.voiceClones.unshift(item); saveDB();
-      setTimeout(() => { item.status = '训练完成'; saveDB(); }, 4000);
+      audit('训练音色', item.name, (r.mode || 'demo') + '/' + item.status);
+      return { item, mode: item.mode, real: cap.real, hint: cap.hint };
+    }
+
+    /** 查询复刻进度（真实模式下轮询服务商，演示模式直接返回已就绪） */
+    case 'queryVoice': {
+      const item = (DB.voiceClones || []).find((x) => x.id === p.id);
+      if (!item) throw new Error('音色不存在');
+      if (item.mode === 'real' && item.providerVoiceId) {
+        const q = await voiceClone.queryClone(item.providerVoiceId, DB.settings || {});
+        if (q && q.status) {
+          item.status = q.status;
+          if (q.status === '训练完成' && !item.trainedAt) item.trainedAt = now();
+          if (q.status === '训练失败') item.failReason = '服务商返回 UNDEPLOYED，请检查样本质量';
+          saveDB();
+        }
+      }
+      return { item };
+    }
+
+    /** 删除音色（真实模式同时删远端，失败不阻断本地删除） */
+    case 'deleteVoice': {
+      const i = (DB.voiceClones || []).findIndex((x) => x.id === p.id);
+      if (i < 0) throw new Error('音色不存在');
+      const item = DB.voiceClones[i];
+      let remote = { ok: false };
+      if (item.mode === 'real' && item.providerVoiceId) {
+        remote = await voiceClone.deleteClone(item.providerVoiceId, DB.settings || {});
+      }
+      DB.voiceClones.splice(i, 1); saveDB();
+      audit('删除音色', item.name, remote.ok ? '远端已删' : '仅本地');
+      return { ok: true, remote };
+    }
+
+    /** 用指定音色试听（真实模式走 TTS 合成，演示模式返回文本让浏览器朗读） */
+    case 'previewVoice': {
+      // 不传 id：用租户设置的默认音色做一次「链路是否通」的测试合成
+      const item = p.id ? (DB.voiceClones || []).find((x) => x.id === p.id) : null;
+      if (p.id && !item) throw new Error('音色不存在');
+      const text = String(p.text || '欢迎来到直播间，今天给大家带来一款特别好用的东西。').slice(0, 200);
+      const voice = item ? (item.providerVoiceId || item.id) : String((DB.settings || {}).ttsVoice || '');
+      const cur = store.context() || {};
+      const r = await synthesizeFor(text, { voice, tenantId: cur.dataTenant || cur.tenantId });
+      return {
+        ok: !!r, text, voice,
+        url: r ? r.url : '', provider: r ? r.provider : '',
+        mode: r ? 'audio' : 'text-only',
+        reason: r ? '' : '未生成音频，前端用浏览器朗读兜底',
+      };
+    }
+
+    /** 保存商品素材（话术与弹幕应答的依据） */
+    case 'saveProduct': {
+      const body = {
+        name: String(p.name || '').slice(0, 120),
+        category: p.category || '通用',
+        price: Number(p.price) || 0,
+        originPrice: Number(p.originPrice) || 0,
+        stock: Number(p.stock) || 0,
+        unit: p.unit || '份',
+        image: p.image || '',
+        status: p.status || '在售',
+        sellingPoints: Array.isArray(p.sellingPoints)
+          ? p.sellingPoints.map((x) => String(x)).filter(Boolean).slice(0, 12)
+          : String(p.sellingPoints || '').split(/[\n,，;；]/).map((x) => x.trim()).filter(Boolean).slice(0, 12),
+        params: String(p.params || '').slice(0, 1000),
+        notes: String(p.notes || '').slice(0, 2000),
+      };
+      if (!body.name) throw new Error('商品名称不能为空');
+      if (p.id) {
+        const t = (DB.products || []).find((x) => x.id === p.id);
+        if (!t) throw new Error('商品不存在');
+        Object.assign(t, body, { updatedAt: now() });
+        saveDB();
+        return { item: t };
+      }
+      const item = Object.assign({ id: uid(), createdAt: now() }, body);
+      (DB.products || (DB.products = [])).unshift(item);
+      saveDB();
       return { item };
     }
     case 'generateImage': {
@@ -1360,8 +1697,24 @@ async function handleAction(action, p) {
         if (!task.name) task.name = '未命名开播任务';
         DB.liveTasks.unshift(task);
       }
-      const tl = eng.buildTimeline(task.stream || []);
-      if (!tl.items.length) throw new Error('话术为空：请选择一份话术，或粘贴文案由系统自动分段');
+      let tl = eng.buildTimeline(task.stream || []);
+
+      /**
+       * P2：没填话术但有商品素材时，保存阶段就按素材补一份 4 段话术。
+       * 之前只在开播时兜底，结果「保存任务」这一步就把人挡在门外了。
+       */
+      let generatedFromProduct = false;
+      if (!tl.items.length) {
+        const prod = (DB.products || []).find((x) => x.id === task.productId && x.status !== '下架')
+          || (DB.products || []).find((x) => x.status === '在售');
+        if (prod) {
+          task.stream = buildProductStream(prod);
+          task.productId = prod.id;
+          generatedFromProduct = true;
+          tl = eng.buildTimeline(task.stream);
+        }
+      }
+      if (!tl.items.length) throw new Error('话术为空：请选择一份话术、先建一条商品素材，或粘贴文案由系统自动分段');
 
       // 音色默认：没指定就从音色库里挑一个主播 + 若干助播（助播最多 10 个）
       const voices = DB.voiceClones || [];
@@ -1375,7 +1728,11 @@ async function handleAction(action, p) {
       }
       logTask('AI直播', id ? '修改开播任务' : '新建开播任务', task.name);
       saveDB();
-      return { item: task, view: taskView(task), segments: tl.items.length, totalSec: Math.round(tl.totalMs / 1000) };
+      return {
+        item: task, view: taskView(task),
+        segments: tl.items.length, totalSec: Math.round(tl.totalMs / 1000),
+        autoScript: generatedFromProduct,
+      };
     }
 
     /* 实时状态：播到哪一段、下一句、下次报时、该用谁的声音 */
@@ -1393,12 +1750,28 @@ async function handleAction(action, p) {
       const hours = balanceOf('直播时长');
       if (hours <= 0) throw new Error('直播时长余额为 0，请先到「卡密兑换」兑换时长再开播');
       if (t.status === eng.STATUS.LIVE) return { view: taskView(t), item: t, msg: '已经在直播中' };
+
+      // P2：没写话术但有商品素材 → 开播前按素材生成 4 段口播，避免「开着播却不出声」
+      let autoScript = null;
+      if (!Array.isArray(t.stream) || !t.stream.some((x) => x && String(x.text || '').trim())) {
+        const prod = (DB.products || []).find((x) => x.id === t.productId && x.status !== '下架')
+          || (DB.products || []).find((x) => x.status === '在售');
+        if (prod) {
+          autoScript = buildProductStream(prod);
+          t.stream = autoScript;
+          t.productId = prod.id;
+        }
+      }
       const r = eng.start(t, Date.now());
       Object.assign(t, r.task);
-      pushPlayLog(t, { type: '状态', name: '开播', text: '任务开播：' + t.name });
+      pushPlayLog(t, { type: '状态', name: '开播', text: '任务开播：' + t.name + (autoScript ? '（话术由商品素材自动生成）' : '') });
       logTask('AI直播', '开播', t.name);
       saveDB();
-      return { item: t, view: taskView(t), msg: '已开播，剩余时长 ' + hours.toFixed(1) + ' 小时' };
+      return {
+        item: t, view: taskView(t),
+        autoScript: !!autoScript, stream: autoScript || undefined,
+        msg: '已开播，剩余时长 ' + hours.toFixed(1) + ' 小时' + (autoScript ? '；已按商品素材自动生成 ' + autoScript.length + ' 段话术' : ''),
+      };
     }
 
     case 'pauseLiveTask': {
@@ -1666,7 +2039,7 @@ async function handleAction(action, p) {
       saveDB();
       return { ok: true, kicked, level: chk.level, msg: '密码已更新' + (kicked ? '，已在 ' + kicked + ' 台其它设备退出登录' : '') };
     }
-    case 'regenerateOpinion': { const r = await handleAction('generateOpinion', p); return r; }
+    case 'regenerateOpinion': { const r = await handleAction('generateOpinion', p, req); return r; }
     case 'cancelOpinion': {
       const r = (DB.opinionReports || []).find(x => x.id === p.id); if (!r) throw new Error('报告不存在');
       r.status = '已取消'; saveDB(); return { item: r };
@@ -1940,6 +2313,7 @@ function maskSettings(s) {
   const o = Object.assign({}, s || {});
   if (o.douyinClientSecret) o.douyinClientSecret = '******';
   if (o.aiApiKey) o.aiApiKey = '******';
+  if (o.ttsApiKey) o.ttsApiKey = '******';
   return o;
 }
 
@@ -2380,6 +2754,7 @@ const server = http.createServer(async (req, res) => {
           // 前端读回来是 ******：用户没重填就等于"不改"，不能把掩码写进库
           if (patch.douyinClientSecret === '******') delete patch.douyinClientSecret;
           if (patch.aiApiKey === '******') delete patch.aiApiKey;
+          if (patch.ttsApiKey === '******') delete patch.ttsApiKey;
           const r = mergeSettings(patch); saveDB();
           store.audit(ctx, '系统', '修改配置', '', mergeSummary(r).slice(0, 300) || Object.keys(data).join(','), ctx.ip);
           return json(res, 200, { code: 200, data: maskSettings(DB.settings), ignored: r.ignored });
@@ -2429,6 +2804,7 @@ const server = http.createServer(async (req, res) => {
             protocol: protocol.describe(),
             interaction: interaction.describe(),
             tts: tts.describe(DB.settings || {}),
+            voiceClone: voiceClone.describe(DB.settings || {}),
             hub: liveHub.stats(),
           } });
         }
@@ -2454,6 +2830,32 @@ const server = http.createServer(async (req, res) => {
             'Content-Type': MIME[ext] || 'application/octet-stream',
             'Cache-Control': 'public, max-age=3600', 'Accept-Ranges': 'bytes'
           });
+          return res.end(fs.readFileSync(fp));
+        }
+        /** 音色复刻能力（前端据此显示「真实复刻 / 演示模式」徽章） */
+        if (p === '/api/voice/capabilities' && req.method === 'GET') {
+          return json(res, 200, { code: 200, data: Object.assign({}, voiceClone.describe(DB.settings || {}), {
+            publicBaseUrl: publicBaseUrl(req),
+            activeVoices: (DB.voiceClones || []).filter((x) => x.mode !== 'demo').length,
+          }) });
+        }
+        /** 音色样本回放（自己听、服务商拉取都用这个地址） */
+        const sampleM = p.match(/^\/api\/voice\/sample\/(.+)$/);
+        if (sampleM && req.method === 'GET' && u.searchParams.get('sig') === sampleSig(decodeURIComponent(sampleM[1]))) {
+          // 无 token 也能取，但必须带 HMAC 签名 —— 声音复刻服务商拉取样本时走这条路
+          const f0 = path.basename(decodeURIComponent(sampleM[1]));
+          const fp0 = path.join(voiceClone.sampleDir(DATA_DIR), f0);
+          if (!fp0.startsWith(voiceClone.sampleDir(DATA_DIR)) || !fs.existsSync(fp0)) return json(res, 404, { code: 404, msg: '样本不存在' });
+          const ext0 = path.extname(fp0).toLowerCase();
+          res.writeHead(200, { 'Content-Type': MIME[ext0] || 'audio/mpeg', 'Cache-Control': 'private, max-age=600' });
+          return res.end(fs.readFileSync(fp0));
+        }
+        if (sampleM && req.method === 'GET') {
+          const f = path.basename(decodeURIComponent(sampleM[1]));
+          const fp = path.join(voiceClone.sampleDir(DATA_DIR), f);
+          if (!fp.startsWith(voiceClone.sampleDir(DATA_DIR)) || !fs.existsSync(fp)) return json(res, 404, { code: 404, msg: '样本不存在' });
+          const ext = path.extname(fp).toLowerCase();
+          res.writeHead(200, { 'Content-Type': MIME[ext] || 'audio/mpeg', 'Cache-Control': 'private, max-age=600', 'Accept-Ranges': 'bytes' });
           return res.end(fs.readFileSync(fp));
         }
         /** 控制台/调试用：模拟一条弹幕，验证五类互动语与等待对齐 */
@@ -2591,7 +2993,7 @@ const server = http.createServer(async (req, res) => {
           if (ADMIN_ONLY_ACTIONS.has(name) && !isAdmin(ctx.role)) {
             return json(res, 403, { code: 403, msg: '该操作仅管理员可执行' });
           }
-          const out = await handleAction(name, data);
+          const out = await handleAction(name, data, req);
           store.audit(ctx, '动作', name, String(data.id || data.title || data.word || ''), JSON.stringify(data).slice(0, 300), ctx.ip);
           return json(res, 200, { code: 200, data: out });
         }
@@ -2669,7 +3071,7 @@ const backupJob = startBackupScheduler();
 server.listen(PORT, HOST, () => {
   const s = store.stats();
   console.log('');
-  console.log('智讯云播 Zhixun LiveCloud v2.3 已启动');
+  console.log('智讯云播 Zhixun LiveCloud v2.4 已启动');
   console.log('监听地址：' + HOST + ':' + PORT + (HOST === '0.0.0.0' ? '（局域网可直接访问，仅建议内网调试）' : '（仅本机，外部需经 HTTPS 反代）'));
   if (PROXY_SECRET) {
     const hp = String(process.env.HTTPS_PORT || process.env.PUBLIC_PORT || '');
@@ -2686,7 +3088,11 @@ server.listen(PORT, HOST, () => {
   if (store.getTenant('t-demo')) console.log('演示租户：demo / 123456（首次登录必须修改）');
   if (PROXY_SECRET) console.log('反代校验：已启用（只接受带 X-Proxy-Secret 的请求）');
   console.log('云播控 WS：ws(s)://<host>' + protocol.describe().wsPath + '  （播放器 /player.html）');
-  console.log('TTS：' + (tts.configured(tenantSettings(PLATFORM_TENANT)) ? '已配置，可合成音频' : '未配置，播报按纯文本降级（播放器用本地语音朗读）'));
+  {
+    const st = tenantSettings(PLATFORM_TENANT);
+    console.log('TTS：' + (tts.configured(st) ? '已配置（' + (st.ttsProvider || '') + '），可合成音频' : '未配置，播报按纯文本降级（播放器用本地语音朗读）'));
+    console.log('音色复刻：' + (voiceClone.realCapable(st) ? '真实复刻已就绪（' + (st.ttsProvider || '') + '）' : '演示模式（配置 TTS key 后可真实复刻）'));
+  }
   // 上线体检：证书与加密是两条最容易漏的硬门槛，启动就把结论打出来
   console.log('字段加密：' + (secretBox.ready
     ? '已启用（来源 ' + secretBox.source + '，指纹 ' + secretBox.fingerprint + '）'

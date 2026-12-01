@@ -75,6 +75,7 @@
     estMs: 0,
     progressPct: 0,
     stat: { played: 0, bullets: 0, replies: 0, errors: 0 },
+    voiceCap: null,
   };
 
   /* ---------------- 基础工具：时钟、Toast、Bottom Sheet、API ---------------- */
@@ -163,6 +164,8 @@
         const running = tasks.find((t) => t.status === '直播中') || tasks[0];
         STATE.activeTaskId = running.id;
       }
+      // 音色复刻能力（真实 / 演示），失败不影响主流程
+      try { STATE.voiceCap = await api('/api/voice/capabilities'); } catch (e) { STATE.voiceCap = STATE.voiceCap || null; }
       if (STATE.ctx && STATE.ctx.isPlatform) {
         try {
           const ov = await api('/api/platform/overview');
@@ -187,6 +190,39 @@
     STATE.feed.unshift({ ts, tag, text, cls: cls || '' });
     if (STATE.feed.length > 60) STATE.feed.length = 60;
     refreshLiveDomOnly();
+  }
+
+  /* ---------------- 原生壳适配（P1：锁屏不断播 / 常亮 / 浮窗） ---------------- */
+
+  /**
+   * 进入直播态：
+   *   1) 请求屏幕常亮（Wakelock 或壳的 FLAG_KEEP_SCREEN_ON）
+   *   2) 启动静音音频保活，避免移动端锁屏后页面被冻结
+   *   3) 通知壳「正在直播」，壳可以据此挂通知栏 / 浮窗
+   * 没有壳时自动降级为浏览器能力，不报错。
+   */
+  function enterLiveShell(task) {
+    try {
+      if (window.ZX_SHELL && window.ZX_SHELL.enterLive) {
+        window.ZX_SHELL.enterLive({
+          taskId: task ? task.id : '',
+          name: task ? task.name : '',
+          platform: task ? task.platform : '',
+        }).then((r) => {
+          const env = (r && r.env) || {};
+          if (!r || !r.wake || !r.wake.ok) {
+            // 常亮失败不阻断直播，但要让运营知道
+            if (env.inShell === false && !env.pwa) {
+              console.info('[shell] 常亮不可用，锁屏可能中断播放');
+            }
+          }
+        }).catch(() => {});
+      }
+    } catch (e) { /* 壳层异常不影响播控 */ }
+  }
+
+  function exitLiveShell() {
+    try { if (window.ZX_SHELL && window.ZX_SHELL.exitLive) window.ZX_SHELL.exitLive(); } catch (e) { /* ignore */ }
   }
 
   function syncChromeStatus() {
@@ -304,6 +340,20 @@
   }
 
   function handleWsFrame(o) {
+    // 壳状态上报：正在播哪一句、什么模式（壳可据此刷新通知栏）
+    try {
+      if (window.ZX_SHELL && window.ZX_SHELL.reportLive && o) {
+        // 本端播放帧统一走 type → 通知栏与浮窗文案跟着一起走
+        if (o.type === 'play' || o.type === 'hold' || o.type === 'clock') {
+          window.ZX_SHELL.reportLive({
+            playing: true,
+            seq: o.seq || 0,
+            text: String(o.text || '').slice(0, 40),
+          });
+        }
+      }
+    } catch (e) { /* ignore */ }
+
     switch (o.type) {
       case 'hello':
         addFeed('云播控', '握手就绪 · ' + (o.name || o.taskId) + (o.resumed ? '（断线续播）' : ''), '');
@@ -1112,6 +1162,7 @@
           const r = await api('/api/action/startLiveTask', 'POST', { id: t.id });
           t.status = '直播中';
           toast(r.msg || '已开播，正在接入云播控指令流');
+          enterLiveShell(t);
           connectWs(t.id);
           await reloadDB(true);
           syncChromeStatus();
@@ -1125,6 +1176,7 @@
       stopBtn.onclick = async () => {
         try {
           try { await api('/api/live/hub', 'POST', { taskId: t.id, op: 'close' }); } catch (e) { /* ignore */ }
+          exitLiveShell();
           stopWsClient();
           const r = await api('/api/action/stopLiveTask', 'POST', { id: t.id });
           addFeed('结算', r.msg || '已关播并完成时长结算', '');
@@ -1520,6 +1572,7 @@
         <button class="seg-btn ${sub === 'voices' ? 'active' : ''}" data-ssub="voices">声音克隆</button>
         <button class="seg-btn ${sub === 'keywords' ? 'active' : ''}" data-ssub="keywords">关键词</button>
         <button class="seg-btn ${sub === 'greetings' ? 'active' : ''}" data-ssub="greetings">互动语</button>
+        <button class="seg-btn ${sub === 'products' ? 'active' : ''}" data-ssub="products">商品素材</button>
       </div>
 
       <div id="studioSubBody"></div>
@@ -1533,6 +1586,7 @@
     if (sub === 'scripts') renderScriptsSub(box);
     else if (sub === 'voices') renderVoicesSub(box);
     else if (sub === 'keywords') renderKeywordsSub(box);
+    else if (sub === 'products') renderProductsSub(box);
     else renderGreetingsSub(box);
   }
 
@@ -1631,6 +1685,14 @@
             </select>
           </div>
         </div>
+        ${(STATE.db.products || []).length ? `
+        <div class="form-field">
+          <label>从商品素材库导入（推荐）</label>
+          <select class="form-select" id="spProdSel">
+            <option value="">— 不使用素材，手动填写 —</option>
+            ${(STATE.db.products || []).map((pr) => `<option value="${esc(pr.id)}">${esc(pr.name)}（¥${Number(pr.price || 0)}）</option>`).join('')}
+          </select>
+        </div>` : ''}
         <div class="form-field">
           <label>主推产品 / 直播主题 *</label>
           <input class="form-input" id="spProd" value="双人核销火锅团购套餐" placeholder="如：便携式破壁豆浆机">
@@ -1655,11 +1717,22 @@
       `<button class="m-btn block" id="spCancel">取消</button><button class="m-btn primary block" id="spOk">生成并合规自检</button>`,
       () => {
         $('#spCancel').onclick = closeSheet;
+        const sel = $('#spProdSel');
+        if (sel) {
+          sel.onchange = () => {
+            const pr = (STATE.db.products || []).find((x) => x.id === sel.value);
+            if (!pr) return;
+            $('#spProd').value = pr.name;
+            $('#spSell').value = (pr.sellingPoints || []).join(', ');
+            $('#spPrice').value = Number(pr.price || 0) + '元';
+          };
+        }
         $('#spOk').onclick = async () => {
           try {
             const r = await api('/api/action/generateScriptPro', 'POST', {
               scene: $('#spScene').value,
               platform: $('#spPlat').value,
+              productId: sel ? sel.value : '',
               product: $('#spProd').value.trim(),
               selling: $('#spSell').value.trim(),
               price: $('#spPrice').value.trim(),
@@ -1732,92 +1805,423 @@
     );
   }
 
-  /* ---- 3.2 声音克隆 ---- */
+  /* ---- 3.2 声音克隆（真实复刻 + 录音上传 + 云端状态轮询） ---- */
   function renderVoicesSub(box) {
     const list = STATE.db.voiceClones || [];
+    const cap = STATE.voiceCap || {};
+    const realCap = !!cap.real;
+
     box.innerHTML = `
-      <button class="m-btn primary block" id="btnNewVoice" style="margin-bottom:12px">+ 克隆真人声音样本</button>
-      ${list.length ? list.map((v) => `
+      <div class="hint-card ${realCap ? 'ok' : 'warn'}">
+        <div class="hint-card-title">${realCap ? '✅ 真实复刻已就绪' : '⚠️ 当前为演示模式'}</div>
+        <div class="hint-card-body">${esc(cap.hint || '录制 5–30 秒样本即可生成专属音色。')}</div>
+        <div class="hint-card-foot">
+          <span>服务商：<b>${esc(cap.provider || '未配置')}</b></span>
+          <span>模型：<b>${esc(cap.model || '默认')}</b></span>
+        </div>
+      </div>
+
+      <button class="m-btn primary block" id="btnNewVoice" style="margin-bottom:12px">🎙️ 录制样本 · 克隆真人音色</button>
+
+      ${list.length ? list.map((v) => {
+        const isReal = v.mode === 'real' && v.providerVoiceId;
+        const badge = v.status === '训练失败'
+          ? '<span class="pill danger">训练失败</span>'
+          : (v.status === '训练中' ? '<span class="pill warn">训练中</span>' : '<span class="pill ok">训练完成</span>');
+        return `
         <div class="list-card">
           <div class="list-card-top">
             <div style="display:flex;gap:10px;align-items:center">
               <span class="voice-avatar" style="width:36px;height:36px;font-size:14px">${esc((v.name || '音').slice(0, 1))}</span>
               <div>
-                <div class="list-card-title">${esc(v.name)}</div>
-                <div style="font-size:11.5px;color:var(--ink-3);margin-top:2px">${esc(v.gender || '女声')} · ${esc(v.language || '中文')} · ${esc(v.dialect || '普通话')}</div>
+                <div class="list-card-title">${esc(v.name)} ${isReal ? '<span class="pill live-s">真实</span>' : '<span class="pill muted">演示</span>'}</div>
+                <div style="font-size:11.5px;color:var(--ink-3);margin-top:2px">${esc(v.role || '主播')} · ${esc(v.gender || '女声')} · ${esc(v.language || '中文')} · ${esc(v.dialect || '普通话')}</div>
               </div>
             </div>
-            <span class="pill ok">${esc(v.status || '训练完成')}</span>
+            ${badge}
           </div>
+          ${v.providerVoiceId ? `<div class="list-card-meta"><span>voice_id</span><code>${esc(v.providerVoiceId)}</code></div>` : ''}
+          ${v.failReason ? `<div class="list-card-err">${esc(v.failReason)}</div>` : ''}
           <div class="list-card-foot">
-            <span>样本时长：${esc(v.duration || '10秒')}</span>
-            <button class="m-btn sm" data-try-voice="${esc(v.name)}">🔊 试听音色</button>
+            <span>${esc(v.statusMessage || ('样本时长：' + (v.duration || '10秒')))}</span>
+            <button class="m-btn sm" data-try-voice="${esc(v.id)}">🔊 试听</button>
+            <button class="m-btn sm" data-reclone="${esc(v.id)}">🔄 复查</button>
+            <button class="m-btn sm danger" data-del-voice="${esc(v.id)}">删除</button>
           </div>
-        </div>
-      `).join('') : '<div class="empty-state">暂无克隆音色</div>'}
+        </div>`;
+      }).join('') : '<div class="empty-state">还没有克隆音色，录一段 5–30 秒的样本就能生成专属音色</div>'}
     `;
 
-    $('#btnNewVoice').onclick = () => {
-      openSheet(
-        '🎙️ 克隆新音色（极速复刻）',
-        `
+    $('#btnNewVoice').onclick = () => openVoiceCloneSheet();
+
+    $$('[data-try-voice]', box).forEach((b) => {
+      b.onclick = async () => {
+        const v = list.find((x) => x.id === b.dataset.tryVoice) || {};
+        const text = '你好，我是' + (v.name || '这位主播') + '，欢迎来到直播间，今天由我配合大家完成整场直播场控。';
+        b.disabled = true; b.textContent = '合成中…';
+        try {
+          const r = await api('/api/action/previewVoice', 'POST', { id: v.id, text });
+          if (r.mode === 'audio' && r.url) {
+            const a = new Audio(r.url);
+            a.play().catch(() => toast('浏览器拦截了自动播放，请再点一次'));
+            toast('服务端合成音频 · ' + (r.provider || 'TTS'));
+          } else {
+            speakLocal(text);
+            toast('未配置 TTS，已用浏览器朗读兜底');
+          }
+        } catch (e) {
+          speakLocal(text);
+          toast(e.message);
+        } finally { b.disabled = false; b.textContent = '🔊 试听'; }
+      };
+    });
+
+    $$('[data-reclone]', box).forEach((b) => {
+      b.onclick = async () => {
+        b.disabled = true; b.textContent = '查询中…';
+        try {
+          const r = await api('/api/action/queryVoice', 'POST', { id: b.dataset.reclone });
+          toast('当前状态：' + (r.item && r.item.status || '未知'));
+          await reloadDB();
+        } catch (e) { toast(e.message); b.disabled = false; b.textContent = '🔄 复查'; }
+      };
+    });
+
+    $$('[data-del-voice]', box).forEach((b) => {
+      b.onclick = async () => {
+        if (!confirm('确定删除这个音色？远端音色也会一并删除。')) return;
+        try {
+          await api('/api/action/deleteVoice', 'POST', { id: b.dataset.delVoice });
+          toast('已删除');
+          await reloadDB();
+        } catch (e) { toast(e.message); }
+      };
+    });
+  }
+
+  /** 浏览器本地朗读（兜底） */
+  function speakLocal(text) {
+    if (!('speechSynthesis' in window)) { toast('当前浏览器不支持语音朗读'); return; }
+    try {
+      speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = 'zh-CN'; u.rate = 1.02;
+      speechSynthesis.speak(u);
+    } catch (e) { /* ignore */ }
+  }
+
+  /** 录音 / 上传样本 → base64 → trainVoice */
+  function openVoiceCloneSheet() {
+    const cap = STATE.voiceCap || {};
+    const rule = cap.sample || {};
+    openSheet(
+      '🎙️ 克隆新音色',
+      `
+        <div class="hint-card ${cap.real ? 'ok' : 'warn'}">
+          <div class="hint-card-title">${cap.real ? '真实复刻模式' : '演示模式（仅本地建档）'}</div>
+          <div class="hint-card-body">${esc((rule.tip) || '安静环境、单人朗读，5–30 秒。')}</div>
+        </div>
+
+        <div class="form-field">
+          <label>音色名称 *</label>
+          <input class="form-input" id="vcName" placeholder="如：助播-阿泽（激情促单）">
+        </div>
+        <div class="form-row2">
           <div class="form-field">
-            <label>音色名称 *</label>
-            <input class="form-input" id="vcName" placeholder="如：助播-阿泽（激情促单）">
+            <label>用途</label>
+            <select class="form-select" id="vcRole"><option>主播</option><option>助播</option><option>通用</option></select>
           </div>
-          <div class="form-row2">
-            <div class="form-field">
-              <label>声音性别</label>
-              <select class="form-select" id="vcGender"><option>女声</option><option>男声</option></select>
-            </div>
-            <div class="form-field">
-              <label>语种</label>
-              <select class="form-select" id="vcLang">${LANGUAGES.map((l) => `<option>${esc(l)}</option>`).join('')}</select>
-            </div>
+          <div class="form-field">
+            <label>声音性别</label>
+            <select class="form-select" id="vcGender"><option>女声</option><option>男声</option></select>
+          </div>
+        </div>
+        <div class="form-row2">
+          <div class="form-field">
+            <label>语种</label>
+            <select class="form-select" id="vcLang">${LANGUAGES.map((l) => `<option>${esc(l)}</option>`).join('')}</select>
           </div>
           <div class="form-field">
             <label>方言口音</label>
             <select class="form-select" id="vcDialect">${DIALECTS.map((d) => `<option>${esc(d)}</option>`).join('')}</select>
           </div>
-        `,
-        `<button class="m-btn block" id="vcCancel">取消</button><button class="m-btn primary block" id="vcOk">提交声音训练</button>`,
-        () => {
-          $('#vcCancel').onclick = closeSheet;
-          $('#vcOk').onclick = async () => {
-            const name = $('#vcName').value.trim();
-            if (!name) { toast('请填写音色名称'); return; }
-            try {
-              await api('/api/action/trainVoice', 'POST', {
-                name,
-                gender: $('#vcGender').value,
-                language: $('#vcLang').value,
-                dialect: $('#vcDialect').value,
-                duration: '12秒',
-              });
-              closeSheet();
-              toast('声音克隆已提交，训练后自动就绪');
-              setTimeout(() => reloadDB(), 1400);
-              await reloadDB();
-            } catch (e) { toast(e.message); }
-          };
-        }
-      );
-    };
+        </div>
 
-    $$('[data-try-voice]', box).forEach((b) => {
-      b.onclick = () => {
-        const text = '你好，我是' + b.dataset.tryVoice + '，欢迎来到直播间，今天由我配合大家完成整场直播场控。';
-        if ('speechSynthesis' in window) {
+        <div class="form-field">
+          <label>声音样本（5–30 秒）</label>
+          <div class="rec-bar">
+            <button class="m-btn" id="vcRec">● 开始录音</button>
+            <button class="m-btn sm" id="vcUpload">📁 上传音频</button>
+            <span id="vcRecState" class="rec-state">未录制</span>
+          </div>
+          <input type="file" id="vcFile" accept="audio/*" style="display:none">
+          <div class="rec-tip">请朗读一段 10 秒左右的口播稿，例如：「欢迎来到直播间，今天给大家带来一款特别好用的东西。」</div>
+          <div id="vcPreview" style="margin-top:8px"></div>
+        </div>
+      `,
+      `<button class="m-btn block" id="vcCancel">取消</button><button class="m-btn primary block" id="vcOk">提交复刻</button>`,
+      () => {
+        let sample = null;      // { dataUrl, ext, seconds }
+        let recorder = null, chunks = [], timer = null, startedAt = 0;
+
+        $('#vcCancel').onclick = () => { stopRec(); closeSheet(); };
+
+        $('#vcRec').onclick = async () => {
+          if (recorder && recorder.state === 'recording') { stopRec(); return; }
+          if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            toast('当前环境不支持录音，请改用「上传音频」'); return;
+          }
           try {
-            speechSynthesis.cancel();
-            const u = new SpeechSynthesisUtterance(text);
-            u.lang = 'zh-CN';
-            speechSynthesis.speak(u);
-          } catch (e) { /* ignore */ }
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+            chunks = [];
+            recorder = new MediaRecorder(stream);
+            recorder.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+            recorder.onstop = async () => {
+              stream.getTracks().forEach((t) => t.stop());
+              const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+              const dataUrl = await blobToDataUrl(blob);
+              sample = { dataUrl, ext: (blob.type.includes('mp4') ? 'm4a' : 'mp3'), seconds: Math.round((Date.now() - startedAt) / 1000) };
+              $('#vcRecState').textContent = '已录制 ' + sample.seconds + ' 秒';
+              $('#vcPreview').innerHTML = `<audio controls src="${dataUrl}" style="width:100%;height:34px"></audio>`;
+            };
+            recorder.start();
+            startedAt = Date.now();
+            $('#vcRec').textContent = '■ 停止录音';
+            $('#vcRecState').textContent = '录音中… 0s';
+            timer = setInterval(() => {
+              const sec = Math.round((Date.now() - startedAt) / 1000);
+              $('#vcRecState').textContent = '录音中… ' + sec + 's' + (sec > 30 ? '（超长，建议 10s 左右）' : '');
+              if (sec >= 45) stopRec();
+            }, 500);
+          } catch (e) { toast('无法访问麦克风：' + e.message); }
+        };
+
+        function stopRec() {
+          if (timer) { clearInterval(timer); timer = null; }
+          if (recorder && recorder.state === 'recording') recorder.stop();
+          $('#vcRec').textContent = '● 重新录音';
         }
-        toast('试听播报：' + text.slice(0, 18) + '…');
+
+        $('#vcUpload').onclick = () => $('#vcFile').click();
+        $('#vcFile').onchange = async (e) => {
+          const f = e.target.files && e.target.files[0];
+          if (!f) return;
+          if (f.size > 8 * 1024 * 1024) { toast('文件超过 8MB，请压缩后再传'); return; }
+          const dataUrl = await blobToDataUrl(f);
+          const ext = (f.name.split('.').pop() || 'mp3').toLowerCase();
+          sample = { dataUrl, ext, seconds: 0 };
+          $('#vcRecState').textContent = '已选择：' + f.name;
+          $('#vcPreview').innerHTML = `<audio controls src="${dataUrl}" style="width:100%;height:34px"></audio>`;
+        };
+
+        $('#vcOk').onclick = async () => {
+          const name = $('#vcName').value.trim();
+          if (!name) { toast('请填写音色名称'); return; }
+          if (cap.real && !sample) { toast('真实复刻需要先录制或上传样本'); return; }
+          const btn = $('#vcOk');
+          btn.disabled = true; btn.textContent = cap.real ? '提交云端复刻…' : '正在建档…';
+          try {
+            const r = await api('/api/action/trainVoice', 'POST', {
+              name,
+              role: $('#vcRole').value,
+              gender: $('#vcGender').value,
+              language: $('#vcLang').value,
+              dialect: $('#vcDialect').value,
+              sampleDataUrl: sample ? sample.dataUrl : '',
+              sampleExt: sample ? sample.ext : '',
+              sampleSeconds: sample ? sample.seconds : 0,
+              denoise: true,
+            });
+            closeSheet();
+            toast(r.item && r.item.status === '训练失败'
+              ? ('复刻失败：' + (r.item.failReason || '未知原因'))
+              : (r.mode === 'real' ? '已提交云端复刻，通常 1–3 分钟完成，可点「复查」看进度' : '演示模式已建档（配置 TTS key 后可真实复刻）'));
+            await reloadDB();
+          } catch (e) { toast(e.message); btn.disabled = false; btn.textContent = '提交复刻'; }
+        };
+      }
+    );
+  }
+
+  function blobToDataUrl(blob) {
+    return new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(String(fr.result));
+      fr.onerror = () => reject(new Error('读取音频失败'));
+      fr.readAsDataURL(blob);
+    });
+  }
+
+  /* ---- 3.5 商品素材库（话术与应答的依据 · P2） ---- */
+  function renderProductsSub(box) {
+    const list = STATE.db.products || [];
+    box.innerHTML = `
+      <div class="hint-card">
+        <div class="hint-card-title">素材驱动，不编参数</div>
+        <div class="hint-card-body">话术与弹幕应答优先引用这里的卖点、价格、参数。直播间最怕 AI 瞎报价，命中不到素材时它会主动避开。</div>
+      </div>
+      <button class="m-btn primary block" id="btnNewProd" style="margin-bottom:12px">+ 新增商品素材</button>
+      ${list.length ? list.map((pr) => `
+        <div class="list-card">
+          <div class="list-card-top">
+            <div style="display:flex;gap:10px;align-items:center">
+              <span class="voice-avatar" style="width:36px;height:36px;font-size:15px">🛍️</span>
+              <div>
+                <div class="list-card-title">${esc(pr.name)}</div>
+                <div style="font-size:11.5px;color:var(--ink-3);margin-top:2px">
+                  ${esc(pr.category || '通用')} · 库存 ${esc(pr.stock || 0)}${esc(pr.unit || '件')}
+                </div>
+              </div>
+            </div>
+            <span class="pill ${pr.status === '在售' ? 'ok' : 'muted'}">${esc(pr.status || '在售')}</span>
+          </div>
+          <div class="price-line">
+            <b>¥${Number(pr.price || 0)}</b>
+            ${pr.originPrice > pr.price ? `<s>¥${Number(pr.originPrice)}</s>` : ''}
+          </div>
+          ${(pr.sellingPoints || []).length ? `<ul class="sp-list">${pr.sellingPoints.slice(0, 3).map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+          <div class="list-card-foot">
+            <button class="m-btn sm" data-prod-edit="${esc(pr.id)}">✏️ 编辑</button>
+            <button class="m-btn sm primary" data-prod-script="${esc(pr.id)}">✨ 生成话术</button>
+          </div>
+        </div>
+      `).join('') : '<div class="empty-state">还没有商品素材。加一条商品，AI 就能按它的卖点和参数写话术、答弹幕。</div>'}
+    `;
+
+    $('#btnNewProd').onclick = () => openProductSheet(null);
+
+    $$('[data-prod-edit]', box).forEach((b) => {
+      b.onclick = () => {
+        const pr = list.find((x) => x.id === b.dataset.prodEdit);
+        openProductSheet(pr);
       };
     });
+
+    $$('[data-prod-script]', box).forEach((b) => {
+      b.onclick = async () => {
+        const pr = list.find((x) => x.id === b.dataset.prodScript);
+        b.disabled = true; b.textContent = '生成中…';
+        try {
+          const r = await api('/api/action/generateScriptPro', 'POST', {
+            scene: '带货直播', platform: '抖音', productId: pr.id, count: 2,
+          });
+          openSheet(
+            '✨ 按商品素材生成的话术',
+            `<div class="hint-card ok">
+               <div class="hint-card-title">${esc(pr.name)}</div>
+               <div class="hint-card-body">已按该商品的卖点、价格与参数生成 ${esc((r.versions || []).length)} 个版本，可直接用于开播任务。</div>
+             </div>
+             <pre class="script-pre">${esc((r.content || '').slice(0, 6000))}</pre>
+             ${r.notice ? `<div class="hint-card"><div class="hint-card-body">${esc(r.notice)}</div></div>` : ''}`,
+            `<button class="m-btn block" id="psClose">关闭</button><button class="m-btn primary block" id="psUse">应用到当前任务</button>`,
+            () => {
+              $('#psClose').onclick = closeSheet;
+              $('#psUse').onclick = async () => {
+                const t = activeTask();
+                if (!t) { toast('请先创建开播任务'); return; }
+                try {
+                  const segs = String(r.content || '').split(/\n{2,}【|【/).map((x) => x.trim()).filter(Boolean);
+                  const stream = (segs.length ? segs : [r.content]).slice(0, 8).map((text, i) => ({
+                    key: 'p' + (i + 1), name: '第 ' + (i + 1) + ' 段', text, minutes: 3,
+                  }));
+                  await api('/api/action/saveLiveTask', 'POST', {
+                    id: t.id, name: t.name, platform: t.platform, stream, productId: pr.id,
+                  });
+                  closeSheet();
+                  toast('已应用到「' + t.name + '」');
+                  await reloadDB();
+                } catch (e) { toast(e.message); }
+              };
+            }
+          );
+        } catch (e) { toast(e.message); }
+        finally { b.disabled = false; b.textContent = '✨ 生成话术'; }
+      };
+    });
+  }
+
+  function openProductSheet(pr) {
+    const p = pr || { sellingPoints: [] };
+    openSheet(
+      pr ? '✏️ 编辑商品素材' : '🛍️ 新增商品素材',
+      `
+        <div class="form-field">
+          <label>商品名称 *</label>
+          <input class="form-input" id="pdName" value="${esc(p.name || '')}" placeholder="如：便携榨汁杯 600ml">
+        </div>
+        <div class="form-row2">
+          <div class="form-field">
+            <label>分类</label>
+            <input class="form-input" id="pdCat" value="${esc(p.category || '')}" placeholder="如：本地生活">
+          </div>
+          <div class="form-field">
+            <label>单位</label>
+            <input class="form-input" id="pdUnit" value="${esc(p.unit || '份')}">
+          </div>
+        </div>
+        <div class="form-row2">
+          <div class="form-field">
+            <label>直播价（元）*</label>
+            <input class="form-input" id="pdPrice" type="number" value="${esc(p.price || '')}">
+          </div>
+          <div class="form-field">
+            <label>原价（元）</label>
+            <input class="form-input" id="pdOrigin" type="number" value="${esc(p.originPrice || '')}">
+          </div>
+        </div>
+        <div class="form-row2">
+          <div class="form-field">
+            <label>库存</label>
+            <input class="form-input" id="pdStock" type="number" value="${esc(p.stock || 0)}">
+          </div>
+          <div class="form-field">
+            <label>状态</label>
+            <select class="form-select" id="pdStatus">
+              ${['在售', '预售', '下架'].map((x) => `<option ${p.status === x ? 'selected' : ''}>${x}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+        <div class="form-field">
+          <label>核心卖点（每行一条，AI 会引用）</label>
+          <textarea class="form-input" id="pdPoints" rows="4" placeholder="Type-C 充电，充一次打 15 杯&#10;六叶钝刀，冰块也能打">${esc((p.sellingPoints || []).join('\n'))}</textarea>
+        </div>
+        <div class="form-field">
+          <label>规格参数</label>
+          <textarea class="form-input" id="pdParams" rows="2" placeholder="容量：600ml；功率：45W；续航：15 杯">${esc(p.params || '')}</textarea>
+        </div>
+        <div class="form-field">
+          <label>话术注意事项（红线提示）</label>
+          <textarea class="form-input" id="pdNotes" rows="2" placeholder="不承诺具体收益，回避「保证涨粉」等表述">${esc(p.notes || '')}</textarea>
+        </div>
+      `,
+      `<button class="m-btn block" id="pdCancel">取消</button><button class="m-btn primary block" id="pdOk">保存</button>`,
+      () => {
+        $('#pdCancel').onclick = closeSheet;
+        $('#pdOk').onclick = async () => {
+          const name = $('#pdName').value.trim();
+          if (!name) { toast('请填写商品名称'); return; }
+          const points = $('#pdPoints').value.split('\n').map((x) => x.trim()).filter(Boolean);
+          try {
+            await api('/api/action/saveProduct', 'POST', {
+              id: pr ? pr.id : '',
+              name,
+              category: $('#pdCat').value.trim() || '通用',
+              unit: $('#pdUnit').value.trim() || '份',
+              price: Number($('#pdPrice').value) || 0,
+              originPrice: Number($('#pdOrigin').value) || 0,
+              stock: Number($('#pdStock').value) || 0,
+              status: $('#pdStatus').value,
+              sellingPoints: points,
+              params: $('#pdParams').value.trim(),
+              notes: $('#pdNotes').value.trim(),
+            });
+            closeSheet();
+            toast('商品素材已保存');
+            await reloadDB();
+          } catch (e) { toast(e.message); }
+        };
+      }
+    );
   }
 
   /* ---- 3.3 关键词弹幕回复规则 ---- */
