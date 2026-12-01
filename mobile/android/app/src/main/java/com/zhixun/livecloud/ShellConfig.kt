@@ -1,0 +1,42 @@
+package com.zhixun.livecloud
+
+/**
+ * 壳工程配置 —— 开工前只需要改这一个文件。
+ */
+object ShellConfig {
+
+    /**
+     * ⚠️ 改成你的正式域名，必须是 https。
+     *
+     * 允许 http 仅用于本地联调（配合 network_security_config.xml 里的白名单），
+     * 生产包请务必保持 https：H5 里的麦克风录音、Service Worker 都要求安全上下文。
+     */
+    const val BASE_URL = "https://live.example.com"
+
+    /** 移动端入口路径（服务端已把 /h5 与 /app 都映射到同一个 H5） */
+    const val ENTRY_PATH = "/h5"
+
+    /** 完整入口 */
+    val entryUrl: String get() = BASE_URL.trimEnd('/') + ENTRY_PATH
+
+    /**
+     * UA 里带这个标记，前端 / 服务端就能识别「运行在壳里」。
+     * 前端 app-shell.js 还会读 window.ZhixunShell，两者互为兜底。
+     */
+    const val UA_TAG = "ZhixunApp/1.0.0"
+
+    /** 壳版本，会通过 ShellBridge.getVersion() 暴露给 H5 */
+    const val SHELL_VERSION = "1.0.0"
+
+    /** Debug 包打开 WebView 调试（chrome://inspect 可连） */
+    const val DEBUG_WEBVIEW = true
+
+    /**
+     * 允许在 WebView 内部打开的外链域名白名单。
+     * 不在名单里的链接一律交给系统浏览器 —— 避免用户在壳里误入第三方页面却出不去。
+     */
+    val TRUSTED_HOSTS = listOf("live.example.com")
+
+    /** 是否允许长按选择文字（直播场景建议关闭，避免误触） */
+    const val ALLOW_TEXT_SELECTION = false
+}

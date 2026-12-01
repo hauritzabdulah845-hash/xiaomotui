@@ -1,0 +1,90 @@
+package com.zhixun.livecloud
+
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.webkit.JavascriptInterface
+import android.widget.Toast
+import org.json.JSONObject
+
+/**
+ * JS ↔ 原生 桥接对象（注入名：window.ZhixunShell）。
+ *
+ * 前端 public/js/app-shell.js 发的所有消息都从这里进来，
+ * 消息格式统一是 { type, ts, ... }，见 docs/原生壳接入说明.md §2.2。
+ */
+class ShellBridge(
+    private val context: Context,
+    private val onLiveState: (JSONObject) -> Unit,
+) {
+
+    private val main = Handler(Looper.getMainLooper())
+
+    /** 前端 → 原生：唯一入口 */
+    @JavascriptInterface
+    fun postMessage(json: String) {
+        val o = try { JSONObject(json) } catch (e: Exception) { return }
+        val type = o.optString("type")
+        main.post {
+            when (type) {
+                // 屏幕常亮
+                "keepAwake" -> {
+                    val on = o.optBoolean("on", false)
+                    if (context is MainActivity) context.setKeepScreenOn(on)
+                }
+
+                // 后台音频保活：启动 / 停止前台 Service
+                "backgroundAudio" -> {
+                    val on = o.optBoolean("on", false)
+                    val intent = Intent(context, LiveService::class.java)
+                    if (on) {
+                        intent.action = LiveService.ACTION_START
+                        intent.putExtra(LiveService.EXTRA_TITLE, o.optString("title"))
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            context.startForegroundService(intent)
+                        } else {
+                            context.startService(intent)
+                        }
+                    } else {
+                        intent.action = LiveService.ACTION_STOP
+                        context.startService(intent)
+                    }
+                }
+
+                // 播控状态：刷新通知栏文案（节流由前端做，800ms）
+                "liveState" -> onLiveState(o)
+
+                // 前后台标记：目前只打印，后续可用于埋点
+                "visibility" -> {
+                    val st = o.optString("state")
+                    if (st == "hidden") { /* 可在此降级动画帧率 */ }
+                }
+
+                else -> { /* 未知消息忽略，保持向前兼容 */ }
+            }
+        }
+    }
+
+    /** 前端读壳版本用 */
+    @JavascriptInterface
+    fun getVersion(): String = ShellConfig.SHELL_VERSION
+
+    /** 前端要个 Toast（免得自己实现一套） */
+    @JavascriptInterface
+    fun toast(msg: String) {
+        main.post { Toast.makeText(context, msg, Toast.LENGTH_SHORT).show() }
+    }
+
+    /** 打开系统浏览器（外链白名单外的情况） */
+    @JavascriptInterface
+    fun openExternal(url: String) {
+        main.post {
+            try {
+                context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (e: Exception) { /* 没有浏览器就算了 */ }
+        }
+    }
+}

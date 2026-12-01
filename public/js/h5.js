@@ -118,6 +118,21 @@
     $('#sheetFoot').innerHTML = '';
   }
 
+  /*
+   * 原生壳返回键约定（docs/原生壳接入说明.md §2.3）：
+   * 壳调用 window.ZX_SHELL_CALLBACK('{"type":"back"}')，
+   * 这里返回 'true' 表示「H5 已经处理了」（比如关掉了底部抽屉），壳就不再退出。
+   * 必须返回字符串 'true' / 'false'，因为壳是用 evaluateJavascript 读返回值的。
+   */
+  window.__ZX_ON_BACK__ = function () {
+    const mask = $('#sheetMask');
+    if (mask && !mask.classList.contains('hidden')) {
+      closeSheet();
+      return true;
+    }
+    return false;
+  };
+
   $('#sheetCloseBtn').onclick = closeSheet;
   $('#sheetMask').onclick = (e) => {
     if (e.target.id === 'sheetMask') closeSheet();

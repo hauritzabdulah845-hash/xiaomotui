@@ -38,6 +38,14 @@ node server.js              # 或双击 start.bat
 
 打开 `http://127.0.0.1:8787`
 
+**语音链路自检**（配完 TTS key 后必跑）：
+
+```bash
+node scripts/check-tts.js --all
+```
+
+退出码 0 = 全通；详见 `docs/上线自检清单.md`。
+
 ### 1.2 对外 / 正式（HTTPS，一条命令起全套，推荐）
 
 ```bash
@@ -141,7 +149,10 @@ zhixun-livecloud/
 │   ├── audio-plan.test.js        # 24 个回归用例：8 模式 + 切分 + 防连续重复 + 插播
 │   ├── live-protocol.test.js     # 17 个回归用例：组帧 + 等待对齐 + 失败自愈 + 联动
 │   └── ws-hub.test.js            # 33 个回归用例：帧编解码 + 互动语节流 + 会话中枢
+├── mobile/
+│   └── android/                  # ★ Android 壳工程（WebView + 前台 Service 保活）
 ├── scripts/
+│   ├── check-tts.js              # ★ TTS / 声音复刻自检（上线前必跑）
 │   ├── start-all.js              # 一键启动：后端 + HTTPS 反代
 │   ├── https-proxy.js            # 只启动 HTTPS 反代（后端已单独在跑时用）
 │   ├── gen-dev-cert.js           # 生成自签开发证书（调 openssl）

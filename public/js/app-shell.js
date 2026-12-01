@@ -42,7 +42,13 @@
       ENV.pwa = !!(global.matchMedia && global.matchMedia('(display-mode: standalone)').matches)
         || (global.navigator && navigator.standalone === true);
     } catch (e) { ENV.pwa = false; }
-    if (global.ZhixunShell && global.ZhixunShell.version) ENV.shellVersion = String(global.ZhixunShell.version);
+    try {
+      if (global.ZhixunShell && typeof global.ZhixunShell.getVersion === 'function') {
+        ENV.shellVersion = String(global.ZhixunShell.getVersion() || '');
+      } else if (global.ZhixunShell && global.ZhixunShell.version) {
+        ENV.shellVersion = String(global.ZhixunShell.version);
+      }
+    } catch (e) { /* 壳未就绪 */ }
     return ENV;
   }
 
@@ -192,12 +198,20 @@
 
   global[NS] = api;
 
-  // 壳可以通过 window.ZX_SHELL_CALLBACK(...) 回传事件（如系统返回键）
+  /**
+   * 壳可以通过 window.ZX_SHELL_CALLBACK(...) 回传事件（如系统返回键）。
+   * 返回值必须是字符串：壳用 evaluateJavascript 读它，
+   * 'true' 表示 H5 已处理（别退出），'false' 表示交给系统。
+   */
   global.ZX_SHELL_CALLBACK = function (msg) {
     try {
       const o = typeof msg === 'string' ? JSON.parse(msg) : (msg || {});
-      if (o.type === 'back' && typeof global.__ZX_ON_BACK__ === 'function') global.__ZX_ON_BACK__();
-      if (o.type === 'resume' && wantAwake) acquireWakeLock();
-    } catch (e) { /* ignore */ }
+      if (o.type === 'back') {
+        const handled = typeof global.__ZX_ON_BACK__ === 'function' ? !!global.__ZX_ON_BACK__() : false;
+        return handled ? 'true' : 'false';
+      }
+      if (o.type === 'resume' && wantAwake) { acquireWakeLock(); return 'true'; }
+      return 'false';
+    } catch (e) { return 'false'; }
   };
 })(typeof window !== 'undefined' ? window : globalThis);
