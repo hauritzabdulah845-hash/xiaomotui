@@ -57,6 +57,13 @@ jobs:
         run: node scripts/sync-version.js --check
         # 这一步失败说明有人改了 lib/version.js 却忘了同步壳工程
 
+      # 静态检查放在真实构建**之前**：包名不一致、Manifest 引用了不存在的类、
+      # AGP 与 Gradle 版本对不上 —— 这些 200 毫秒就能查出来，
+      # 没必要等 Gradle 下载完 SDK 再报错。查不出的部分（Kotlin 编译、资源引用）
+      # 交给下面的真实构建。
+      - name: 工程静态自检（构建前的快速失败）
+        run: node scripts/check-android.js
+
       - name: 构建 debug APK
         working-directory: mobile/android
         run: ./gradlew --no-daemon assembleDebug --stacktrace

@@ -79,6 +79,45 @@ jobs:
       - name: 演示数据脚本可运行（不写库）
         run: node scripts/seed-demo.js --dry-run
 
+      # iOS 构建已降级为手动触发（要开发者账号），
+      # 但「H5 ↔ 原生壳」的契约不能没人守：
+      # 契约一断，壳装上了按什么都没反应，而且不报错。
+      # 这部分纯静态检查，ubuntu 上就能跑，不到 1 秒。
+      - name: iOS 工程完整性（不需要 Mac）
+        run: |
+          python3 - <<'PY'
+          import plistlib, json, pathlib, sys
+          bad = 0
+          pl = pathlib.Path('mobile/ios/ZhixunLiveCloud/Info.plist')
+          if not pl.exists():
+              print('✗ 缺 Info.plist'); sys.exit(1)
+          with open(pl, 'rb') as f:
+              d = plistlib.load(f)
+          print('✓ Info.plist 解析通过（%d 个键），Bundle ID = %s' % (len(d), d.get('CFBundleIdentifier')))
+          if 'UIBackgroundModes' not in d or 'audio' not in d.get('UIBackgroundModes', []):
+              print('✗ UIBackgroundModes 缺少 audio：切后台会立刻静音'); bad = 1
+          else:
+              print('✓ 后台音频已声明')
+          for f in pathlib.Path('mobile/ios').rglob('*.json'):
+              json.load(open(f)); print('✓ %s JSON 合法' % f)
+          n = len(list(pathlib.Path('mobile/ios').rglob('*.swift')))
+          print('✓ Swift 源文件 %d 个' % n)
+          sys.exit(1 if bad or n == 0 else 0)
+          PY
+
+      - name: H5 ↔ Android ↔ iOS 桥接契约
+        run: node --test tests/shell-contract.test.js
+
+      # 接口对接文档最容易出的问题是「文档里写了、代码里没有」，
+      # 对接方照着写完调半天才发现 404。清单从 server.js 生成，这里校验它没脱节。
+      - name: 接口清单未脱节
+        run: |
+          node scripts/api-catalog.js --check docs/接口清单.md
+          # 再确认生成结果和提交的版本一致（有人改了 server.js 忘了重新生成）
+          node scripts/api-catalog.js > /tmp/catalog.md
+          diff -q /tmp/catalog.md docs/接口清单.md \
+            || { echo '::error title=接口清单过期::server.js 变了但 docs/接口清单.md 没重新生成，跑：node scripts/api-catalog.js > docs/接口清单.md'; exit 1; }
+
   smoke:
     name: 起服务 + 演示环境自检
     runs-on: ubuntu-latest

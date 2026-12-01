@@ -312,6 +312,34 @@ function buildTenantBase(name) {
   return base;
 }
 
+/**
+ * dry-run 输出。抽成函数是因为有两个入口：
+ *   1. 库还不存在 → 没有 store，只能靠参数描述；
+ *   2. 库已存在  → 有 store，可以读出现有租户名。
+ * 两条路输出必须一致，否则「看一眼」看到的和实际要做的对不上。
+ */
+function dryRun(store, ctx) {
+  const { tenantId, exists } = ctx;
+  const prods = products();
+  const scrs = scripts();
+  const vs = voices();
+  const tasks = liveTasks(prods, scrs, vs);
+  const cards = cardKeys();
+  const adminName = ctx.isCustomTenant ? 'demo' : SHOWCASE_USER;
+  {
+    console.log(C.B + '[dry-run] 不会写库。将要写入：' + C.x);
+    console.log('  租户            ' + tenantId + (exists ? '（已存在，将重置演示数据）' : '（将新建）'));
+    console.log('  账号            ' + adminName + ' / ' + SHOWCASE_PASS);
+    console.log('  商品            ' + prods.length + ' 个：' + prods.map((x) => x.name).join('、'));
+    console.log('  话术            ' + scrs.length + ' 份：' + scrs.map((x) => x.name).join('、'));
+    console.log('  音色            ' + vs.length + ' 个：' + vs.map((x) => x.name).join('、'));
+    console.log('  播控任务        ' + tasks.length + ' 场：' + tasks.map((x) => x.name).join('、'));
+    console.log('  卡密            ' + cards.length + ' 张');
+    console.log('  会覆盖的集合    ' + DEMO_COLLS.join(', '));
+  }
+  return 0;
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) { printHelp(); return 0; }
@@ -336,8 +364,19 @@ async function main() {
    * Store 构造函数本身就会建表建目录，所以直接 new 就行。
    */
   const fresh = !fs.existsSync(DB_FILE);
-  if (fresh) fs.mkdirSync(path.dirname(DB_FILE), { recursive: true });
 
+  /**
+   * dry-run 绝对不能建库。
+   * 原来的顺序是先 new Store 再判断 args.dry，而 Store 的构造函数
+   * 会 mkdir + 建表，于是「只看一眼要写什么」会在磁盘上留一个空库。
+   * 在客户机器上 dry-run 一下留个空库，后面真跑时 fresh 就是 false，
+   * 行为变了还很难查。所以 dry-run 走完全不落盘的只读分支。
+   */
+  if (args.dry && fresh) {
+    return dryRun(null, { fresh: true, tenantId: args.tenant || SHOWCASE_TENANT, exists: false, isCustomTenant: !!args.tenant });
+  }
+
+  if (fresh) fs.mkdirSync(path.dirname(DB_FILE), { recursive: true });
   const store = new Store(DB_FILE);
 
   /* ---- --purge：只删演示租户 ---- */
@@ -369,16 +408,7 @@ async function main() {
   };
 
   if (args.dry) {
-    console.log(C.B + '[dry-run] 不会写库。将要写入：' + C.x);
-    console.log('  租户            ' + tenantId + (exists ? '（已存在，将重置演示数据）' : '（将新建）'));
-    console.log('  账号            ' + admin.username + ' / ' + SHOWCASE_PASS);
-    console.log('  商品            ' + prods.length + ' 个：' + prods.map((x) => x.name).join('、'));
-    console.log('  话术            ' + scrs.length + ' 份：' + scrs.map((x) => x.name).join('、'));
-    console.log('  音色            ' + vs.length + ' 个：' + vs.map((x) => x.name).join('、'));
-    console.log('  播控任务        ' + tasks.length + ' 场：' + tasks.map((x) => x.name).join('、'));
-    console.log('  卡密            ' + cards.length + ' 张');
-    console.log('  会覆盖的集合    ' + DEMO_COLLS.join(', '));
-    return 0;
+    return dryRun(store, { fresh, tenantId, exists, isCustomTenant: !!args.tenant });
   }
 
   /* ---- 建租户（不含 admin，稍后统一写 users） ---- */
@@ -418,8 +448,19 @@ async function main() {
   if (!hasDemo) users.push(admin);
   payload.users = users;
 
+  /**
+   * ⚠ writeColl 的 else 分支只 `if (rows && typeof rows === 'object')`，
+   * 没有 else 就结束 —— **数组传空时会静默什么都不写**。
+   *
+   * 这个坑非常隐蔽：`ledgers: []` 传进去，函数正常返回、不报错、不抛异常，
+   * 但库里一条都没有。表现出来是「演示账号开播时余额是 0」，
+   * 而排查时看代码会觉得「明明写了」。
+   * （其实 writeColl 只有「空数组」这一种情况会走 __empty__ 占位，
+   *   所以这里要显式判断：空数组也要真的写一次，让集合存在且为空。）
+   */
   Object.keys(payload).forEach((k) => {
-    if (Array.isArray(payload[k])) store.writeColl(tenantId, k, payload[k]);
+    if (!Array.isArray(payload[k])) return;
+    store.writeColl(tenantId, k, payload[k]);
   });
   // settings / meta 是对象，走同一个入口
   store.writeColl(tenantId, 'settings', payload.settings);

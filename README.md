@@ -25,8 +25,9 @@
 | 原生壳（锁屏保活 / 桌面图标 / 浮窗） | 🔶 前端就绪，壳工程待移动端（`docs/原生壳接入说明.md`） |
 | 真实平台弹幕 | ⏸ 未接（合规红线，需抖音互动插件资质，理由见 `docs/P0-P3实施记录.md` §5） |
 | **客户交付包**（演示数据 + 演示脚本 + 异议应答 + 一键自检） | ✅ 真实可用，`node scripts/seed-demo.js` |
-| **Android 构建自动化** | ✅ 可出未签名 APK（GitHub Actions），签名配 Secrets 即生效 |
-| **iOS 构建自动化** | 🔶 结构校验已在 CI 跑；真机包需 macOS runner + 开发者账号 |
+| **接口对接**（REST + WebSocket + 桥接 + 自定义 TTS） | ✅ 见 `docs/接口对接方案.md`，接口清单自动生成且 CI 校验 |
+| **Android 构建自动化** | ✅ 可出未签名 APK；构建前有 11 项静态自检，签名配 Secrets 即生效 |
+| **iOS 构建自动化** | ⏸ 已缓（仅手动触发）。契约校验照旧在 CI 跑，工程不会烂 |
 | 数字人形象 / 视频合成 | ❌ 不做（合规红线） |
 
 > 对标小魔推 AI 闪播的逐项对比见 `docs/对标小魔推AI闪播-功能对比.md`（17 胜 / 7 平 / 8 负，8 项落后集中在声音与端形态）。
@@ -161,7 +162,11 @@ zhixun-livecloud/
 │   ├── 产品线裁剪与直播语音中控.md  # 网页后台 vs APP 的模块边界、播控设计、计费口径
 │   ├── 上线安全门槛与对账.md       # v2.2 的口令/加密/证书/对账设计与实测
 │   ├── 帮卖语音与蓝波逆向-差距与升级方案.md # 两个 APK 的取证、差距与升级路线
-│   └── 云播控WS指令流与播放器.md   # ★★★ v2.3 协议、状态机、播放器与端到端实测
+│   ├── 云播控WS指令流与播放器.md   # ★★★ v2.3 协议、状态机、播放器与端到端实测
+│   ├── 接口对接方案.md            # ★★★ 四种对接形态、鉴权、WS、桥接、自定义 TTS
+│   ├── 接口清单.md                # 自动生成（勿手改），CI 校验不脱节
+│   ├── 客户演示脚本.md            # 15 分钟演示动线
+│   └── 常见异议应答.md            # 15 条异议标准答法
 ├── tests/
 │   ├── merge-caps.test.js        # 26 个回归用例：合并 + 类型 + 能力 + 迁移标记
 │   ├── keyword-rules.test.js     # 17 个回归用例：规则引擎 + 合并窗口
@@ -176,7 +181,9 @@ zhixun-livecloud/
 │   ├── pricing.test.js           # 29 个回归用例：成本折算 + 套餐自洽 + 毛利与报价
 │   ├── ground-reply.test.js      # 16 个回归用例：素材应答 + 租户上下文 + 音色解析
 │   ├── shell-contract.test.js    # 17 个回归用例：H5↔Android↔iOS 桥接契约
-│   └── version-sync.test.js      #  8 个回归用例：版本号单一真相源 + 编码规则
+│   ├── version-sync.test.js      #  8 个回归用例：版本号单一真相源 + 编码规则
+│   ├── api-contract.test.js      # 18 个回归用例：文档承诺必须与代码一致
+│   └── android-check.test.js     # 11 个回归用例：故意造坏工程，验证自检能抓到
 ├── mobile/
 │   ├── android/                  # ★ Android 壳工程（WebView + 前台 Service 保活）
 │   └── ios/                      # ★ iOS 壳工程（WKWebView + 后台音频 + 异步桥垫片）
@@ -185,6 +192,8 @@ zhixun-livecloud/
 │   ├── seed-demo.js              # ★ 一键铺演示数据（独立租户，不碰真实数据）
 │   ├── check-demo.js             # ★ 演示环境自检：真实 WS 链路跑一遍素材应答
 │   ├── sync-version.js           # ★ 版本号同步到 Android/iOS 工程（--check 给 CI 用）
+│   ├── api-catalog.js            # ★★ 从 server.js 提取接口清单（生成对接文档 + CI 防脱节）
+│   ├── check-android.js          # ★★ Android 工程静态自检（无需 SDK/JDK，11 项）
 │   ├── soak-live.js              # ★ 长跑压测：真实 WS 播报 + 断连干扰 + 出报告
 │   ├── start-all.js              # 一键启动：后端 + HTTPS 反代
 │   ├── https-proxy.js            # 只启动 HTTPS 反代（后端已单独在跑时用）
@@ -258,13 +267,47 @@ node scripts/check-demo.js
 > `seed-demo.js` 只写这一个租户，`--purge` 也只删这一个。
 > 在客户真实租户上演示是事故，所以自检脚本会先确认当前登录的就是演示租户。
 
+### 接口对接
+
+完整方案见 **`docs/接口对接方案.md`**，接口清单见 **`docs/接口清单.md`**（自动生成，勿手改）。
+
+四种形态，按「能不改系统就不改系统」排序：
+
+| 形态 | 适用 | 工作量 |
+|---|---|---|
+| **A 卡密接入**（零代码） | 客户已有售卖系统，只想卖服务 | 0 |
+| **B REST**（服务端到服务端） | 客户后台要拉流水、用量、开账号 | 1–3 人日 |
+| **C WebSocket** | 客户有自有播放端/大屏/硬件 | 3–5 人日 |
+| **D 嵌入 H5** | 客户 App 里加直播 tab | 5–10 人日 |
+
+```bash
+# 重新生成接口清单（改了 server.js 之后必跑，否则 CI 会红）
+node scripts/api-catalog.js > docs/接口清单.md
+
+# 校验文档里列的接口都真实存在
+node scripts/api-catalog.js --check docs/接口清单.md
+```
+
+> 清单是**从 `server.js` 机器提取**的，不是手写。
+> 手写接口文档 100% 会脱节，脱节方式是「文档里有、代码里没有」——
+> 对接方照着写完调半天才发现 404。CI 每次 push 都校验清单与源码一致。
+
+---
+
 ### 构建自动化（GitHub Actions）
 
 | 工作流 | 触发 | 产出 |
 |---|---|---|
-| `.github/workflows/ci.yml` | push / PR | 全量单测（Node 20+22）+ 语法 + 版本一致性 + 起服务跑演示自检 |
-| `.github/workflows/android.yml` | 改动 `mobile/android/**` | `app-debug.apk` + `app-release-unsigned.apk`；配了签名 Secrets 自动出签名包 |
-| `.github/workflows/ios.yml` | 改动 `mobile/ios/**` | **无需 Mac** 的结构校验（plist / JSON / pbxproj / 桥接契约）；手动触发且配 Secrets 才在 macOS 上归档 |
+| `.github/workflows/ci.yml` | push / PR | 全量单测（Node 20+22）+ 语法 + 版本一致性 + iOS 工程完整性 + 桥接契约 + 接口清单防脱节 + 起服务跑演示自检 |
+| `.github/workflows/android.yml` | 改动 `mobile/android/**` | 先跑 11 项静态自检快速失败，再出 `app-debug.apk` + `app-release-unsigned.apk`；配了签名 Secrets 自动出签名包 |
+| `.github/workflows/ios.yml` | **仅手动触发**（暂缓） | 结构校验（plist / JSON / pbxproj）；勾选真机构建且配 Secrets 才在 macOS 上归档 |
+
+> **iOS 为什么暂缓**：真机包必须有 Apple Developer 账号（$99/年），
+> 账号没到位之前跑出来的东西没人下载，只会白占 CI 额度和告警噪音。
+> 但**「壳和 H5 的约定有没有断」这件事不能没人管** ——
+> 那部分（`tests/shell-contract.test.js` + Info.plist 完整性）已经搬进 `ci.yml`，
+> 每次 push 都跑，所以 iOS 工程不会在无人看管的情况下烂掉。
+> 等账号到位：把 `ios.yml` 里注释掉的 `push`/`pull_request` 两段取消注释即可恢复。
 
 签名密钥**绝不入库**。要出正式包，在仓库 Secrets 里配这四个即可，工作流不用改：
 

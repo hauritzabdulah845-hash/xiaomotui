@@ -1,5 +1,7 @@
 name: iOS 构建
 
+# 状态：⏸ 已降级为**手动触发**（见 on 段说明）。iOS 排期往后放，先把 Android 和接口做实。
+#
 # 产出：未签名的 .ipa（模拟器/自签场景）或 .xcarchive
 #
 # ⚠ 现实约束，必须写在最前面：
@@ -16,23 +18,26 @@ name: iOS 构建
 # 而一旦账号到位，不用改一行 workflow。
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'mobile/ios/**'
-      - 'public/js/app-shell.js'
-      - '.github/workflows/ios.yml'
-  pull_request:
-    paths:
-      - 'mobile/ios/**'
-      - 'public/js/app-shell.js'
-      - '.github/workflows/ios.yml'
+  # ⚠ 目前**只能在 Actions 页面手动触发**，不随 push / PR 自动跑。
+  #
+  # 原因：真机包必须有 Apple Developer 账号（$99/年），账号没到位之前
+  # 这个 workflow 跑出来的东西没人会下载，只会白占 CI 额度和告警噪音。
+  # 契约校验（tests/shell-contract.test.js）不依赖它 —— 那部分在 ci.yml 里
+  # 每次 push 都会跑，所以 iOS 就算不构建，「壳和 H5 的约定有没有断」照样守得住。
+  #
+  # 等有了开发者账号：把下面 push / pull_request 两段取消注释即可恢复自动跑。
   workflow_dispatch:
     inputs:
       build_for_device:
         description: '是否尝试真机构建（需要 macOS runner + 签名 Secrets）'
         type: boolean
         default: false
+
+  # push:
+  #   branches: [main]
+  #   paths: ['mobile/ios/**', 'public/js/app-shell.js', '.github/workflows/ios.yml']
+  # pull_request:
+  #   paths: ['mobile/ios/**', 'public/js/app-shell.js', '.github/workflows/ios.yml']
 
 concurrency:
   group: ios-${{ github.ref }}
@@ -121,8 +126,8 @@ jobs:
     runs-on: macos-14
     timeout-minutes: 40
     needs: validate
-    # 手动触发时没勾「真机构建」就跳过；PR 上永远不跑（省时间也省 macOS 额度）
-    if: github.event_name == 'workflow_dispatch' && inputs.build_for_device
+    # 手动触发时没勾「真机构建」就跳过（省 macOS 额度）
+    if: inputs.build_for_device
 
     steps:
       - uses: actions/checkout@v4
