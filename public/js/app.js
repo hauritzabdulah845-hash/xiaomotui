@@ -1,4 +1,4 @@
-/* 全域智营 OmniGrowth AI — 前端业务系统 */
+/* 智讯云播 Zhixun LiveCloud — 前端业务系统 */
 'use strict';
 
 const $ = (s, r) => (r || document).querySelector(s);
@@ -171,7 +171,7 @@ function renderLogin() {
   let tab = 'login';
   const draw = () => {
     $('#loginRoot').innerHTML = '<div class="login-page"><div class="login-card">' +
-      '<h1>全域智营</h1><p>OmniGrowth AI · 全域业务管理系统</p>' +
+      '<h1>智讯云播</h1><p>智讯网络科技 · 直播语音中控</p>' +
       '<div class="login-tabs"><button data-tab="login" class="' + (tab === 'login' ? 'on' : '') + '">登录</button>' +
       '<button data-tab="reg" class="' + (tab === 'reg' ? 'on' : '') + '">免费开通</button></div>' +
       (tab === 'login'
@@ -928,7 +928,7 @@ function bindSystem() {
   $('#btnExport').onclick = async () => {
     const d = await api('/api/action/exportAll','POST',{});
     const blob = new Blob([JSON.stringify(d.data, null, 2)], { type:'application/json' });
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = '全域智营数据备份.json'; a.click();
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = '智讯云播数据备份.json'; a.click();
     toast('已导出备份');
   };
   $('#btnImport').onclick = () => {

@@ -1,6 +1,7 @@
-# 全域智营 · 直播语音版（OmniGrowth AI LivePilot）
+# 智讯云播 · 直播语音版（Zhixun LiveCloud）
 
 > 一人控多场：话术、音色、报时、插话、时长计费
+> 出品方：**智讯网络科技** ｜ 技术平台：智讯云播（Zhixun LiveCloud）
 > **多租户 SaaS 业务系统**：AI 直播语音中控（不含 GEO / 矩阵发布线）。
 
 - **版本**：2.3.0（v2.2 上线安全门槛之上，补齐「云端播控大脑 + 浏览器播放器」：WebSocket 指令流、8 种音频编排、五类互动语、段末等待对齐、断线续播）
@@ -15,7 +16,7 @@
 ### 1.1 本地开发（明文 HTTP，只跑后端）
 
 ```bash
-cd 全域智营
+cd zhixun-livecloud
 node server.js              # 或双击 start.bat
 ```
 
@@ -77,7 +78,7 @@ node scripts/reset-password.js tenantA 'Xxx@123456' --tenant platform   # 同名
 ## 二、目录结构
 
 ```
-全域智营/
+zhixun-livecloud/
 ├── server.js                     # 主服务：seed、40 个有效动作、路由、鉴权、抖音适配器、播控定时器
 ├── lib/
 │   ├── store.js                  # ★ 多租户数据层：SQLite + AsyncLocalStorage + DB 代理

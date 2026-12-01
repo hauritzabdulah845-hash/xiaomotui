@@ -1,5 +1,5 @@
 /* ==========================================================================
-   全域智营 · AI 直播语音 APP (H5 端核心逻辑)
+   智讯云播 · AI 直播语音 APP (H5 端核心逻辑)
    直连多租户后端 API (/api/*) + 云播控指令流 (/ws/live)
    ========================================================================== */
 (function () {
@@ -210,7 +210,7 @@
 
     if (island && islandText) {
       island.classList.toggle('live-active', isLive);
-      islandText.textContent = LIVE_WS.connected ? '云播控直播中' : (isLive ? '任务直播中' : 'AI LivePilot');
+      islandText.textContent = LIVE_WS.connected ? '云播控直播中' : (isLive ? '任务直播中' : '智讯云播');
     }
     if (tabDot) tabDot.style.display = isLive ? 'block' : 'none';
     if (wsTag) {
@@ -515,7 +515,7 @@
             <path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8" stroke-linecap="round"/>
           </svg>
         </div>
-        <h2>全域智营 · 直播语音</h2>
+        <h2>智讯云播 · 直播语音</h2>
         <p>一人控多场 · AI 助播 · 8 种音频编排 · 实时弹幕场控</p>
 
         <div class="segmented" style="margin-bottom:16px">
@@ -669,7 +669,7 @@
       <div class="app-header">
         <div>
           <div class="app-header-title">
-            <span>${esc((STATE.db.settings && STATE.db.settings.platformName) || tenant.name || '全域智营')}</span>
+            <span>${esc((STATE.db.settings && STATE.db.settings.platformName) || tenant.name || '智讯云播')}</span>
             <span class="pill ${ctx.isPlatform ? 'warn' : 'ok'}">${ctx.isPlatform ? '平台超管' : esc(tenant.plan || '标准版')}</span>
           </div>
           <div class="app-header-sub">账号：${esc((ctx.user && ctx.user.name) || '管理员')} · 一人控多场 AI 语音场控</div>

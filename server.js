@@ -1,5 +1,5 @@
 /**
- * 全域智营 OmniGrowth AI — 多租户业务服务（v2.3 云播控版）
+ * 智讯云播 Zhixun LiveCloud — 多租户业务服务（v2.3 云播控版）
  * 启动：node server.js  （或双击 start.bat）
  * 数据：data/omnigrowth.db（SQLite，WAL），按租户隔离
  * 说明：仍为零第三方依赖，仅用 Node 内置模块。
@@ -109,12 +109,12 @@ function seed() {
   const t = Date.now();
   const day = (d) => new Date(t + d * 86400000).toISOString().slice(0, 10);
   const d = {
-    meta: { version: '1.1.0', createdAt: now(), name: '全域智营 OmniGrowth AI · 直播语音版' },
+    meta: { version: '1.1.0', createdAt: now(), name: '智讯云播 Zhixun LiveCloud · 直播语音版' },
     users: [
       { id: uid(), username: 'admin', password: hashPwd(INITIAL_ADMIN_PASSWORD), name: '系统管理员', role: '超级管理员', status: '启用', createdAt: now(), pwdChangedAt: '', pwdMustChange: true }
     ],
     settings: {
-      platformName: '全域智营', slogan: '全域流量 · AI 驱动 · 持续增长', domain: '', contact: '',
+      platformName: '智讯云播', slogan: '智讯云播 · 让每场直播都成为增长引擎', domain: '', contact: '',
       theme: 'light', industry: '企业服务', serviceExpire: day(365),算力单价: 1, defaultSeatQuota: 100,
       douyinClientKey: '', douyinClientSecret: '', douyinRedirectUri: '', douyinScope: 'user_info', douyinMock: false,
       aiReplyMergeEnabled: false, aiReplyMergeWindowMs: 3000, aiReplyMergeMaxItems: 3,
@@ -742,7 +742,7 @@ function generateScript(p) {
 【信任背书】我们已经服务了大量客户，所有效果都可以验证，不是空口承诺。
 【促单转化】今天直播间专属价，只有本场有效。点击下方小黄车/团购链接，锁定名额。
 【结尾留资】没听全的可以点关注，私信"资料"领取完整方案。`;
-  return `${opening}\n${body}\n${extra ? '\n【补充要求】' + extra : ''}\n\n—— 由全域智营 AI 话术引擎生成，请结合实际情况审核后使用。`;
+  return `${opening}\n${body}\n${extra ? '\n【补充要求】' + extra : ''}\n\n—— 由智讯云播 AI 话术引擎生成，请结合实际情况审核后使用。`;
 }
 function generateCopy(p) {
   const kw = p.keyword || '全域营销';
@@ -1315,7 +1315,7 @@ async function handleAction(action, p) {
       }).join('');
       const html = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + eh(s.platformName || '微官网') + '</title>' +
         '<style>body{margin:0;font:15px/1.7 -apple-system,"Microsoft YaHei",sans-serif;color:#1b2437;background:#f6f8fc}header{background:#fff;border-bottom:1px solid #e4e9f3;padding:34px 24px;text-align:center}header h1{margin:0;font-size:28px}header p{color:#66748d;margin:8px 0 0}main{max-width:880px;margin:0 auto;padding:28px 20px 70px}section{background:#fff;border:1px solid #e4e9f3;border-radius:14px;padding:20px 24px;margin-bottom:16px}h2{font-size:17px;margin:0 0 14px;padding-left:10px;border-left:4px solid #3457d5}article{border-bottom:1px solid #eef1f7;padding:10px 0}article:last-child{border-bottom:none}h3{font-size:15px;margin:0 0 4px}article p{margin:0;color:#5b6880;white-space:pre-wrap}footer{text-align:center;color:#8a95a9;font-size:12px;padding:20px}</style></head><body>' +
-        '<header><h1>' + eh(s.platformName || '微官网') + '</h1><p>' + eh(s.slogan || '') + '</p><p>' + eh(s.contact || '') + '</p></header><main>' + (sections || '<section><h2>站点内容</h2><article><p>暂无已发布内容，请先在微官网内容管理中添加。</p></article></section>') + '</main><footer>由全域智营 OmniGrowth AI 生成</footer></body></html>';
+        '<header><h1>' + eh(s.platformName || '微官网') + '</h1><p>' + eh(s.slogan || '') + '</p><p>' + eh(s.contact || '') + '</p></header><main>' + (sections || '<section><h2>站点内容</h2><article><p>暂无已发布内容，请先在微官网内容管理中添加。</p></article></section>') + '</main><footer>由智讯云播 Zhixun LiveCloud 生成</footer></body></html>';
       fs.mkdirSync(path.join(PUBLIC, 'site'), { recursive: true });
       fs.writeFileSync(path.join(PUBLIC, 'site', 'index.html'), html, 'utf8');
       const rec = (DB.siteConfig || []).find(x => x.key === 'serviceStatus');
@@ -2669,7 +2669,7 @@ const backupJob = startBackupScheduler();
 server.listen(PORT, HOST, () => {
   const s = store.stats();
   console.log('');
-  console.log('全域智营 OmniGrowth AI v2.3 已启动');
+  console.log('智讯云播 Zhixun LiveCloud v2.3 已启动');
   console.log('监听地址：' + HOST + ':' + PORT + (HOST === '0.0.0.0' ? '（局域网可直接访问，仅建议内网调试）' : '（仅本机，外部需经 HTTPS 反代）'));
   if (PROXY_SECRET) {
     const hp = String(process.env.HTTPS_PORT || process.env.PUBLIC_PORT || '');
