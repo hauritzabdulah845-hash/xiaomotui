@@ -58,7 +58,7 @@ function checkUpstream(host, port) {
   const sec = cfg.secret ? '已启用（X-Proxy-Secret）' : '未启用（建议 start-all.js 自动生成）';
   console.log('');
   console.log('══════════════════════════════════════════════════════');
-  console.log(' 全域智营 · HTTPS 反向代理 v' + require('../lib/https-proxy').VERSION);
+  console.log(' 智讯云播 · HTTPS 反向代理 v' + require('../lib/https-proxy').VERSION);
   console.log('══════════════════════════════════════════════════════');
   console.log(' HTTPS 监听  : ' + cfg.bind + ':' + cfg.httpsPort);
   console.log(' HTTP  监听  : ' + (cfg.httpPort > 0 ? cfg.bind + ':' + cfg.httpPort + (cfg.redirect ? '（301 → HTTPS）' : '') : '已关闭'));

@@ -102,7 +102,7 @@ function main() {
     '-days', String(args.days), '-nodes',
     '-keyout', keyPath,
     '-out', certPath,
-    '-subj', '/C=CN/O=OmniGrowth Dev/CN=' + cn,
+    '-subj', '/C=CN/O=Zhixun Network Technology Dev/CN=' + cn,
     '-addext', 'basicConstraints=critical,CA:FALSE',
     '-addext', 'keyUsage=critical,digitalSignature,keyEncipherment',
     '-addext', 'extendedKeyUsage=serverAuth',

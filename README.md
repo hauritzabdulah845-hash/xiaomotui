@@ -1,12 +1,30 @@
-# 全域智营 · 直播语音版（OmniGrowth AI LivePilot）
+# 智讯云播 · 直播语音版（Zhixun LiveCloud）
 
 > 一人控多场：话术、音色、报时、插话、时长计费
+> 出品方：**智讯网络科技** ｜ 技术平台：智讯云播（Zhixun LiveCloud）
 > **多租户 SaaS 业务系统**：AI 直播语音中控（不含 GEO / 矩阵发布线）。
 
-- **版本**：2.3.0（v2.2 上线安全门槛之上，补齐「云端播控大脑 + 浏览器播放器」：WebSocket 指令流、8 种音频编排、五类互动语、段末等待对齐、断线续播）
+- **版本**：2.4.0（v2.3 云播控之上，补齐 P0–P2：**真实音色克隆**、服务端 TTS、**原生壳适配层 / PWA**、**商品素材库驱动话术与应答**）
 - **形态**：单进程 Node 服务 + 单页前端 + 独立播放器页 + SQLite（WAL），**零第三方依赖**，只用 Node 内置模块
 - **规模**：**20 个企业端模块 + 2 个平台端模块（共 22 个） / 40 个有效业务动作** / 按租户隔离的数据集 / 1 条 WS 指令流（14 类下行 + 8 类上行）
 - **产品线边界**：原厂网页后台同时有 GEO（107 个 `/biz/geo/*` 接口）、矩阵发布（约 23 个）、直播语音（36 个 `/biz/ail/*`）三条线；手机 APP（`com.zhuoxu.ailive`）**只做直播语音**。本版本按 APP 定位，GEO / 矩阵页面与接口已下线（历史数据留在库里但不对外）。
+
+---
+
+## 〇、能力边界（v2.4 更新）
+
+| 能力 | 状态 |
+|---|---|
+| 云端播控 + WS 指令流 + 8 种播报模式 + 段末等待对齐 | ✅ 真实可用 |
+| 真实音色克隆（5–30 秒样本 → 专属音色） | ✅ 代码就绪，填 TTS key 即生效（见 `docs/P0-P3实施记录.md`） |
+| 复刻状态自动轮询（异步复刻完成自动转「训练完成」） | ✅ 已接入，20 秒一轮，可 `VOICE_POLLER=0` 关闭 |
+| 服务端 TTS 出声 | ✅ 代码就绪，未配 key 时降级浏览器朗读 |
+| 商品素材库 → 话术 / 弹幕应答的依据 | ✅ 真实可用 |
+| 原生壳（锁屏保活 / 桌面图标 / 浮窗） | 🔶 前端就绪，壳工程待移动端（`docs/原生壳接入说明.md`） |
+| 真实平台弹幕 | ⏸ 未接（合规红线，需抖音互动插件资质，理由见 `docs/P0-P3实施记录.md` §5） |
+| 数字人形象 / 视频合成 | ❌ 不做（合规红线） |
+
+> 对标小魔推 AI 闪播的逐项对比见 `docs/对标小魔推AI闪播-功能对比.md`（17 胜 / 7 平 / 8 负，8 项落后集中在声音与端形态）。
 
 ---
 
@@ -15,11 +33,19 @@
 ### 1.1 本地开发（明文 HTTP，只跑后端）
 
 ```bash
-cd 全域智营
+cd zhixun-livecloud
 node server.js              # 或双击 start.bat
 ```
 
 打开 `http://127.0.0.1:8787`
+
+**语音链路自检**（配完 TTS key 后必跑）：
+
+```bash
+node scripts/check-tts.js --all
+```
+
+退出码 0 = 全通；详见 `docs/上线自检清单.md`。
 
 ### 1.2 对外 / 正式（HTTPS，一条命令起全套，推荐）
 
@@ -77,9 +103,11 @@ node scripts/reset-password.js tenantA 'Xxx@123456' --tenant platform   # 同名
 ## 二、目录结构
 
 ```
-全域智营/
+zhixun-livecloud/
 ├── server.js                     # 主服务：seed、40 个有效动作、路由、鉴权、抖音适配器、播控定时器
 ├── lib/
+│   ├── voice-clone.js            # ★ 真实音色克隆：样本落盘 / 服务商复刻 / 状态查询
+│   ├── voice-clone-poller.js     # ★ 复刻状态轮询器：异步复刻完成自动落库
 │   ├── store.js                  # ★ 多租户数据层：SQLite + AsyncLocalStorage + DB 代理
 │   ├── ai.js                     # ★ AI 双通道适配器（真实模型 / 本地模板）
 │   ├── https-proxy.js            # ★ HTTPS 反向代理（TLS 终止、安全头、XFF、证书热重载）
@@ -123,7 +151,10 @@ node scripts/reset-password.js tenantA 'Xxx@123456' --tenant platform   # 同名
 │   ├── audio-plan.test.js        # 24 个回归用例：8 模式 + 切分 + 防连续重复 + 插播
 │   ├── live-protocol.test.js     # 17 个回归用例：组帧 + 等待对齐 + 失败自愈 + 联动
 │   └── ws-hub.test.js            # 33 个回归用例：帧编解码 + 互动语节流 + 会话中枢
+├── mobile/
+│   └── android/                  # ★ Android 壳工程（WebView + 前台 Service 保活）
 ├── scripts/
+│   ├── check-tts.js              # ★ TTS / 声音复刻自检（上线前必跑）
 │   ├── start-all.js              # 一键启动：后端 + HTTPS 反代
 │   ├── https-proxy.js            # 只启动 HTTPS 反代（后端已单独在跑时用）
 │   ├── gen-dev-cert.js           # 生成自签开发证书（调 openssl）

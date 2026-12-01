@@ -1,4 +1,4 @@
-/* 全域智营 OmniGrowth AI — 前端业务系统 */
+/* 智讯云播 Zhixun LiveCloud — 前端业务系统 */
 'use strict';
 
 const $ = (s, r) => (r || document).querySelector(s);
@@ -171,7 +171,7 @@ function renderLogin() {
   let tab = 'login';
   const draw = () => {
     $('#loginRoot').innerHTML = '<div class="login-page"><div class="login-card">' +
-      '<h1>全域智营</h1><p>OmniGrowth AI · 全域业务管理系统</p>' +
+      '<h1>智讯云播</h1><p>智讯网络科技 · 直播语音中控</p>' +
       '<div class="login-tabs"><button data-tab="login" class="' + (tab === 'login' ? 'on' : '') + '">登录</button>' +
       '<button data-tab="reg" class="' + (tab === 'reg' ? 'on' : '') + '">免费开通</button></div>' +
       (tab === 'login'
@@ -910,6 +910,20 @@ function systemHTML() {
     '<button id="btnExport">导出全部数据</button><button id="btnImport">导入数据</button><button id="btnReset">重置演示数据</button>' +
     '</div><div class="tip">数据保存在服务端 SQLite（data/omnigrowth.db），按租户隔离。建议定期导出备份。导入会覆盖本企业全部业务数据，不会影响其他企业。</div>' +
     '<h3 style="margin-top:20px">服务状态</h3><div class="tip">版本 2.3.0 · 多租户直播语音版（共 22 个模块 / 40 个有效动作 / 1 条 WS 指令流）。已接云播控与浏览器播放器；GEO 与矩阵发布线已下线；上线前的证书、口令、字段加密状态请到「安全与上线检查」查看。</div></div>' +
+    '<div class="panel box" style="grid-column:1/-1"><h3>语音合成与音色复刻（TTS）</h3>' +
+    '<div class="tip" style="margin-bottom:12px">填好服务商与 Key 后：播报会从「文字稿」变成真实音频，音色克隆也会从演示模式切换为真实复刻。同一个 Key 同时用于合成与复刻。</div>' +
+    '<div class="form-grid">' +
+    '<div class="field"><label>服务商</label><select id="ttsProvider">' +
+      [['','未配置（纯文本降级）'],['aliyun','阿里 DashScope · CosyVoice'],['volc','火山引擎 · 语音合成'],['openai','OpenAI 兼容接口'],['custom','自建 TTS 服务']]
+        .map(function(o){ return '<option value="'+o[0]+'"'+((s.ttsProvider||'')===o[0]?' selected':'')+'>'+o[1]+'</option>'; }).join('') +
+    '</select></div>' +
+    '<div class="field"><label>模型 / AppID</label><input id="ttsModel" value="' + esc(s.ttsModel || '') + '" placeholder="cosyvoice-v2 / volc appid"></div>' +
+    '<div class="field"><label>接口地址（可选）</label><input id="ttsBaseUrl" value="' + esc(s.ttsBaseUrl || '') + '" placeholder="留空用官方默认"></div>' +
+    '<div class="field"><label>API Key</label><input id="ttsApiKey" type="password" value="' + esc(s.ttsApiKey ? '******' : '') + '" placeholder="留空则不修改"></div>' +
+    '<div class="field"><label>默认音色</label><input id="ttsVoice" value="' + esc(s.ttsVoice || '') + '" placeholder="longxiaochun / alloy"></div>' +
+    '<div class="field"><label>复刻目标模型</label><input id="voiceCloneTargetModel" value="' + esc(s.voiceCloneTargetModel || 'cosyvoice-v2') + '" placeholder="cosyvoice-v2"></div>' +
+    '</div><div style="margin-top:16px"><button class="btn primary" id="saveTts">保存语音配置</button><button class="btn" id="testTts" style="margin-left:8px">测试合成</button></div>' +
+    '<div class="tip" id="ttsStatus">当前：' + (s.ttsProvider ? ('已选择 ' + esc(s.ttsProvider) + '，保存后生效') : '未配置 —— 播控与话术照常可用，但不会出声（浏览器朗读兜底）') + '</div></div>' +
     '<div class="panel box" style="grid-column:1/-1"><h3>AI 引擎</h3>' +
     '<div class="form-grid">' +
     '<div class="field"><label>引擎模式</label><select id="aiProvider"><option value="local"' + ((s.aiProvider || 'local') === 'local' ? ' selected' : '') + '>本地模板引擎（免费，效果稳定）</option><option value="openai"' + (s.aiProvider === 'openai' ? ' selected' : '') + '>真实大模型（OpenAI 兼容接口）</option></select></div>' +
@@ -928,7 +942,7 @@ function bindSystem() {
   $('#btnExport').onclick = async () => {
     const d = await api('/api/action/exportAll','POST',{});
     const blob = new Blob([JSON.stringify(d.data, null, 2)], { type:'application/json' });
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = '全域智营数据备份.json'; a.click();
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = '智讯云播数据备份.json'; a.click();
     toast('已导出备份');
   };
   $('#btnImport').onclick = () => {
@@ -938,6 +952,30 @@ function bindSystem() {
   };
   $('#btnReset').onclick = async () => { if (!confirm('确认重置为演示数据？当前企业数据将被覆盖。')) return; await api('/api/action/resetDemo','POST',{}); toast('已重置'); await reload(); };
 
+  const saveTts = $('#saveTts');
+  if (saveTts) saveTts.onclick = async () => {
+    try {
+      await api('/api/saveSettings','POST',{
+        ttsProvider: $('#ttsProvider').value,
+        ttsModel: $('#ttsModel').value.trim(),
+        ttsBaseUrl: $('#ttsBaseUrl').value.trim(),
+        ttsApiKey: $('#ttsApiKey').value,
+        ttsVoice: $('#ttsVoice').value.trim(),
+        voiceCloneTargetModel: $('#voiceCloneTargetModel').value.trim() || 'cosyvoice-v2'
+      });
+      toast('语音配置已保存'); await reload();
+    } catch (e) { toast(e.message); }
+  };
+  const testTts = $('#testTts');
+  if (testTts) testTts.onclick = async () => {
+    testTts.disabled = true; testTts.textContent = '合成中…';
+    try {
+      const r = await api('/api/action/previewVoice','POST',{ id: '', text: '这是一段语音合成测试，听到这句话说明配置已生效。' });
+      $('#ttsStatus').textContent = r.mode === 'audio' ? ('✅ 合成成功：' + (r.provider || 'TTS') + ' · ' + r.url) : ('⚠ ' + (r.reason || '未生成音频'));
+      if (r.mode === 'audio' && r.url) new Audio(r.url).play().catch(function(){});
+    } catch (e) { $('#ttsStatus').textContent = '测试失败：' + e.message; }
+    testTts.disabled = false; testTts.textContent = '测试合成';
+  };
   const saveAI = $('#saveAI');
   if (saveAI) saveAI.onclick = async () => {
     try {

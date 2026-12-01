@@ -1,0 +1,5 @@
+// 顶层构建脚本：插件版本集中在这里，app/build.gradle 只引用不留版本号
+plugins {
+    id 'com.android.application' version '8.5.2' apply false
+    id 'org.jetbrains.kotlin.android' version '1.9.24' apply false
+}

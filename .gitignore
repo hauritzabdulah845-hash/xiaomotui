@@ -24,3 +24,15 @@ node_modules/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# ---- Android 壳工程：只保留源码，构建产物与本地配置不入库 ----
+mobile/android/.gradle/
+mobile/android/build/
+mobile/android/app/build/
+mobile/android/local.properties
+mobile/android/.idea/
+mobile/android/captures/
+mobile/android/keystore/
+*.jks
+*.keystore
+mobile/android/app/release/

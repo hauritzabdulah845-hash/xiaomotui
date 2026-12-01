@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 与 H5 暗黑科技风一致的底色 #080b14 -->
+    <color name="shell_bg">#080B14</color>
+    <color name="brand">#4D6BFF</color>
+</resources>

@@ -1,0 +1,48 @@
+{
+  "name": "智讯云播 Zhixun LiveCloud",
+  "short_name": "智讯云播",
+  "description": "AI 直播语音中控 · 一人控多场，话术、音色、报时、插话、时长计费",
+  "start_url": "/h5",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#080b14",
+  "theme_color": "#080b14",
+  "lang": "zh-CN",
+  "dir": "ltr",
+  "categories": ["business", "productivity"],
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-maskable.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "直播中控",
+      "short_name": "中控",
+      "url": "/h5?tab=live",
+      "description": "直接进入开播中控台"
+    },
+    {
+      "name": "话术与音色",
+      "short_name": "话术",
+      "url": "/h5?tab=studio",
+      "description": "AI 话术、音色克隆、关键词规则"
+    },
+    {
+      "name": "我的",
+      "short_name": "我的",
+      "url": "/h5?tab=mine",
+      "description": "余额、卡密兑换、对账"
+    }
+  ]
+}

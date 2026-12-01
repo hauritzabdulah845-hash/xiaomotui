@@ -124,7 +124,7 @@ function waitHealth(timeoutMs) {
 
   console.log('');
   console.log('══════════════════════════════════════════════════════');
-  console.log(' 全域智营 · 一键启动（后端 + HTTPS 反代）');
+  console.log(' 智讯云播 · 一键启动（后端 + HTTPS 反代）');
   console.log('══════════════════════════════════════════════════════');
   console.log(' 后端端口 : 127.0.0.1:' + PORT + '（仅本机，外部只能经 HTTPS 进入）');
   console.log(' 上网入口 : https://127.0.0.1:' + HTTPS_PORT + '  ← 浏览器请开这个，别开 :' + PORT);

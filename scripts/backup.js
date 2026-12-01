@@ -53,7 +53,7 @@ const fmt = (n) => backupLib.humanSize(n);
 const line = () => console.log('──────────────────────────────────────────────────────');
 
 function printHelp() {
-  console.log(`全域智营 · 备份工具
+  console.log(`智讯云播 · 备份工具
 
   node scripts/backup.js                         备份一次
   node scripts/backup.js --list                  列出已有备份

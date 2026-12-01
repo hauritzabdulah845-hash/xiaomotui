@@ -60,7 +60,7 @@ function alive(port) {
 
 function usage(code = 1) {
   console.log(`
-${C.b}全域智营 · 口令维护${C.x}
+${C.b}智讯云播 · 口令维护${C.x}
 
   node scripts/reset-password.js --list
   node scripts/reset-password.js <账号> <新口令> [--tenant <租户>]

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 通知栏小图标：必须是单色矢量，系统会自动着色 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M12,3a3,3 0 0,0 -3,3v6a3,3 0 0,0 6,0V6a3,3 0 0,0 -3,-3z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M6,11a1,1 0 0,1 2,0a4,4 0 0,0 8,0a1,1 0 0,1 2,0a6,6 0 0,1 -5,5.91V19h2a1,1 0 0,1 0,2H9a1,1 0 0,1 0,-2h2v-2.09A6,6 0 0,1 6,11z" />
+</vector>
