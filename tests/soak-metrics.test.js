@@ -9,8 +9,37 @@
  */
 'use strict';
 const test = require('node:test');
+
 const assert = require('node:assert/strict');
 const M = require('../lib/soak-metrics');
+const { THRESHOLDS, summarize, judge } = M;
+
+test('重连阈值必须留出余量：不能等于客户端退避封顶', () => {
+  /*
+   * 真事：30 分钟长跑判 C 级，唯一一条「最长重连 15003ms」超阈值，
+   * 而客户端退避封顶正好 15000ms —— 阈值踩在自己的设计值上，
+   * 只要断连次数够多就必然误判。这种阈值会把好产品判成坏产品。
+   */
+  const P = require('../lib/live-protocol');
+  const ceiling = 15000; // backoffMs 的封顶值
+  const th = THRESHOLDS.maxReconnectMs;
+  assert.ok(th > ceiling * 1.2,
+    '最长重连阈值(' + th + 'ms) 离退避封顶(' + ceiling + 'ms) 太近，必然误判');
+});
+
+test('重连 15003ms（旧误判值）现在应该判通过', () => {
+  const events = [
+    { t: 0, kind: 'start' },
+    { t: 10, kind: 'open' },
+    { t: 20, kind: 'close' },
+    { t: 20 + 15003, kind: 'reconnect' },
+  ];
+  const m = summarize(events);
+  assert.equal(m.maxReconnectMs, 15003);
+  const j = judge(m);
+  const item = j.rows.find((x) => x.key === 'maxReconnectMs');
+  assert.equal(item.ok, true, '15003ms 在 20s 阈值内不该判不合格');
+});
 
 const T0 = 1700000000000;
 /** 造事件：按秒偏移 */
@@ -330,4 +359,86 @@ test('8 小时健康流的窗口时长能算成 8h', () => {
   assert.equal(m.gapCount, 0);
   assert.equal(m.playsPerHour, 120);
   assert.equal(M.judge(m).grade, 'A');
+});
+
+test('播完条数偏差不超过断连次数时，判为预期并说明原因', () => {
+  /*
+   * 长跑实测：播放器 147、服务端 145（-2），断连 5 次。
+   * 原因是断连窗口里播放器仍会在本地播完并上报，而那条连接已经断了。
+   * 客户端口径必然比服务端多，天花板就是断连次数。
+   */
+  const r = M.crossCheck(
+    { dupPlays: 2, playedCount: 147, playUniqueCount: 147, errorCount: 0, reconnectCount: 5 },
+    { pushed: 147, played: 145, errors: 0 },
+  );
+  assert.equal(r.hintExplained, true);
+  assert.match(r.hint, /断连 5 次/);
+  assert.match(r.hint, /不是丢帧/);
+});
+
+test('偏差超过断连次数时，不能糊弄过去', () => {
+  // 只断连 1 次却差 5 条 → 说明正常连接上也有上报丢失
+  const r = M.crossCheck(
+    { dupPlays: 0, playedCount: 150, playUniqueCount: 150, errorCount: 0, reconnectCount: 1 },
+    { pushed: 150, played: 145, errors: 0 },
+  );
+  assert.equal(r.hintExplained, false);
+  assert.match(r.hint, /需要单独排查/);
+});
+
+test('偏差和重复播放对不上时，不能糊弄过去', () => {
+  // 差 5 而重播只有 1 → 说明另有上报丢失，必须报出来
+  const r = M.crossCheck(
+    { dupPlays: 1, playedCount: 150, playUniqueCount: 150, errorCount: 0 },
+    { pushed: 150, played: 145, errors: 0 },
+  );
+  assert.equal(r.hintExplained, false);
+  assert.match(r.hint, /需要单独排查/);
+});
+
+test('没有重复播放也没有偏差时，不产生无谓提示', () => {
+  const r = M.crossCheck(
+    { dupPlays: 0, playedCount: 100, playUniqueCount: 100, errorCount: 0, reconnectCount: 0 },
+    { pushed: 100, played: 100, errors: 0 },
+  );
+  assert.equal(r.hint, undefined);
+});
+
+test('重发已播完的帧但播放器去重了 → 不算用户听到的重播', () => {
+  /*
+   * 30 分钟长跑的真实数据：#133 播完 4.3 秒后断连，重连时服务端又发了一次 #133，
+   * 而播放器按 seq 去重直接丢弃 —— 用户什么都没多听到。
+   * 旧逻辑把它算成「重播 1 次」直接判 C 级，逼人去修一个不存在的问题。
+   */
+  const events = ev([
+    [0, { kind: 'start' }],
+    [1, { kind: 'play', seq: 133 }],
+    [5, { kind: 'played', seq: 133 }],
+    [9, { kind: 'play', seq: 133 }], // 重连重发
+    [12, { kind: 'play', seq: 134 }],
+  ]);
+  const m = M.summarize(events);
+  assert.equal(m.seqBreaks, 1, '确实检测到「播完又下发」');
+  assert.equal(m.replayDeduped, 1, '但它被播放器去重了');
+  assert.equal(m.replayAudible, 0, '用户没有真的听到重复');
+  const j = M.judge(m);
+  assert.equal(j.rows.find((r) => r.key === 'replayAudible').ok, true);
+  assert.equal(j.rows.find((r) => r.key === 'replayDeduped').ok, true, '这一项只观察，不该判失败');
+});
+
+test('重发之后播放器又播了一遍 → 这才是用户真听到的重复', () => {
+  const events = ev([
+    [0, { kind: 'start' }],
+    [1, { kind: 'play', seq: 7 }],
+    [5, { kind: 'played', seq: 7 }],
+    [6, { kind: 'play', seq: 7 }],   // 重发
+    [10, { kind: 'played', seq: 7 }], // 又播完了 → 用户真听了两遍
+  ]);
+  const m = M.summarize(events);
+  assert.equal(m.replayAudible, 1);
+  assert.equal(m.replayDeduped, 0);
+  const j = M.judge(m);
+  const row = j.rows.find((r) => r.key === 'replayAudible');
+  assert.equal(row.ok, false, '真重播必须判失败');
+  assert.equal(row.critical, true);
 });

@@ -69,6 +69,9 @@ node scripts/soak-live.js --hours 8 --bullets-per-min 6  # 正式验收，建议
 全程只走真实 HTTP + `/ws/live`，结束后出 `reports/soak-*.md`（等级 A/B/C/D）与逐帧 JSON；
 退出码 0 通过 / 1 待修 / 2 连接失败。口径与判定规则见 `docs/长跑压测说明.md`。
 
+当前实测：**20 分钟 / 6 次强制断连 → A 级通过**（断音 0、用户可感知重播 0、丢帧 0、心跳 1ms）。
+8 小时正式报告仍需你本机跑（这个环境无法真跑 8 小时真实时间）。
+
 ### 1.2 对外 / 正式（HTTPS，一条命令起全套，推荐）
 
 ```bash
@@ -184,7 +187,7 @@ zhixun-livecloud/
 │   ├── ws-hub.test.js            # 33 个回归用例：帧编解码 + 互动语节流 + 会话中枢
 │   ├── voice-clone.test.js       # 19 个回归用例：复刻链路 + 样本签名 + 服务商适配
 │   ├── voice-clone-poller.test.js # 17 个回归用例：轮询推进 + 放弃条件 + 上下文还原
-│   ├── soak-metrics.test.js      # 29 个回归用例：断音口径 + 丢帧/重播判定 + 报告渲染
+│   ├── soak-metrics.test.js      # 37 个回归用例：断音口径 + 丢帧/重播判定 + 阈值余量 + 报告渲染
 │   ├── pricing.test.js           # 29 个回归用例：成本折算 + 套餐自洽 + 毛利与报价
 │   ├── ground-reply.test.js      # 16 个回归用例：素材应答 + 租户上下文 + 音色解析
 │   ├── shell-contract.test.js    # 17 个回归用例：H5↔Android↔iOS 桥接契约

@@ -278,6 +278,64 @@ test('progress 更新剩余时长；bullet 触发互动语并插播', async () =
   assert.ok(plays.some(p => String(p.text).includes('小美')), '互动语应立即插播（队列已被消费）');
 });
 
+test('播完之后断线重连，不重播已播完的那一条', async () => {
+  /*
+   * 30 分钟长跑压测抓到的真问题：
+   *   onPlayed 播完后没有清 s.current，重连时 hi() 走「续播」分支，
+   *   把**已播完**的最后一条原样重发 —— 客户听到「同一句话说了两遍」。
+   *
+   * 关键在于「播完那一刻没有下一条可推」：
+   * 如果队列里还有内容，advance 会立刻把 current 换成新的一条，bug 就被掩盖了。
+   * 真实场景里这发生在「话术播完一轮、进下一轮之前」的那几秒，
+   * 也就是客户最容易在这时候锁屏/断网的时候。
+   */
+  const { hub, setNow } = makeHub();
+  const c1 = fakeConn(); hub.attach(c1);
+  await hub.handle(c1, P.frame(P.C2S.HELLO, { token: 'good', taskId: 'T1' }));
+  const s = hub.sessions.get('T1');
+
+  // 把话术从 plan 里清空 → 播完这一条之后 advance 推不出新内容。
+  // 注意字段名是 plan.scripts（不是 stream）：initState 把话术存在 scripts 里，
+  // 只改 task.stream 是没用的，plan 里存的是拷贝。
+  s.task.stream = [];
+  s.plan = Object.assign({}, s.plan, { scripts: [], forced: [] });
+
+  const first = c1.sent.filter((x) => x.type === P.S2C.PLAY).pop();
+  await hub.handle(c1, P.frame(P.C2S.PLAYED, { seq: first.seq, reason: 'ended' }));
+
+  const curAfter = s.current ? s.current.seq : null;
+  assert.notEqual(curAfter, first.seq,
+    '播完后 current 仍指向已播完的 #' + first.seq + '，断线重连会把它重播一次');
+
+  c1.emit('close');
+  await new Promise((r) => setTimeout(r, 10));
+
+  const c2 = fakeConn(); hub.attach(c2);
+  await hub.handle(c2, P.frame(P.C2S.HELLO, { token: 'good', taskId: 'T1' }));
+  const replayed = c2.sent.filter((x) => x.type === P.S2C.PLAY && x.seq === first.seq);
+  assert.equal(replayed.length, 0, '重连后又把已播完的 #' + first.seq + ' 重发了一次');
+});
+
+test('播到一半断线重连：应该续发同一条（这时重发是对的）', async () => {
+  // 上面那条守「不该重播」，这条守「该续播的还得续」—— 修 bug 时不能把功能一起关掉
+  const { hub } = makeHub();
+  const c1 = fakeConn(); hub.attach(c1);
+  await hub.handle(c1, P.frame(P.C2S.HELLO, { token: 'good', taskId: 'T1' }));
+  const s = hub.sessions.get('T1');
+  const first = c1.sent.filter((x) => x.type === P.S2C.PLAY).pop();
+  await hub.handle(c1, P.frame(P.C2S.PROGRESS, { seq: first.seq, positionMs: 1000, durationMs: 8000 }));
+  assert.ok(s.current, '播到一半时 current 应该还在');
+
+  c1.emit('close');
+  await new Promise((r) => setTimeout(r, 10));
+
+  const c2 = fakeConn(); hub.attach(c2);
+  await hub.handle(c2, P.frame(P.C2S.HELLO, { token: 'good', taskId: 'T1' }));
+  const resumed = c2.sent.filter((x) => x.type === P.S2C.PLAY && x.seq === first.seq);
+  assert.equal(resumed.length, 1, '没播完的那条应该续发');
+  assert.equal(c2.sent.find((x) => x.type === P.S2C.HELLO).resumed, true, 'hello 里应标记 resumed');
+});
+
 test('被限流掉弹幕不调用 replyFor（否则限流等于白烧 LLM token）', async () => {
   let calls = 0;
   const { hub, setNow } = makeHub({

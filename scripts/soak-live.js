@@ -68,7 +68,9 @@ function parseArgs(argv) {
     quiet: false,
     maxGap: 2000,
     rttMax: 3000,
-    reconnectMax: 15000,
+    // 不写死数字，直接引用指标库里的阈值 —— 免得两处各写一份、改了一处漏另一处
+    // （真发生过：库里改成 20000，CLI 默认还是 15000，报告照样判不合格）
+    reconnectMax: metricsLib.THRESHOLDS.maxReconnectMs,
     maxBulletsTotal: 0,
     help: false,
   };
@@ -88,7 +90,7 @@ function parseArgs(argv) {
     else if (v === '--chaos-kill') a.chaosKillMin = Math.max(0, num(next(), 0));
     else if (v === '--max-gap') a.maxGap = Math.max(0, num(next(), 2000));
     else if (v === '--rtt-max') a.rttMax = Math.max(0, num(next(), 3000));
-    else if (v === '--reconnect-max') a.reconnectMax = Math.max(0, num(next(), 15000));
+    else if (v === '--reconnect-max') a.reconnectMax = Math.max(0, num(next(), metricsLib.THRESHOLDS.maxReconnectMs));
     else if (v === '--keep-task') a.keepTask = true;
     else if (v === '--out') a.out = next();
     else if (v === '--json') a.json = next();
@@ -117,7 +119,7 @@ ${C.B}直播长跑压测${C.x}
   --chaos-kill <min>     每 N 分钟主动断连一次（测自动重连续播）
   --max-gap <ms>         断音判定阈值，默认 2000
   --rtt-max <ms>         心跳往返阈值，默认 3000
-  --reconnect-max <ms>   重连耗时阈值，默认 15000
+  --reconnect-max <ms>   重连耗时阈值，默认见 lib/soak-metrics.js（当前 20000）
   --keep-task            结束后不删临时任务（排障用）
   --out <file.md>        报告路径（默认 reports/soak-<时间>.md）
   --json <file.json>     原始事件路径（默认与报告同名 .json）
@@ -628,7 +630,11 @@ async function main() {
   console.log('  时长          ' + metricsLib.fmtMs(metrics.windowMs) + (metrics.timeScale !== 1 ? '（加速 ' + metrics.timeScale + '×）' : ''));
   console.log('  下发 / 播完   ' + metrics.playUniqueCount + ' / ' + metrics.playedCount + (metrics.playCount !== metrics.playUniqueCount ? '（含重连重发 ' + (metrics.playCount - metrics.playUniqueCount) + ' 帧）' : ''));
   console.log('  断音          ' + metrics.gapCount + ' 次（最长 ' + metricsLib.fmtMs(metrics.maxGapMs) + '，P95 ' + metricsLib.fmtMs(metrics.p95GapMs) + '）');
-  console.log('  重复播放      ' + metrics.dupPlays + ' 次' + (metrics.seqBreaks ? '（重播 ' + metrics.seqBreaks + ' 次）' : ''));
+  console.log('  重复播放      ' + metrics.dupPlays + ' 次');
+  console.log('  重播（播完又下发） ' + (metrics.seqBreaks || 0) + ' 次' +
+    ((metrics.replayAudible || metrics.replayDeduped)
+      ? '（用户真听到 ' + (metrics.replayAudible || 0) + ' 次 / 播放器去重 ' + (metrics.replayDeduped || 0) + ' 次）'
+      : ''));
   console.log('  丢帧          ' + metrics.lostFrames + ' 次');
   console.log('  错误帧        ' + metrics.errorCount + ' 次');
   console.log('  断连 / 恢复   ' + metrics.reconnectCount + ' 次' + (metrics.reconnectCount ? '（最长 ' + metricsLib.fmtMs(metrics.maxReconnectMs) + '）' : ''));
