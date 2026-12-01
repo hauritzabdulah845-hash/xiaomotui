@@ -278,6 +278,29 @@ test('progress 更新剩余时长；bullet 触发互动语并插播', async () =
   assert.ok(plays.some(p => String(p.text).includes('小美')), '互动语应立即插播（队列已被消费）');
 });
 
+test('被限流掉弹幕不调用 replyFor（否则限流等于白烧 LLM token）', async () => {
+  let calls = 0;
+  const { hub, setNow } = makeHub({
+    replyFor: () => { calls++; return '这是生成的回复'; },
+  });
+  const c = fakeConn(); hub.attach(c);
+  await hub.handle(c, P.frame(P.C2S.HELLO, { token: 'good', taskId: 'T1' }));
+  const s = hub.sessions.get('T1');
+
+  // reply 类互动语最小间隔 2 秒：第 1 条发，第 2 条必被限流
+  await hub.handle(c, P.frame(P.C2S.BULLET, { kind: 'reply', nickname: '甲', content: '多少钱' }));
+  assert.equal(calls, 1, '第一条要发，必须生成');
+  setNow(1700000000000 + 500);
+  const r = await hub.handle(c, P.frame(P.C2S.BULLET, { kind: 'reply', nickname: '乙', content: '有货吗' }));
+  assert.equal(r.fired, false, '500ms 内第二条应被最小间隔拦下');
+  assert.equal(calls, 1, '被限流的弹幕不能触发 LLM 生成 —— 这是纯浪费');
+
+  // 过了间隔再发，才应该再生成一次
+  setNow(1700000000000 + 3000);
+  await hub.handle(c, P.frame(P.C2S.BULLET, { kind: 'reply', nickname: '丙', content: '包邮吗' }));
+  assert.equal(calls, 2, '过了最小间隔应恢复正常生成');
+});
+
 test('等待对齐：生成慢于剩余时长时 holdUntil 生效，暂缓下发', async () => {
   const { hub } = makeHub();
   const c = fakeConn(); hub.attach(c);

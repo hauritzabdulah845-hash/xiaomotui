@@ -1,0 +1,130 @@
+name: Android 构建
+
+# 产出：app-debug.apk（可安装，无需签名配置）
+#       app-release-unsigned.apk（需要签名才能装，给最终分发用）
+#
+# 签名密钥**绝不入仓库**。要出正式签名包，在仓库 Secrets 里配这 4 个：
+#   ANDROID_KEYSTORE_BASE64    keystore 文件的 base64（base64 -w0 release.jks）
+#   ANDROID_KEYSTORE_PASSWORD  keystore 密码
+#   ANDROID_KEY_ALIAS          key 别名
+#   ANDROID_KEY_PASSWORD       key 密码
+# 四个都配了 → 自动出签好名的 release APK/AAB；
+# 没配 → 跳过签名步骤，只出 debug 包和未签名 release 包，**不会失败**。
+# 这样「还没准备好签名」不会堵住构建，「准备好了」也不用改 workflow。
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'mobile/android/**'
+      - '.github/workflows/android.yml'
+  pull_request:
+    paths:
+      - 'mobile/android/**'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: assembleDebug / assembleRelease
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'          # AGP 8.5 要求 JDK 17
+
+      - name: Gradle 缓存
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          # 不在这里指定 gradle-version：走仓库里 commit 的 wrapper，
+          # 版本和 sha256 都在 gradle-wrapper.properties 里锁死了。
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+
+      - name: 版本号与服务器版本对齐（防止安装包版本落后）
+        run: node scripts/sync-version.js --check
+        # 这一步失败说明有人改了 lib/version.js 却忘了同步壳工程
+
+      - name: 构建 debug APK
+        working-directory: mobile/android
+        run: ./gradlew --no-daemon assembleDebug --stacktrace
+
+      - name: 构建 release（未签名，除非配了 secrets）
+        working-directory: mobile/android
+        run: ./gradlew --no-daemon assembleRelease --stacktrace
+
+      - name: 配置签名（仅在 4 个 secret 齐全时）
+        id: signing
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KS_B64" ] || [ -z "$KS_PASS" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASS" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=跳过签名::未配置 Android 签名 Secrets，只产出 debug 包和未签名 release 包。"
+            exit 0
+          fi
+          echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: 出正式签名包
+        if: steps.signing.outputs.ready == 'true'
+        working-directory: mobile/android
+        env:
+          KS_PATH: ${{ runner.temp }}/release.jks
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          # 不把密码写进 build.gradle：那样会随仓库泄露。
+          # 这里用 apksigner 对已构建的未签名包二次签名，密码只在环境变量里活一次。
+          SIGTOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          APK=app/build/outputs/apk/release/app-release-unsigned.apk
+          if [ ! -f "$APK" ]; then
+            echo "::error::找不到未签名 release 包：$APK"
+            ls -R app/build/outputs/apk || true
+            exit 1
+          fi
+          "$SIGTOOLS/apksigner" sign \
+            --ks "$KS_PATH" --ks-pass "pass:$KS_PASS" \
+            --ks-key-alias "$KEY_ALIAS" --key-pass "pass:$KEY_PASS" \
+            --out app/build/outputs/apk/release/app-release-signed.apk "$APK"
+          "$SIGTOOLS/apksigner" verify --print-certs app/build/outputs/apk/release/app-release-signed.apk
+
+      - name: 收集产物
+        run: |
+          mkdir -p artifacts
+          find mobile/android -name '*.apk' -not -path '*/intermediates/*' -exec cp {} artifacts/ \;
+          ls -lh artifacts/ || true
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk-${{ github.sha }}
+          path: artifacts/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: 构建失败时附上日志
+        if: failure()
+        run: |
+          echo '### Gradle 构建失败' >> "$GITHUB_STEP_SUMMARY"
+          echo '常见原因：' >> "$GITHUB_STEP_SUMMARY"
+          echo '- AGP 要求 JDK 17，检查 setup-java 版本' >> "$GITHUB_STEP_SUMMARY"
+          echo '- 首次构建要下载 Android SDK 组件，超时可重跑' >> "$GITHUB_STEP_SUMMARY"
+          echo '- gradle-wrapper.properties 里的 sha256 与 distributionUrl 不匹配会直接失败' >> "$GITHUB_STEP_SUMMARY"
+          find . -name '*.log' -path '*build*' -exec tail -40 {} \; 2>/dev/null | head -80 >> "$GITHUB_STEP_SUMMARY" || true

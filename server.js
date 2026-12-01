@@ -23,6 +23,7 @@ const sb = require('./lib/secretbox');
 const certs = require('./lib/certs');
 const billing = require('./lib/billing');
 const tts = require('./lib/tts');
+const { groundReply } = require('./lib/ground-reply');
 const voiceClone = require('./lib/voice-clone');
 const { startVoiceClonePoller } = require('./lib/voice-clone-poller');
 const protocol = require('./lib/live-protocol');
@@ -477,7 +478,18 @@ async function synthesizeFor(text, opts) {
    */
   let voice = o.voice;
   if (voice) {
-    const vc = (DB.voiceClones || []).find((x) => x.id === voice || x.providerVoiceId === voice);
+    /**
+     * 必须包在 withTenant 里读：synthesizeFor 是 hub 的 TTS 回调，
+     * 调用栈上没有 HTTP 请求上下文，直接读 DB.voiceClones 会得到 undefined。
+     * 那样真正克隆出来的音色永远解析不到 providerVoiceId，
+     * 合成只能用传进来的本地 id → 服务商报「音色不存在」→ 静默降级成浏览器朗读。
+     * 表现是「明明克隆成功了，播放还是机器音」，而且全程没有报错。
+     */
+    const tid = o.tenantId || PLATFORM_TENANT;
+    const vc = withTenant(tid, () => {
+      const hit = (DB.voiceClones || []).find((x) => x.id === voice || x.providerVoiceId === voice);
+      return hit ? JSON.parse(JSON.stringify(hit)) : null;
+    });
     if (vc && vc.providerVoiceId) voice = vc.providerVoiceId;
     else if (vc && vc.mode === 'demo') voice = vc.id; // 演示音色：交给服务商默认音色兜底
   }
@@ -531,7 +543,7 @@ const liveHub = hubLib.createHub({
        * 命中就直接用素材作答（「依据素材作答，不虚构信息」），
        * 命中不到再退回关键词规则 / 通用话术。
        */
-      const grounded = groundReplyFromProducts(question, t.productId);
+      const grounded = groundReplyFromProducts(question, t.productId, session.tenantId);
       if (grounded) return grounded.slice(0, 200);
 
       const r = live.suggestReply({
@@ -594,43 +606,29 @@ function buildProductStream(prod) {
  *
  * @param {string} question 观众提问
  * @param {string} [productId] 指定商品；缺省用第一个在售商品
+ * @param {string} [tenantId]  租户（**必须传**：调用链常在请求上下文之外）
  * @returns {string} 应答文本，未命中返回 ''
  */
-function groundReplyFromProducts(question, productId) {
-  const q = String(question || '').trim();
-  if (!q) return '';
-  const list = (DB.products || []).filter((x) => x.status === '在售' || x.status === '预售');
-  if (!list.length) return '';
-  const prod = (productId && list.find((x) => x.id === productId)) || list[0];
+function groundReplyFromProducts(question, productId, tenantId) {
+  /**
+   * ⚠ 必须显式带租户上下文。
+   *
+   * 这个函数被 liveHub 的 replyFor 回调调用，而那条调用链**没有任何请求上下文**：
+   *   WS 帧 → hub.onBullet → d.replyFor(bullet, session)  ← 这里已经脱离 HTTP 请求
+   * 而 DB 是 AsyncLocalStorage 代理，无上下文时所有集合都返回 undefined。
+   * 早先的写法直接用 DB.products，于是 `[] .length === 0` → 永远返回 ''，
+   * 素材驱动应答（P2）在实际直播链路上**从未生效过**，
+   * 观众问「多少钱」得到的是通用话术，且没有任何报错 —— 静默失效。
+   */
+  // 租户由调用方显式传入（hub 的 session 上有 tenantId）；拿不到就先用平台租户兜底，
+  // 至少不会因为缺上下文而静默返回空 —— 平台租户没有商品时结果仍是 ''，但那是「真没有」，不是「读不到」。
+  const ctxTid = store.context() ? store.context().dataTenant : '';
+  const tid = tenantId || ctxTid || PLATFORM_TENANT;
+  return withTenant(tid, () => groundReplyFromProductsInner(question, productId));
+}
 
-  const priceHit = /(多少钱|价格|几块|优惠|便宜|多少米|售?价)/.test(q);
-  const stockHit = /(有货|库存|还有吗|卖完|缺货|现货)/.test(q);
-  const specHit = /(参数|规格|尺寸|型号|容量|配置|材质|怎么用|怎么使用|用法|续航|功率)/.test(q);
-
-  if (priceHit) {
-    const off = prod.originPrice > prod.price
-      ? '，原价 ' + prod.originPrice + ' 元，现在直降 ' + (prod.originPrice - prod.price) + ' 元'
-      : '';
-    return '「' + prod.name + '」现在 ' + prod.price + ' 元' + off + '，' +
-      (prod.unit ? '按' + prod.unit + '发' : '拍下就发') + '。';
-  }
-  if (stockHit) {
-    return prod.stock > 0
-      ? '「' + prod.name + '」还有 ' + prod.stock + ' ' + (prod.unit || '件') + '，现货当天就能发。'
-      : '「' + prod.name + '」暂时缺货了，点上关注，到货第一时间通知你。';
-  }
-  if (specHit && prod.params) {
-    return '「' + prod.name + '」的参数给你放这儿：' + prod.params.slice(0, 120);
-  }
-
-  // 卖点兜底：问题里出现某个卖点的关键词就复述那条卖点
-  const points = Array.isArray(prod.sellingPoints) ? prod.sellingPoints : [];
-  const hit = points.find((pt) => {
-    const keys = String(pt).replace(/[0-9.、，,。；;：:（）()\s]/g, '').slice(0, 6);
-    return keys && q.replace(/\s/g, '').includes(keys.slice(0, 4));
-  });
-  if (hit) return '「' + prod.name + '」' + String(hit).replace(/^[0-9]+[.、]\s*/, '') + '。';
-  return '';
+function groundReplyFromProductsInner(question, productId) {
+  return groundReply({ question, productId, products: DB.products });
 }
 
 /**

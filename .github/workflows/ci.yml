@@ -1,0 +1,129 @@
+name: CI
+
+# 仓库没有任何 package.json，所以没有 `npm ci` 这一步：
+# 全部依赖是 Node 内置模块 + 项目自带的 lib/。这是刻意保持的 ——
+# 少一层供应链，就少一类「构建能过、线上装不上」的事故。
+#
+# 这个 workflow 只做「代码是对的」这件事，不产出安装包。
+# 出安装包见 android.yml（能出无签名 APK）和 ios.yml（能出未签名 .ipa）。
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# 同一分支连续 push 时取消上一轮，省 runner 也省等待
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: 单元测试 + 语法 + 版本一致性
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    strategy:
+      fail-fast: false
+      matrix:
+        # 22 是当前 LTS；20 在跑 node:sqlite（实验特性）时有行为差异，
+        # 留一个低版本可以早点发现「本机能跑、客户机器不能跑」。
+        node: ['20', '22']
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: 打印环境
+        run: |
+          node -v
+          echo "node:sqlite 是否可用："
+          node -e "try{require('node:sqlite');console.log('  ✓ 可用')}catch(e){console.log('  ✗ 不可用：'+e.message)}"
+
+      - name: 全量单测
+        # 不加 --test-reporter：spec reporter 把汇总行从 `# pass` 改成 `ℹ pass`，
+        # 而下面的摘要靠 grep `^# ` 抓数字。用默认 reporter，日志和摘要都稳。
+        run: node --test 2>&1 | tee /tmp/test.log
+        env:
+          NODE_NO_WARNINGS: '1'
+
+      - name: 单测结果摘要
+        if: always()
+        run: |
+          {
+            echo '### 单测结果（Node ${{ matrix.node }}）'
+            echo ''
+            echo '```'
+            grep -E '^# (tests|pass|fail|skipped|duration_ms)' /tmp/test.log || tail -40 /tmp/test.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 语法检查（所有 JS）
+        run: |
+          fail=0
+          while IFS= read -r f; do
+            node --check "$f" || { echo "✗ $f"; fail=1; }
+          done < <(git ls-files '*.js')
+          [ "$fail" = 0 ] && echo "✓ 全部 JS 语法通过"
+
+      - name: 版本号一致性（lib/version.js 是唯一真相源）
+        run: node scripts/sync-version.js --check
+
+      - name: 演示数据脚本可运行（不写库）
+        run: node scripts/seed-demo.js --dry-run
+
+  smoke:
+    name: 起服务 + 演示环境自检
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: test
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 铺演示数据（此时服务未启动，不会覆盖）
+        run: node scripts/seed-demo.js
+
+      - name: 启动服务
+        run: |
+          HOST=127.0.0.1 PORT=8787 BACKUP_ENABLED=0 node server.js > /tmp/server.log 2>&1 &
+          echo $! > /tmp/server.pid
+          for i in $(seq 1 40); do
+            if curl -sf http://127.0.0.1:8787/api/health > /dev/null; then
+              echo "✓ 服务在 $(($i/2)) 秒后就绪"
+              break
+            fi
+            sleep 0.5
+          done
+          curl -sf http://127.0.0.1:8787/api/health || { echo "✗ 服务没起来"; cat /tmp/server.log; exit 1; }
+
+      - name: 演示环境自检（真实链路，含 WS 弹幕 + 卡密兑换）
+        # CI 里的库是一次性的，所以加 --redeem 把卡密链路也真测一遍。
+        # 本地演示机不要加：那会消耗掉留给现场的卡密。
+        run: node scripts/check-demo.js --redeem
+        env:
+          DEMO_BASE: http://127.0.0.1:8787
+
+      - name: 服务端日志
+        if: always()
+        run: |
+          echo '### 服务端日志' >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          tail -30 /tmp/server.log >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 收尾
+        if: always()
+        run: |
+          if [ -f /tmp/server.pid ]; then kill "$(cat /tmp/server.pid)" 2>/dev/null || true; fi

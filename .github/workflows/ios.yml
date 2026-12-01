@@ -1,0 +1,197 @@
+name: iOS 构建
+
+# 产出：未签名的 .ipa（模拟器/自签场景）或 .xcarchive
+#
+# ⚠ 现实约束，必须写在最前面：
+#   iOS 的**真机包**只能在 macOS runner 上构建，而且要么有 Apple Developer 账号，
+#   要么用自签（免费账号 7 天有效期）。前者一年 688 元，后者不能上架。
+#   所以这个 workflow 分两种跑法：
+#
+#   A. 默认（没有 Secrets）：不做真机构建，只做 **工程结构校验**
+#      —— plist / JSON / pbxproj 是否能解析、Swift 语法是否有明显错误、
+#         和 JS 端的桥接契约是否还对得上。这一步在 ubuntu 上就能跑，快且免费。
+#   B. 配了 MACOS_SIGNING_* Secrets：在 macOS runner 上真机编译并归档。
+#
+# 这样「还没买开发者账号」不会让 iOS 交付卡死，
+# 而一旦账号到位，不用改一行 workflow。
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'mobile/ios/**'
+      - 'public/js/app-shell.js'
+      - '.github/workflows/ios.yml'
+  pull_request:
+    paths:
+      - 'mobile/ios/**'
+      - 'public/js/app-shell.js'
+      - '.github/workflows/ios.yml'
+  workflow_dispatch:
+    inputs:
+      build_for_device:
+        description: '是否尝试真机构建（需要 macOS runner + 签名 Secrets）'
+        type: boolean
+        default: false
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # ─────────────────────────────────────────────────────────────
+  # A. 结构校验：不需要 Mac，先保证「工程没坏、契约没断」
+  # ─────────────────────────────────────────────────────────────
+  validate:
+    name: 工程结构校验（无需 Mac）
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Info.plist 可解析
+        run: |
+          python3 - <<'PY'
+          import plistlib, sys, pathlib
+          p = pathlib.Path('mobile/ios/ZhixunLiveCloud/Info.plist')
+          if not p.exists():
+              print('✗ 找不到 Info.plist：' + str(p)); sys.exit(1)
+          with open(p, 'rb') as f:
+              d = plistlib.load(f)
+          print('✓ Info.plist 解析通过，键数 ' + str(len(d)))
+          # 几项上架/审核相关的硬性要求，缺了会拖到提审那天才发现
+          bid = d.get('CFBundleIdentifier')
+          print('  Bundle ID: ' + str(bid))
+          if not bid: print('✗ 缺 CFBundleIdentifier'); sys.exit(1)
+          if 'UIBackgroundModes' in d:
+              print('  后台模式: ' + str(d['UIBackgroundModes']))
+          if 'NSMicrophoneUsageDescription' in d:
+              print('  麦克风权限说明: 有')
+          PY
+
+      - name: 工程文件与 Swift 文件齐全
+        run: |
+          test -f mobile/ios/ZhixunLiveCloud.xcodeproj/project.pbxproj || { echo '✗ 缺 project.pbxproj'; exit 1; }
+          n=$(find mobile/ios -name '*.swift' | wc -l)
+          echo "Swift 文件 $n 个"
+          [ "$n" -gt 0 ] || { echo '✗ 没有 Swift 源文件'; exit 1; }
+          for f in $(find mobile/ios -name '*.json'); do
+            python3 -c "import json,sys; json.load(open(sys.argv[1])); print('✓ '+sys.argv[1]+' JSON 合法')" "$f"
+          done
+
+      - name: 大括号/圆括号配平（Swift 语法的最低保险）
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys
+          bad = 0
+          for f in pathlib.Path('mobile/ios').rglob('*.swift'):
+              s = f.read_text(encoding='utf-8')
+              # 粗略去字符串与注释，避免把 "{" 当成代码
+              import re
+              s = re.sub(r'//[^\n]*', '', s)
+              s = re.sub(r'/\*.*?\*/', '', s, flags=re.S)
+              s = re.sub(r'"(?:\\.|[^"\\])*"', '""', s)
+              for open_c, close_c in [('{','}'), ('(',')'), ('[',']')]:
+                  if s.count(open_c) != s.count(close_c):
+                      print('✗ %s: %s 与 %s 数量不一致 (%d vs %d)' % (f, open_c, close_c, s.count(open_c), s.count(close_c)))
+                      bad = 1
+          sys.exit(bad)
+          PY
+
+      - name: 版本号与服务器一致
+        run: node scripts/sync-version.js --check
+
+      - name: JS ↔ 原生壳 桥接契约（两端必须说同一套话）
+        run: node tests/shell-contract.test.js
+        # 契约断了的后果：壳装上了，但 H5 发的消息壳不认识，表现是「按了没反应」
+
+  # ─────────────────────────────────────────────────────────────
+  # B. 真机构建：只在 macOS runner + 签名配置齐全时跑
+  # ─────────────────────────────────────────────────────────────
+  build:
+    name: 真机构建（macOS）
+    runs-on: macos-14
+    timeout-minutes: 40
+    needs: validate
+    # 手动触发时没勾「真机构建」就跳过；PR 上永远不跑（省时间也省 macOS 额度）
+    if: github.event_name == 'workflow_dispatch' && inputs.build_for_device
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 检查签名条件
+        id: check
+        env:
+          CERT: ${{ secrets.MACOS_SIGNING_CERT_BASE64 }}
+          PROV: ${{ secrets.MACOS_PROVISIONING_PROFILE_BASE64 }}
+        run: |
+          if [ -z "$CERT" ]; then
+            echo "::error title=无法真机构建::未配置 MACOS_SIGNING_CERT_BASE64。"
+            echo "## 缺签名材料" >> "$GITHUB_STEP_SUMMARY"
+            echo '真机 .ipa 需要 Apple Developer 账号（$99/年）导出 p12 和 provisioning profile。' >> "$GITHUB_STEP_SUMMARY"
+            echo '买之前：用本地 Mac + 免费账号可以出 7 天有效期的自签包，但无法上架。' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+
+      - name: 选择 Xcode
+        run: |
+          ls /Applications | grep -i xcode || true
+          sudo xcode-select -s /Applications/Xcode.app 2>/dev/null || true
+          xcodebuild -version
+
+      - name: 导入签名证书
+        env:
+          CERT: ${{ secrets.MACOS_SIGNING_CERT_BASE64 }}
+          CERT_PASS: ${{ secrets.MACOS_SIGNING_CERT_PASSWORD }}
+          KEYCHAIN_PASS: ${{ secrets.MACOS_KEYCHAIN_PASSWORD }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/build.keychain-db"
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN"
+          security set-keychain-settings -lut 3600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN"
+          echo "$CERT" | base64 -d > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -P "$CERT_PASS" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+
+      - name: 导入描述文件
+        env:
+          PROV: ${{ secrets.MACOS_PROVISIONING_PROFILE_BASE64 }}
+        run: |
+          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+          echo "$PROV" | base64 -d > ~/Library/MobileDevice/Provisioning\ Profiles/build.mobileprovision
+
+      - name: 归档（不签名，先证明能编译）
+        run: |
+          xcodebuild -project mobile/ios/ZhixunLiveCloud.xcodeproj \
+            -scheme ZhixunLiveCloud \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/ZhixunLiveCloud.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            archive
+
+      - name: 打包未签名 ipa
+        run: |
+          APP=$(find "$RUNNER_TEMP/ZhixunLiveCloud.xcarchive/Products/Applications" -maxdepth 1 -name '*.app' | head -1)
+          echo "APP=$APP"
+          mkdir -p "$RUNNER_TEMP/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/Payload/"
+          cd "$RUNNER_TEMP" && zip -qry ZhixunLiveCloud-unsigned.ipa Payload
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-ipa-${{ github.sha }}
+          path: ${{ runner.temp }}/ZhixunLiveCloud-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14

@@ -35,10 +35,18 @@ mobile/android/captures/
 mobile/android/keystore/
 *.jks
 *.keystore
+*.p12
+*.mobileprovision
 mobile/android/app/release/
 
 # ---- 压测报告：归档用，不入库（体积大且含本机路径/时间戳）----
 reports/
+
+# ---- CI 产物（GitHub Actions 上传到 Artifacts，不进仓库）----
+*.apk
+*.aab
+*.ipa
+*.xcarchive
 
 # ---- iOS 壳工程：只保留源码，构建与本地配置不入库 ----
 mobile/ios/build/

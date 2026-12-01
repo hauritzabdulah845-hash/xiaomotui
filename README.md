@@ -24,6 +24,9 @@
 | 商品素材库 → 话术 / 弹幕应答的依据 | ✅ 真实可用 |
 | 原生壳（锁屏保活 / 桌面图标 / 浮窗） | 🔶 前端就绪，壳工程待移动端（`docs/原生壳接入说明.md`） |
 | 真实平台弹幕 | ⏸ 未接（合规红线，需抖音互动插件资质，理由见 `docs/P0-P3实施记录.md` §5） |
+| **客户交付包**（演示数据 + 演示脚本 + 异议应答 + 一键自检） | ✅ 真实可用，`node scripts/seed-demo.js` |
+| **Android 构建自动化** | ✅ 可出未签名 APK（GitHub Actions），签名配 Secrets 即生效 |
+| **iOS 构建自动化** | 🔶 结构校验已在 CI 跑；真机包需 macOS runner + 开发者账号 |
 | 数字人形象 / 视频合成 | ❌ 不做（合规红线） |
 
 > 对标小魔推 AI 闪播的逐项对比见 `docs/对标小魔推AI闪播-功能对比.md`（17 胜 / 7 平 / 8 负，8 项落后集中在声音与端形态）。
@@ -122,6 +125,7 @@ zhixun-livecloud/
 │   ├── voice-clone-poller.js     # ★ 复刻状态轮询器：异步复刻完成自动落库
 │   ├── soak-metrics.js           # ★ 压测指标聚合与判定（纯函数，可单测）
 │   ├── pricing.js                # ★ 报价与成本模型：折算 / 毛利 / 套餐推荐
+│   ├── ground-reply.js           # ★★ 素材驱动应答：只用商品素材作答，不知道就说不知道（纯函数）
 │   ├── version.js                # 版本号唯一来源（横幅/健康检查/报告共用）
 │   ├── store.js                  # ★ 多租户数据层：SQLite + AsyncLocalStorage + DB 代理
 │   ├── ai.js                     # ★ AI 双通道适配器（真实模型 / 本地模板）
@@ -169,12 +173,18 @@ zhixun-livecloud/
 │   ├── voice-clone.test.js       # 19 个回归用例：复刻链路 + 样本签名 + 服务商适配
 │   ├── voice-clone-poller.test.js # 17 个回归用例：轮询推进 + 放弃条件 + 上下文还原
 │   ├── soak-metrics.test.js      # 29 个回归用例：断音口径 + 丢帧/重播判定 + 报告渲染
-│   └── pricing.test.js           # 29 个回归用例：成本折算 + 套餐自洽 + 毛利与报价
+│   ├── pricing.test.js           # 29 个回归用例：成本折算 + 套餐自洽 + 毛利与报价
+│   ├── ground-reply.test.js      # 16 个回归用例：素材应答 + 租户上下文 + 音色解析
+│   ├── shell-contract.test.js    # 17 个回归用例：H5↔Android↔iOS 桥接契约
+│   └── version-sync.test.js      #  8 个回归用例：版本号单一真相源 + 编码规则
 ├── mobile/
 │   ├── android/                  # ★ Android 壳工程（WebView + 前台 Service 保活）
 │   └── ios/                      # ★ iOS 壳工程（WKWebView + 后台音频 + 异步桥垫片）
 ├── scripts/
 │   ├── check-tts.js              # ★ TTS / 声音复刻自检（上线前必跑）
+│   ├── seed-demo.js              # ★ 一键铺演示数据（独立租户，不碰真实数据）
+│   ├── check-demo.js             # ★ 演示环境自检：真实 WS 链路跑一遍素材应答
+│   ├── sync-version.js           # ★ 版本号同步到 Android/iOS 工程（--check 给 CI 用）
 │   ├── soak-live.js              # ★ 长跑压测：真实 WS 播报 + 断连干扰 + 出报告
 │   ├── start-all.js              # 一键启动：后端 + HTTPS 反代
 │   ├── https-proxy.js            # 只启动 HTTPS 反代（后端已单独在跑时用）
@@ -216,6 +226,54 @@ zhixun-livecloud/
 **没有构建步骤，没有 node_modules。** 改完 `server.js` / `lib/*` 要重启服务；改完 `public/*` 刷新浏览器即可（已设 `no-cache`）。
 
 > 证书、私钥、备份文件、`.proxy-secret` 都属于敏感文件，**不要**放进 `public/`，也不要提交到代码仓库。
+
+---
+
+## 二·五、拿去演示 / 拿去交付
+
+三件东西凑成一套完整的客户交付包，全部零依赖、可离线：
+
+```bash
+# 1. 铺演示数据（独立租户，不碰真实客户数据；服务必须先停）
+node scripts/seed-demo.js
+#    登录：demo / Demo@2026live   租户：t-demo-showcase（蜀味餐饮为例）
+
+# 2. 起服务
+node server.js
+
+# 3. 演示前自检（走真实 WS 链路，会真的开播、发弹幕、兑卡密、再清理干净）
+node scripts/check-demo.js
+#    ✔ 可以开始演示   → 放心上台
+#    ✘ N 项会翻车    → 当场修，别留到客户面前
+```
+
+| 文件 | 用途 |
+|---|---|
+| `docs/客户演示脚本.md` | 15 分钟演示动线：讲什么、点哪里、说什么话，含故障处置 |
+| `docs/常见异议应答.md` | 15 条客户异议的标准答法（价格 / 封号 / 声音像不像 / 对比竞品） |
+| `docs/报价与套餐设计.md` | 三档报价、成本下限、折扣边界、OEM |
+| `scripts/check-demo.js` | 演示环境自检，11 项 ✅/⚠️/✘ |
+
+> **演示数据与真实数据是隔离的**：`t-demo-showcase` 是独立租户，
+> `seed-demo.js` 只写这一个租户，`--purge` 也只删这一个。
+> 在客户真实租户上演示是事故，所以自检脚本会先确认当前登录的就是演示租户。
+
+### 构建自动化（GitHub Actions）
+
+| 工作流 | 触发 | 产出 |
+|---|---|---|
+| `.github/workflows/ci.yml` | push / PR | 全量单测（Node 20+22）+ 语法 + 版本一致性 + 起服务跑演示自检 |
+| `.github/workflows/android.yml` | 改动 `mobile/android/**` | `app-debug.apk` + `app-release-unsigned.apk`；配了签名 Secrets 自动出签名包 |
+| `.github/workflows/ios.yml` | 改动 `mobile/ios/**` | **无需 Mac** 的结构校验（plist / JSON / pbxproj / 桥接契约）；手动触发且配 Secrets 才在 macOS 上归档 |
+
+签名密钥**绝不入库**。要出正式包，在仓库 Secrets 里配这四个即可，工作流不用改：
+
+```
+ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD
+```
+
+没配时会**跳过签名而不是失败** —— 没准备好签名不该堵住构建。
+iOS 真机包额外需要 macOS runner + Apple Developer 账号（`MACOS_SIGNING_CERT_BASE64` 等）。
 
 ---
 
