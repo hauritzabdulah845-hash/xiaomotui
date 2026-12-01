@@ -24,6 +24,7 @@ const certs = require('./lib/certs');
 const billing = require('./lib/billing');
 const tts = require('./lib/tts');
 const voiceClone = require('./lib/voice-clone');
+const { startVoiceClonePoller } = require('./lib/voice-clone-poller');
 const protocol = require('./lib/live-protocol');
 const interaction = require('./lib/interaction');
 const hubLib = require('./lib/live-hub');
@@ -624,6 +625,36 @@ function groundReplyFromProducts(question, productId) {
   if (hit) return '「' + prod.name + '」' + String(hit).replace(/^[0-9]+[.、]\s*/, '') + '。';
   return '';
 }
+
+/**
+ * 音色复刻状态轮询器：阿里 DashScope 的 create_voice 是异步的，
+ * 必须有人去问「好了没」，否则用户只能手动点复查。
+ * VOICE_POLLER=0 可关，VOICE_POLL_MS 调间隔。
+ */
+const voicePoller = process.env.VOICE_POLLER === '0' ? null : startVoiceClonePoller({
+  store, DB, saveDB,
+  queryClone: (voiceId, settings) => voiceClone.queryClone(voiceId, settings),
+  realCapable: (settings) => voiceClone.realCapable(settings),
+  intervalMs: Number(process.env.VOICE_POLL_MS) || 20000,
+  maxPolls: Number(process.env.VOICE_POLL_MAX) || 40,
+  concurrency: Number(process.env.VOICE_POLL_CONCURRENCY) || 3,
+  onEvent: (type, payload) => {
+    // 落在审计里，方便事后追「这个音色到底什么时候好的」
+    try {
+      const ctx = { tenantId: payload.tenantId, dataTenant: payload.tenantId, userId: 'system', username: 'system', role: '系统', impersonate: false, ip: 'poller' };
+      store.audit(
+        ctx,
+        'AI直播',
+        type === 'ready' ? '音色复刻完成' : '音色复刻失败',
+        payload.name || '',
+        String(payload.voiceId || payload.reason || '').slice(0, 200),
+        'poller'
+      );
+    } catch (e) { /* 审计失败不影响轮询 */ }
+  },
+  log: (m) => { if (process.env.VOICE_POLL_DEBUG === '1') console.log('[voice-poller] ' + m); },
+  onError: (e) => { if (process.env.VOICE_POLL_DEBUG === '1') console.error('[voice-poller]', e.message); },
+});
 
 /** 直播播控定时器：5 秒推进一次，LIVE_TICKER=0 可关，LIVE_TICK_MS 可调 */
 const liveTicker = process.env.LIVE_TICKER === '0' ? null : require('./lib/live-ticker').startLiveTicker({
@@ -2839,6 +2870,21 @@ const server = http.createServer(async (req, res) => {
             activeVoices: (DB.voiceClones || []).filter((x) => x.mode !== 'demo').length,
           }) });
         }
+        /** 复刻轮询器状态（运维/前端看「后台有没有在帮我查」） */
+        if (p === '/api/voice/poller' && req.method === 'GET') {
+          const pending = (DB.voiceClones || []).filter((x) => x.mode === 'real' && x.status === '训练中');
+          return json(res, 200, { code: 200, data: {
+            running: !!voicePoller,
+            intervalMs: voicePoller ? voicePoller.intervalMs : 0,
+            maxPolls: voicePoller ? voicePoller.maxPolls : 0,
+            stats: voicePoller ? voicePoller.stats : null,
+            pending: pending.map((x) => ({
+              id: x.id, name: x.name, voiceId: x.providerVoiceId,
+              polls: Number(x.pollCount) || 0, lastPolledAt: x.lastPolledAt || '',
+              lastError: x.lastPollError || '',
+            })),
+          } });
+        }
         /** 音色样本回放（自己听、服务商拉取都用这个地址） */
         const sampleM = p.match(/^\/api\/voice\/sample\/(.+)$/);
         if (sampleM && req.method === 'GET' && u.searchParams.get('sig') === sampleSig(decodeURIComponent(sampleM[1]))) {
@@ -3092,6 +3138,7 @@ server.listen(PORT, HOST, () => {
     const st = tenantSettings(PLATFORM_TENANT);
     console.log('TTS：' + (tts.configured(st) ? '已配置（' + (st.ttsProvider || '') + '），可合成音频' : '未配置，播报按纯文本降级（播放器用本地语音朗读）'));
     console.log('音色复刻：' + (voiceClone.realCapable(st) ? '真实复刻已就绪（' + (st.ttsProvider || '') + '）' : '演示模式（配置 TTS key 后可真实复刻）'));
+    console.log('复刻轮询：' + (voicePoller ? ('每 ' + Math.round(voicePoller.intervalMs / 1000) + ' 秒自动查状态') : '已关闭（VOICE_POLLER=0）'));
   }
   // 上线体检：证书与加密是两条最容易漏的硬门槛，启动就把结论打出来
   console.log('字段加密：' + (secretBox.ready

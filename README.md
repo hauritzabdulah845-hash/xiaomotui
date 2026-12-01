@@ -17,6 +17,7 @@
 |---|---|
 | 云端播控 + WS 指令流 + 8 种播报模式 + 段末等待对齐 | ✅ 真实可用 |
 | 真实音色克隆（5–30 秒样本 → 专属音色） | ✅ 代码就绪，填 TTS key 即生效（见 `docs/P0-P3实施记录.md`） |
+| 复刻状态自动轮询（异步复刻完成自动转「训练完成」） | ✅ 已接入，20 秒一轮，可 `VOICE_POLLER=0` 关闭 |
 | 服务端 TTS 出声 | ✅ 代码就绪，未配 key 时降级浏览器朗读 |
 | 商品素材库 → 话术 / 弹幕应答的依据 | ✅ 真实可用 |
 | 原生壳（锁屏保活 / 桌面图标 / 浮窗） | 🔶 前端就绪，壳工程待移动端（`docs/原生壳接入说明.md`） |
@@ -105,7 +106,8 @@ node scripts/reset-password.js tenantA 'Xxx@123456' --tenant platform   # 同名
 zhixun-livecloud/
 ├── server.js                     # 主服务：seed、40 个有效动作、路由、鉴权、抖音适配器、播控定时器
 ├── lib/
-│   ├── voice-clone.js            # ★ 真实音色克隆：样本落盘 / 服务商复刻 / 状态轮询
+│   ├── voice-clone.js            # ★ 真实音色克隆：样本落盘 / 服务商复刻 / 状态查询
+│   ├── voice-clone-poller.js     # ★ 复刻状态轮询器：异步复刻完成自动落库
 │   ├── store.js                  # ★ 多租户数据层：SQLite + AsyncLocalStorage + DB 代理
 │   ├── ai.js                     # ★ AI 双通道适配器（真实模型 / 本地模板）
 │   ├── https-proxy.js            # ★ HTTPS 反向代理（TLS 终止、安全头、XFF、证书热重载）

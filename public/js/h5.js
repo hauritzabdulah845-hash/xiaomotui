@@ -188,6 +188,7 @@
         } catch (e) { /* ignore */ }
       }
       syncChromeStatus();
+      try { syncVoiceWatch(); } catch (e) { /* 轮询可视化失败不影响主流程 */ }
       if (!silent) renderApp();
     } catch (e) {
       if (!silent) toast(e.message);
@@ -205,6 +206,43 @@
     STATE.feed.unshift({ ts, tag, text, cls: cls || '' });
     if (STATE.feed.length > 60) STATE.feed.length = 60;
     refreshLiveDomOnly();
+  }
+
+  /* ---------------- 复刻进度自动跟随 ----------------
+   * 服务端有轮询器（lib/voice-clone-poller.js）在查状态，
+   * 前端这边只需要「有训练中的音色就静默刷新一次 bootstrap」，
+   * 完成时给一次 toast —— 不用用户守着页面手动点复查。
+   */
+  let voiceWatchTimer = null;
+  let voiceWatchDone = {};   // 已提示过的音色 id，避免重复 toast
+
+  function syncVoiceWatch() {
+    const pending = (STATE.db.voiceClones || []).filter((v) => v.mode === 'real' && v.status === '训练中');
+
+    // 完成提示：上一轮在训练中、这一轮完成了
+    const nowReady = (STATE.db.voiceClones || []).filter((v) => v.mode === 'real' && v.status === '训练完成' && v.providerVoiceId);
+    nowReady.forEach((v) => {
+      if (!voiceWatchDone[v.id]) {
+        voiceWatchDone[v.id] = 1;
+        if (v.trainedAt && (Date.now() - Date.parse(v.trainedAt)) < 120000) {
+          toast('🎉 音色「' + v.name + '」复刻完成，可以直接开播了');
+        }
+      }
+    });
+
+    if (!pending.length) {
+      if (voiceWatchTimer) { clearInterval(voiceWatchTimer); voiceWatchTimer = null; }
+      return;
+    }
+    if (voiceWatchTimer) return;
+    voiceWatchTimer = setInterval(async () => {
+      if (!STATE.token) { clearInterval(voiceWatchTimer); voiceWatchTimer = null; return; }
+      await reloadDB(true);
+      syncChromeStatus();
+      // 只在音色页重绘，别打断用户正在别的页操作
+      if (STATE.tab === 'studio' && STATE.studioSub === 'voices') renderStudioTab();
+      syncVoiceWatch();
+    }, 15000);
   }
 
   /* ---------------- 原生壳适配（P1：锁屏不断播 / 常亮 / 浮窗） ---------------- */
@@ -1842,7 +1880,10 @@
         const isReal = v.mode === 'real' && v.providerVoiceId;
         const badge = v.status === '训练失败'
           ? '<span class="pill danger">训练失败</span>'
-          : (v.status === '训练中' ? '<span class="pill warn">训练中</span>' : '<span class="pill ok">训练完成</span>');
+          : (v.status === '训练中'
+            // 轮询器在后台自动查，运营不用手点；把「第几次、多久前查的」显示出来才有安全感
+            ? `<span class="pill warn">复刻中${v.pollCount ? ' · 已查 ' + v.pollCount + ' 次' : ''}</span>`
+            : '<span class="pill ok">训练完成</span>');
         return `
         <div class="list-card">
           <div class="list-card-top">
@@ -1857,8 +1898,11 @@
           </div>
           ${v.providerVoiceId ? `<div class="list-card-meta"><span>voice_id</span><code>${esc(v.providerVoiceId)}</code></div>` : ''}
           ${v.failReason ? `<div class="list-card-err">${esc(v.failReason)}</div>` : ''}
+          ${v.lastPollError ? `<div class="list-card-err">最近一次查询异常：${esc(v.lastPollError)}</div>` : ''}
           <div class="list-card-foot">
-            <span>${esc(v.statusMessage || ('样本时长：' + (v.duration || '10秒')))}</span>
+            <span>${esc(v.status === '训练中' && v.lastPolledAt
+              ? ('后台自动查询中 · 上次 ' + timeAgo(v.lastPolledAt))
+              : (v.statusMessage || ('样本时长：' + (v.duration || '10秒'))))}</span>
             <button class="m-btn sm" data-try-voice="${esc(v.id)}">🔊 试听</button>
             <button class="m-btn sm" data-reclone="${esc(v.id)}">🔄 复查</button>
             <button class="m-btn sm danger" data-del-voice="${esc(v.id)}">删除</button>
@@ -1912,6 +1956,16 @@
         } catch (e) { toast(e.message); }
       };
     });
+  }
+
+  /** 相对时间（音色复刻轮询显示用） */
+  function timeAgo(iso) {
+    const t = Date.parse(iso || '');
+    if (!t) return '—';
+    const sec = Math.max(0, Math.round((Date.now() - t) / 1000));
+    if (sec < 60) return sec + ' 秒前';
+    if (sec < 3600) return Math.round(sec / 60) + ' 分钟前';
+    return Math.round(sec / 3600) + ' 小时前';
   }
 
   /** 浏览器本地朗读（兜底） */
