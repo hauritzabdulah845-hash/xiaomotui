@@ -1,0 +1,26 @@
+# ---- 运行数据与密钥：绝不入库 ----
+data/
+backups/
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+.proxy-secret
+secret.key
+
+# 证书私钥（证书本身也别公开，只保留说明）
+deploy/cert/*.pem
+deploy/cert/*.key
+deploy/cert/*.crt
+
+# 日志与临时产物
+*.log
+logs/
+tmp/
+.workbuddy/
+
+# 依赖与系统垃圾
+node_modules/
+.DS_Store
+Thumbs.db
+desktop.ini

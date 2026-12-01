@@ -1,0 +1,446 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>云播控播放器 · 全域智营</title>
+<style>
+  :root{
+    --bg:#f4f6fb; --card:#fff; --line:#e3e8f2; --text:#182337; --sub:#6b7893;
+    --brand:#2f6bff; --ok:#1a7f4b; --warn:#b8860b; --err:#d94b4b; --soft:#eef3ff;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+       font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif;padding:20px}
+  .wrap{max-width:1180px;margin:0 auto}
+  header{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:16px}
+  h1{font-size:19px;margin:0;font-weight:700}
+  .ver{color:var(--sub);font-size:12px}
+  .dot{width:10px;height:10px;border-radius:50%;background:#b9c2d4;display:inline-block;margin-right:6px}
+  .dot.on{background:var(--ok);box-shadow:0 0 0 4px rgba(26,127,75,.13)}
+  .dot.wait{background:var(--warn);box-shadow:0 0 0 4px rgba(184,134,11,.13)}
+  .dot.err{background:var(--err);box-shadow:0 0 0 4px rgba(217,75,75,.13)}
+  .badge{display:inline-flex;align-items:center;gap:4px;background:var(--card);border:1px solid var(--line);
+         border-radius:999px;padding:5px 13px;font-size:12px;color:var(--sub)}
+  .grid{display:grid;grid-template-columns:1.55fr 1fr;gap:16px}
+  @media(max-width:900px){.grid{grid-template-columns:1fr}}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;
+        box-shadow:0 4px 18px rgba(30,50,100,.05)}
+  .card h2{font-size:13px;margin:0 0 12px;color:var(--sub);font-weight:600;letter-spacing:.4px}
+  .now{font-size:22px;line-height:1.55;min-height:96px;font-weight:600;
+       background:var(--soft);border-radius:12px;padding:18px 20px;word-break:break-word}
+  .now.empty{color:var(--sub);font-weight:400;font-size:15px}
+  .bar{height:8px;background:#e9eef8;border-radius:99px;overflow:hidden;margin:16px 0 8px}
+  .bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#2f6bff,#6d9bff);transition:width .25s}
+  .kv{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:12px}
+  .kv div{background:#f7f9fd;border:1px solid var(--line);border-radius:9px;padding:9px 11px}
+  .kv b{display:block;font-size:15px;margin-top:2px}
+  .kv span{font-size:11px;color:var(--sub)}
+  .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
+  button{border:1px solid var(--line);background:#fff;color:var(--text);border-radius:9px;
+         padding:8px 14px;font-size:13px;cursor:pointer;font-family:inherit}
+  button:hover{border-color:var(--brand);color:var(--brand)}
+  button.primary{background:var(--brand);border-color:var(--brand);color:#fff}
+  button.primary:hover{opacity:.9;color:#fff}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  input,select{border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:inherit;background:#fff;color:var(--text)}
+  .login{margin-top:14px;padding:14px;border:1px dashed var(--brand);border-radius:10px;background:var(--soft)}
+  .login p{margin:0 0 9px;font-size:12px;color:var(--sub)}
+  .queue{list-style:none;margin:0;padding:0;max-height:180px;overflow:auto}
+  .queue li{border-bottom:1px solid var(--line);padding:8px 2px;font-size:12px;color:var(--sub)}
+  .queue li:last-child{border:0}
+  .queue b{color:var(--text);font-weight:600}
+  .stats{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+  .stats div{background:#f7f9fd;border:1px solid var(--line);border-radius:9px;padding:9px 11px}
+  .stats b{display:block;font-size:17px}
+  .stats span{font-size:11px;color:var(--sub)}
+  .log{background:#101728;color:#cfd9ef;border-radius:10px;padding:12px;font:12px/1.7 Consolas,Monaco,monospace;
+       height:210px;overflow:auto;white-space:pre-wrap;word-break:break-all}
+  .log .t{color:#7f92b5}.log .ok{color:#6ddc9b}.log .warn{color:#f0c05a}.log .err{color:#ff8b8b}
+  .tip{font-size:12px;color:var(--sub);margin-top:10px}
+  .pill{display:inline-block;background:var(--soft);color:var(--brand);border-radius:6px;
+        padding:2px 8px;font-size:11px;margin-left:6px}
+  .hidden{display:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>云播控播放器</h1>
+    <span class="ver">OmniGrowth LivePilot · WebSocket 指令流</span>
+    <span class="badge"><i class="dot" id="dot"></i><span id="statusText">未连接</span></span>
+    <span class="badge" id="taskBadge">任务：—</span>
+    <span class="badge" id="modeBadge">模式：—</span>
+  </header>
+
+  <div class="grid">
+    <div>
+      <div class="card">
+        <h2>正在播报 <span class="pill" id="kindPill">—</span></h2>
+        <div class="now empty" id="nowText">等待服务端下发第一条播报…</div>
+        <div class="bar"><i id="barFill"></i></div>
+        <div class="kv">
+          <div><span>语速</span><b id="kvSpeed">—</b></div>
+          <div><span>停顿</span><b id="kvPause">—</b></div>
+          <div><span>序号</span><b id="kvSeq">—</b></div>
+          <div><span>音源</span><b id="kvSource">—</b></div>
+        </div>
+        <div class="row">
+          <button class="primary" id="btnConnect">连接</button>
+          <button id="btnPause">暂停</button>
+          <button id="btnNext">跳过本条</button>
+          <button id="btnStop">断开</button>
+          <button id="btnPull">要下一条</button>
+        </div>
+
+        <div class="login hidden" id="loginBox">
+          <p>未检测到登录态。请用主系统账号登录，或粘贴会话令牌（仅本地调试用）。</p>
+          <input id="tokenInput" placeholder="Bearer Token" style="width:340px">
+          <button id="btnToken">保存并连接</button>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:16px">
+        <h2>模拟直播间事件（验证五类互动语 / 等待对齐）</h2>
+        <div class="row" style="margin-top:0">
+          <input id="nickInput" value="小美" style="width:110px" placeholder="昵称">
+          <input id="contentInput" value="这个多少钱？" style="width:200px" placeholder="弹幕内容">
+          <select id="genSelect">
+            <option value="0">生成瞬时</option>
+            <option value="5000">生成需 5s（触发等待对齐）</option>
+            <option value="20000">生成需 20s（超限跳过）</option>
+          </select>
+        </div>
+        <div class="row">
+          <button data-kind="welcome">进场欢迎</button>
+          <button data-kind="follow">关注</button>
+          <button data-kind="thumb">点赞</button>
+          <button data-kind="reply">提问回复</button>
+          <button data-kind="clock">报时</button>
+        </div>
+        <div class="tip">事件通过 WebSocket 的 <code>bullet</code> 帧上报，由服务端决定要不要插话、要不要在段末等待。</div>
+      </div>
+    </div>
+
+    <div>
+      <div class="card">
+        <h2>待播队列</h2>
+        <ul class="queue" id="queueList"><li>暂无</li></ul>
+      </div>
+      <div class="card" style="margin-top:16px">
+        <h2>房间统计</h2>
+        <div class="stats">
+          <div><span>已播条数</span><b id="stPlayed">0</b></div>
+          <div><span>弹幕 / 回复</span><b id="stBullet">0 / 0</b></div>
+          <div><span>错误</span><b id="stErr">0</b></div>
+          <div><span>重连次数</span><b id="stRetry">0</b></div>
+        </div>
+      </div>
+      <div class="card" style="margin-top:16px">
+        <h2>指令流日志</h2>
+        <div class="log" id="logBox"></div>
+        <div class="tip">协议见 <code>GET /api/live/protocol</code>；断线按 1s→2s→4s…→15s 退避重连。</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<audio id="audio" preload="auto"></audio>
+
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var audio = $('audio');
+
+  var qs = new URLSearchParams(location.search);
+  var taskId = qs.get('taskId') || '';
+  var token = qs.get('token') || localStorage.getItem('og_token') || '';
+
+  var ws = null, attempt = 0, hbTimer = null, reconnectTimer = null;
+  var queue = [], current = null, playing = false, finished = false, fallbackTimer = null;
+  var lastPlayedSeq = 0, holdUntil = 0, paused = false, stopped = false;
+  var stat = { played: 0, bullets: 0, replies: 0, errors: 0, retries: 0 };
+  var startedAt = 0, estMs = 0, progressTimer = null;
+
+  function ts() { var d = new Date(); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2) + ':' + ('0' + d.getSeconds()).slice(-2); }
+  function log(msg, cls) {
+    var box = $('logBox');
+    var line = document.createElement('div');
+    line.innerHTML = '<span class="t">' + ts() + '</span> <span class="' + (cls || '') + '">' +
+      String(msg).replace(/[&<>]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]; }) + '</span>';
+    box.appendChild(line);
+    while (box.childNodes.length > 200) box.removeChild(box.firstChild);
+    box.scrollTop = box.scrollHeight;
+  }
+  function setStatus(text, cls) {
+    $('statusText').textContent = text;
+    $('dot').className = 'dot' + (cls ? ' ' + cls : '');
+  }
+  function backoff(n) { return Math.min(15000, 1000 * Math.pow(2, Math.max(0, n))); }
+  function send(o) {
+    if (!ws || ws.readyState !== 1) { log('发送失败：连接未就绪', 'err'); return false; }
+    ws.send(JSON.stringify(o));
+    return true;
+  }
+  function renderQueue() {
+    var ul = $('queueList');
+    if (!queue.length) { ul.innerHTML = '<li>暂无</li>'; return; }
+    ul.innerHTML = queue.slice(0, 8).map(function (f) {
+      return '<li>#' + f.seq + ' <b>' + String(f.name || f.kind || '播报').replace(/[&<>]/g, '') + '</b> · ' +
+        String(f.text || '').slice(0, 42).replace(/[&<>]/g, '') + '</li>';
+    }).join('');
+  }
+  function renderStats() {
+    $('stPlayed').textContent = stat.played;
+    $('stBullet').textContent = stat.bullets + ' / ' + stat.replies;
+    $('stErr').textContent = stat.errors;
+    $('stRetry').textContent = stat.retries;
+  }
+
+  function clearTimers() {
+    if (fallbackTimer) { clearTimeout(fallbackTimer); fallbackTimer = null; }
+    if (progressTimer) { clearInterval(progressTimer); progressTimer = null; }
+  }
+
+  function startProgress(f) {
+    if (progressTimer) clearInterval(progressTimer);
+    progressTimer = setInterval(function () {
+      var pos = f.url && audio.duration ? audio.currentTime * 1000 : (Date.now() - startedAt);
+      var dur = f.url && audio.duration ? audio.duration * 1000 : estMs;
+      if (dur > 0) $('barFill').style.width = Math.min(100, Math.round(pos / dur * 100)) + '%';
+      if (ws && ws.readyState === 1) send({ type: 'progress', seq: f.seq, positionMs: Math.round(pos), durationMs: Math.round(dur) });
+    }, 1000);
+  }
+
+  function finish(f, reason) {
+    if (finished || current !== f) return;
+    finished = true;
+    clearTimers();
+    audio.pause();
+    // 刻意不调用 speechSynthesis.cancel()：它会触发上一条 utterance 的 onerror，
+    // 在没有语音引擎的环境里会形成「播完 → cancel → onerror → 又播完」的无限连锁。
+    lastPlayedSeq = Math.max(lastPlayedSeq, f.seq);
+    stat.played++;
+    renderStats();
+    send({ type: 'played', seq: f.seq, itemId: f.itemId || '', playedMs: Date.now() - startedAt, reason: reason || 'ended' });
+    log('播完 #' + f.seq + '（' + (reason || 'ended') + '）', 'ok');
+    playing = false;
+    $('barFill').style.width = '0%';
+    var wait = Math.max(0, Number(f.pauseMs) || 0);
+    setTimeout(startNext, wait);
+  }
+
+  function playItem(f) {
+    current = f; finished = false; playing = true; paused = false;
+    startedAt = Date.now();
+    estMs = Math.max(1200, Number(f.estMs) || 2000);
+    // 每条至少占满估算时长：headless / 静音 / 未装语音包时 speechSynthesis 会
+    // 立即 onerror，若不设下限就会「一秒几十条」把服务端和播报流水打爆。
+    var minMs = Math.min(20000, Math.max(1200, estMs));
+    $('nowText').className = 'now';
+    $('nowText').textContent = f.text || f.name || '（无文本）';
+    $('kindPill').textContent = f.name || f.kind || '播报';
+    $('kvSpeed').textContent = (Number(f.speed) || 1).toFixed(2) + '×';
+    $('kvPause').textContent = Math.round(Number(f.pauseMs) || 0) + ' ms';
+    $('kvSeq').textContent = '#' + f.seq;
+    $('kvSource').textContent = f.textOnly ? '本地朗读' : (f.provider || '音频');
+    log('播放 #' + f.seq + ' [' + (f.kind || '') + '] ' + String(f.text || '').slice(0, 36) + (f.textOnly ? '（纯文本）' : '（音频）'));
+    startProgress(f);
+
+    // 统一兜底：到点按「正常播完」推进。朗读失败不是音频地址失效，
+    // 不能上报 error，否则服务端会误判为 URL 连续失败并强制换签名。
+    fallbackTimer = setTimeout(function () { finish(f, 'ended'); },
+      f.url ? Math.min(60000, Math.max(minMs, estMs * 2)) : minMs);
+
+    if (f.url) {
+      audio.src = f.url;
+      audio.playbackRate = Math.min(2, Math.max(0.5, Number(f.speed) || 1));
+      audio.onended = function () { finish(f, 'ended'); };
+      audio.onerror = function () {
+        stat.errors++; renderStats();
+        send({ type: 'error', itemId: f.itemId || '', url: f.url, code: 'media-error' });
+        log('音频加载失败，已上报', 'err');
+        finish(f, 'ended');
+      };
+      var pr = audio.play();
+      if (pr && pr.catch) pr.catch(function () { /* onerror 会接管 */ });
+    } else if ('speechSynthesis' in window) {
+      try {
+        var u = new SpeechSynthesisUtterance(String(f.text || ''));
+        u.lang = 'zh-CN';
+        u.rate = Math.min(2, Math.max(0.5, Number(f.speed) || 1));
+        u.onend = function () { /* 交给兜底 timer，保持时长节奏 */ };
+        u.onerror = function () { log('本地朗读不可用，按估算时长静默推进', 'warn'); };
+        speechSynthesis.cancel();   // 只清上一条残留，放在 speak 之前
+        speechSynthesis.speak(u);
+      } catch (e) { log('本地朗读不可用：' + e.message, 'warn'); }
+    } else {
+      log('无音频源且浏览器不支持朗读，按估算时长静默推进', 'warn');
+    }
+  }
+
+  function startNext() {
+    if (playing || paused || stopped) return;
+    if (Date.now() < holdUntil) { setTimeout(startNext, 200); return; }
+    var f = queue.shift();
+    renderQueue();
+    if (f) playItem(f);
+  }
+
+  function enqueue(f) {
+    var seq = Number(f.seq) || 0;
+    if (seq && seq <= lastPlayedSeq) { log('忽略重复帧 #' + seq, 'warn'); return; }
+    if (current && current.seq === seq) { log('忽略当前条重发 #' + seq, 'warn'); return; }
+    if (queue.some(function (x) { return x.seq === seq; })) { log('忽略已排队帧 #' + seq, 'warn'); return; }
+    queue.push(f);
+    renderQueue();
+    startNext();
+  }
+
+  function handleFrame(o) {
+    switch (o.type) {
+      case 'hello':
+        $('taskBadge').textContent = '任务：' + (o.name || o.taskId);
+        $('modeBadge').textContent = '模式：' + (o.mode || '—');
+        log('握手完成：' + (o.name || o.taskId) + ' / ' + (o.mode || '') + (o.resumed ? '（续播）' : ''), 'ok');
+        if (o.resumed) log('服务端将重发未播完的那一条，播放器按 seq 去重', 'warn');
+        break;
+      case 'play': enqueue(o); break;
+      case 'addAudio': log('插播入队：' + String(o.text || o.kind || '').slice(0, 40) + '（待播 ' + (o.queued || 1) + ' 条）'); break;
+      case 'dengdanmu':
+        if (o.wait) { holdUntil = Math.max(holdUntil, Date.now() + Number(o.waitMs || 0)); log('段末等待对齐 ' + Math.round((o.waitMs || 0) / 1000) + 's：' + (o.reason || ''), 'warn'); }
+        else log('不等待：' + (o.reason || ''), 'warn');
+        break;
+      case 'pause':
+        paused = true; audio.pause();
+        try { if ('speechSynthesis' in window) speechSynthesis.pause(); } catch (e) { /* ignore */ }
+        log('服务端暂停', 'warn'); setStatus('已暂停', 'wait');
+        break;
+      case 'resume':
+        paused = false;
+        try { if ('speechSynthesis' in window) speechSynthesis.resume(); } catch (e) { /* ignore */ }
+        if (current && current.url) audio.play().catch(function () {});
+        log('服务端恢复', 'ok'); setStatus('直播中', 'on'); startNext();
+        break;
+      case 'nextaudio': if (current) finish(current, 'skipped'); break;
+      case 'closet':
+        log('服务端关播：' + (o.reason || ''), 'warn');
+        stopped = true; clearTimers(); audio.pause();
+        try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch (e) { /* ignore */ }
+        setStatus('已结束', 'wait');
+        if (ws) ws.close(1000, 'live ended');
+        break;
+      case 'sendbulletp':
+        if (o.replies != null) stat.replies = Number(o.replies) || 0;
+        renderStats(); break;
+      case 'upsuanli': log('余额更新：' + JSON.stringify(o).slice(0, 80)); break;
+      case 'whatstatus': log('服务端状态：' + (o.status || '') + ' ' + (o.note || ''), o.status === 'forceRefresh' ? 'warn' : ''); break;
+      case 'sendAudio': send({ type: 'pull' }); break;
+      case 'pong': break;
+      case 'error': log('协议错误 ' + (o.code || '') + '：' + (o.msg || ''), 'err'); setStatus('异常', 'err'); break;
+      default: log('未知指令 ' + o.type, 'warn');
+    }
+  }
+
+  function connect() {
+    if (!taskId) { log('缺少 taskId，请在 URL 里带 ?taskId=...', 'err'); setStatus('缺少任务', 'err'); return; }
+    if (!token) { $('loginBox').classList.remove('hidden'); setStatus('需要登录', 'err'); return; }
+    clearTimeout(reconnectTimer);
+    stopped = false;
+    var scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    var url = scheme + '//' + location.host + '/ws/live';
+    setStatus('连接中', 'wait');
+    log('连接 ' + url);
+    try { ws = new WebSocket(url); } catch (e) { log('创建连接失败：' + e.message, 'err'); scheduleReconnect(); return; }
+
+    ws.onopen = function () {
+      attempt = 0;
+      setStatus('直播中', 'on');
+      log('WS 已连接，发送 ready', 'ok');
+      send({ type: 'ready', token: token, taskId: taskId, proto: 1, ua: navigator.userAgent.slice(0, 80) });
+      if (hbTimer) clearInterval(hbTimer);
+      hbTimer = setInterval(function () { send({ type: 'ping' }); }, 20000);
+    };
+    ws.onmessage = function (ev) {
+      var o;
+      try { o = JSON.parse(ev.data); } catch (e) { log('帧解析失败', 'err'); return; }
+      handleFrame(o);
+    };
+    ws.onerror = function () { log('WS 错误', 'err'); };
+    ws.onclose = function (ev) {
+      if (hbTimer) { clearInterval(hbTimer); hbTimer = null; }
+      if (stopped) return;
+      setStatus('重连中', 'wait');
+      log('连接关闭 ' + ev.code + '，准备重连', 'warn');
+      scheduleReconnect();
+    };
+  }
+
+  function scheduleReconnect() {
+    if (stopped) return;
+    var ms = backoff(attempt++);
+    stat.retries++; renderStats();
+    log(Math.round(ms / 1000) + 's 后重连（第 ' + attempt + ' 次）', 'warn');
+    clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(connect, ms);
+  }
+
+  function fireBullet(kind) {
+    if (!ws || ws.readyState !== 1) { log('未连接，无法发送事件', 'err'); return; }
+    stat.bullets++; renderStats();
+    send({
+      type: 'bullet', kind: kind,
+      nickname: $('nickInput').value || '观众',
+      content: $('contentInput').value || '',
+      genMs: Number($('genSelect').value) || 0,
+    });
+    log('上报事件：' + kind + ' / ' + ($('nickInput').value || '观众'));
+  }
+
+  $('btnConnect').onclick = function () { attempt = 0; connect(); };
+  $('btnStop').onclick = function () {
+    stopped = true; clearTimeout(reconnectTimer); clearTimers();
+    if (ws) ws.close(1000, 'user stop');
+    setStatus('已断开', '');
+    log('手动断开');
+  };
+  $('btnPause').onclick = function () {
+    if (paused) {
+      paused = false;
+      try { if ('speechSynthesis' in window) speechSynthesis.resume(); } catch (e) { /* ignore */ }
+      if (current && current.url) audio.play().catch(function () {});
+      this.textContent = '暂停'; startNext();
+    } else {
+      paused = true; audio.pause();
+      try { if ('speechSynthesis' in window) speechSynthesis.pause(); } catch (e) { /* ignore */ }
+      this.textContent = '继续';
+    }
+  };
+  $('btnNext').onclick = function () { if (current) finish(current, 'skipped'); };
+  $('btnPull').onclick = function () { send({ type: 'pull' }); };
+  $('btnToken').onclick = function () {
+    var v = $('tokenInput').value.trim();
+    if (!v) return;
+    token = v; localStorage.setItem('og_token', v);
+    $('loginBox').classList.add('hidden');
+    attempt = 0; connect();
+  };
+  Array.prototype.forEach.call(document.querySelectorAll('[data-kind]'), function (b) {
+    b.onclick = function () { fireBullet(b.getAttribute('data-kind')); };
+  });
+
+  if (!taskId) {
+    log('用法：/player.html?taskId=<开播任务ID>  （从播控台「打开云播放器」进入）', 'warn');
+    setStatus('缺少任务', 'err');
+  } else if (!token) {
+    $('loginBox').classList.remove('hidden');
+    setStatus('需要登录', 'err');
+    log('未检测到登录态，可粘贴令牌或先登录主系统', 'warn');
+  } else {
+    connect();
+  }
+})();
+</script>
+</body>
+</html>

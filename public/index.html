@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>全域智营 OmniGrowth AI</title>
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<div id="loginRoot"></div>
+<div id="appRoot" style="display:none">
+  <div class="app">
+    <aside class="sidebar">
+      <div class="logo"><b>全域智营</b><span>OmniGrowth AI · 业务系统</span></div>
+      <nav class="nav" id="nav"></nav>
+    </aside>
+    <div class="main">
+      <header class="topbar">
+        <div class="crumb" id="crumb"></div>
+        <div class="spacer"></div>
+        <button class="bell" id="noticeBtn">通知<i id="noticeDot"></i></button>
+        <button class="bell" id="logoutBtn" title="退出登录">退出</button>
+        <div class="avatar" id="avatar" title="当前账号">管</div>
+      </header>
+      <main class="content" id="content"></main>
+    </div>
+  </div>
+</div>
+<script src="/js/app.js"></script>
+</body>
+</html>
