@@ -1,5 +1,5 @@
 /**
- * 智讯云播 Zhixun LiveCloud — 多租户业务服务（v2.3 云播控版）
+ * 智讯云播 Zhixun LiveCloud — 多租户业务服务（v2.4.1 音色复刻版）
  * 启动：node server.js  （或双击 start.bat）
  * 数据：data/omnigrowth.db（SQLite，WAL），按租户隔离
  * 说明：仍为零第三方依赖，仅用 Node 内置模块。
@@ -2290,7 +2290,7 @@ function opsStatus() {
   ];
   const fail = items.filter(x => x.level === 'fail').length;
   return {
-    version: '2.3.1', at: now(), uptimeSec: Math.round(process.uptime()),
+    version: '2.4.1', at: now(), uptimeSec: Math.round(process.uptime()),
     overall: fail ? 'fail' : (items.some(x => x.level === 'warn') ? 'warn' : 'ok'),
     failCount: fail,
     items,
@@ -2617,7 +2617,7 @@ const server = http.createServer(async (req, res) => {
     return json(res, 200, {
       code: 200,
       data: {
-        ok: true, version: '2.3.1', uptime: Math.round(process.uptime()),
+        ok: true, version: '2.4.1', uptime: Math.round(process.uptime()),
         db: { tenants: s.tenants, docs: s.docs },
         proxySecret: !!PROXY_SECRET, ts: now()
       }
