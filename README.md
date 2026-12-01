@@ -46,6 +46,7 @@ node scripts/start-all.js    # Windows 也可双击 start-https.bat
 | 数据文件 | `data/omnigrowth.db`（SQLite，另有 `-wal` / `-shm` 临时文件） |
 | 自动备份 | 每天 03:00 → `backups/`；`BACKUP_ENABLED=0` 关闭，见**第十二节** |
 | 口令维护 | `node scripts/reset-password.js --list`，见 **1.3** |
+| 移动端 H5 | `https://127.0.0.1:8443/app.html`（别名 `/app`、`/h5`），PC 端顶栏和登录页也有入口 |
 
 > 上面这批内置账号已关掉「首次登录强制改密」，直接输密码就能进。**新注册的租户仍然强制首登改密**（`makeAdmin()` 里写死 `pwdMustChange: true`），要放开就把那行改成 `false`。
 
@@ -149,9 +150,13 @@ node scripts/reset-password.js tenantA 'Xxx@123456' --tenant platform   # 同名
 │   ├── logs/backup.log           # 备份调度日志
 │   └── db.json.migrated          # 旧版数据备份（迁移后）
 ├── public/
-│   ├── index.html                # SPA 外壳
-│   ├── css/style.css
+│   ├── index.html                # SPA 外壳（PC 管理后台）
+│   ├── app.html                  # 移动端 APP (H5) 展示台：4 Tab + 手机边框仿真
+│   ├── css/style.css             # PC 后台样式
+│   ├── css/h5.css                # H5 暗黑科技直播风样式
 │   ├── js/app.js                 # 模块定义、渲染、表单、平台控制台
+│   ├── js/h5.js                  # H5 交互：工作台 / 直播中控 / 话术音色 / 我的，直连 /api/* 与 /ws/live
+│   ├── player.html               # 云播控播放器（WS 指令流）
 │   └── site/index.html           # 微官网发布产物（会被覆盖）
 └── README.md
 ```
