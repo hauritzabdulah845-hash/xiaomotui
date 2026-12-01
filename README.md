@@ -101,7 +101,7 @@ node scripts/reset-password.js tenantA 'Xxx@123456' --tenant platform   # 同名
 规则与安全边界：
 
 - **必须先停服务**（脚本会探测 8787/8443 并拒绝执行）。`Store` 有内存缓存，运行中写库会被下一次 `save()` 覆盖；确要强写加 `--force`，然后立刻重启。
-- 新口令走同一套密码策略：普通账号 ≥10 位、管理员 ≥12 位，纯数字/纯字母/键盘连串/含账号名一律拒绝。
+- 新口令走同一套密码策略：普通账号 ≥10 位、管理员 ≥12 位，默认最长 64 位；纯数字/纯字母/键盘连串/含账号名一律拒绝。自助注册额外限制为 10–32 位。
 - 重置时 `pwdMustChange=false`、`pwdChangedAt=now()`，并 `deleteUserSessions()` 把该账号的历史 token 全部作废。
 - 每次操作都写 `audit` 表（模块「安全」，操作人 `cli`），可追溯。
 - 哈希仍是 `scrypt$16384$salt$hash`，与后端 `checkPwd()` 完全同格式，改完重启即可登录。

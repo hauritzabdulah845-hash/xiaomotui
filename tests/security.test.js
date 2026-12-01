@@ -39,12 +39,20 @@ test('强口令：三类以上 + 够长 + 无连续串应通过', () => {
   assert.equal(r.level, 'strong');
 });
 
-test('长度：普通账号 10 位、管理员 12 位', () => {
+test('长度：普通账号 10 位、管理员 12 位；注册专用上限 32 位', () => {
   assert.equal(pol.analyzePassword('Aa1!aaaaaa').minLength, 10);           // 10 位恰好
   const admin = pol.analyzePassword('Aa1!aaaaaa', { role: '企业管理员' });
   assert.equal(admin.minLength, 12);
   assert.equal(admin.ok, false);
   assert.ok(admin.problems.some(p => p.code === 'tooShort'));
+
+  const atLimit = pol.analyzePassword('Lm7#qTr9vXk2pR5sW8aB1cD3eF6gH9jK', { policy: { maxLength: 32 } });
+  assert.equal(atLimit.ok, true, JSON.stringify(atLimit.problems));
+  const overRegisterLimit = pol.analyzePassword('Lm7#qTr9vXk2pR5sW8aB1cD3eF6gH9jKx', { policy: { maxLength: 32 } });
+  assert.equal(overRegisterLimit.ok, false);
+  assert.ok(overRegisterLimit.problems.some(p => p.code === 'tooLong'));
+  // 其它密码入口保留原有的 64 位上限，不因注册限长而意外破坏旧账号改密。
+  assert.equal(pol.POLICY.maxLength, 64);
 });
 
 test('字符类别：只有两类字符时要拒', () => {
