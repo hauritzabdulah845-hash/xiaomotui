@@ -2241,7 +2241,7 @@ const server = http.createServer(async (req, res) => {
 
   /* -------- 静态资源 -------- */
   if (!p.startsWith('/api/')) {
-    const file = p === '/' ? '/index.html' : p;
+    const file = p === '/' ? '/index.html' : ((p === '/app' || p === '/app/' || p === '/h5' || p === '/h5/') ? '/app.html' : p);
     const fp = path.join(PUBLIC, path.normalize(file).replace(/^(\.\.[/\\])+/, ''));
     if (!fp.startsWith(PUBLIC)) { res.writeHead(403); return res.end('Forbidden'); }
     return fs.readFile(fp, (err, buf) => {
