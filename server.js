@@ -2515,13 +2515,16 @@ async function doLogin(req, res, data) {
 }
 
 async function doRegister(req, res, data) {
-  const name = String(data.companyName || '').trim();
-  const username = String(data.username || '').trim();
-  const password = String(data.password || '');
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('注册信息格式不正确');
+  const name = typeof data.companyName === 'string' ? data.companyName.trim() : '';
+  const username = typeof data.username === 'string' ? data.username.trim() : '';
+  // 不把数组/对象等 JSON 值隐式转成密码，避免 UI 与登录时字符串化规则不一致。
+  if (typeof data.password !== 'string') throw new Error('密码格式不正确，请输入 10-32 位密码');
+  const password = data.password;
   if (name.length < 2) throw new Error('请填写企业名称（至少 2 个字）');
   if (!/^[a-zA-Z0-9_]{4,20}$/.test(username)) throw new Error('登录账号需为 4-20 位字母、数字或下划线');
-  // 自助注册口令由用户自己定，按普通账号强度要求（10 位 + 三类字符，挡住 123456 这类）
-  const chk = pol.analyzePassword(password, { username, brand: name, minLength: 10 });
+  // 自助注册口令按普通账号要求：10-32 位、至少三类字符，并拦截常见弱口令。
+  const chk = pol.analyzePassword(password, { username, brand: name, minLength: 10, policy: { maxLength: 32 } });
   if (!chk.ok) throw new Error('密码不符合要求：' + pol.explain(chk));
   if (store.usernameTaken(username)) throw new Error('该账号已被占用，请换一个');
 

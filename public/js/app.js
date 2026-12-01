@@ -182,7 +182,7 @@ function renderLogin() {
           '<div class="field"><label>联系人</label><input id="rn" placeholder="您的称呼"></div>' +
           '<div class="field"><label>手机号</label><input id="rp" placeholder="选填，便于平台联系"></div>' +
           '<div class="field"><label>登录账号 <i>*</i></label><input id="ru" placeholder="4-20 位字母、数字或下划线"></div>' +
-          '<div class="field"><label>密码 <i>*</i></label><input id="rw" type="password" placeholder="至少 6 位"></div>' +
+          '<div class="field"><label>密码 <i>*</i>（10–32 位，大小写/数字/符号至少三类）</label><input id="rw" type="password" autocomplete="new-password" minlength="10" maxlength="32" placeholder="请输入 10–32 位密码"></div>' +
           '<button class="btn primary" id="regBtn">开通试用（14 天）</button>') +
       '<div class="tip">' + (tab === 'login' ? '忘记密码请联系企业管理员或平台客服。' : '开通即得 1000 算力，14 天内可试用全部功能。') + '</div>' +
       '<div style="margin-top:14px;padding-top:12px;border-top:1px dashed var(--line);text-align:center">' +

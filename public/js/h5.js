@@ -660,8 +660,8 @@
             </div>
           </div>
           <div class="form-field">
-            <label>设置安全密码 *（≥10位，含大小写/数字/符号）</label>
-            <input class="form-input" id="regPass" type="password" placeholder="如：Live@2026pilot">
+            <label>设置安全密码 *（10–32 位，大小写/数字/符号至少三类）</label>
+            <input class="form-input" id="regPass" type="password" autocomplete="new-password" minlength="10" maxlength="32" placeholder="如：Live@2026pilot">
           </div>
           <button class="m-btn primary block" id="h5RegBtn" style="margin-top:6px;padding:12px">立即开通（赠 1000 算力）</button>
         `}
