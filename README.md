@@ -18,6 +18,8 @@
 | 云端播控 + WS 指令流 + 8 种播报模式 + 段末等待对齐 | ✅ 真实可用 |
 | 真实音色克隆（5–30 秒样本 → 专属音色） | ✅ 代码就绪，填 TTS key 即生效（见 `docs/P0-P3实施记录.md`） |
 | 复刻状态自动轮询（异步复刻完成自动转「训练完成」） | ✅ 已接入，20 秒一轮，可 `VOICE_POLLER=0` 关闭 |
+| 长跑压测（8 小时不断音证据，自动出等级报告） | ✅ 真实可用，`node scripts/soak-live.js --hours 8` |
+| iOS 壳（锁屏不断播 / 麦克风录音 / 后台音频） | 🔶 工程就绪（`mobile/ios/`），未真机编译 |
 | 服务端 TTS 出声 | ✅ 代码就绪，未配 key 时降级浏览器朗读 |
 | 商品素材库 → 话术 / 弹幕应答的依据 | ✅ 真实可用 |
 | 原生壳（锁屏保活 / 桌面图标 / 浮窗） | 🔶 前端就绪，壳工程待移动端（`docs/原生壳接入说明.md`） |
@@ -46,6 +48,16 @@ node scripts/check-tts.js --all
 ```
 
 退出码 0 = 全通；详见 `docs/上线自检清单.md`。
+
+**长跑压测**（出「8 小时不断音」证据，签单用）：
+
+```bash
+node scripts/soak-live.js --minutes 3 --chaos-kill 1     # 3 分钟冒烟（带断连干扰）
+node scripts/soak-live.js --hours 8 --bullets-per-min 6  # 正式验收，建议挂 nohup 跑一夜
+```
+
+全程只走真实 HTTP + `/ws/live`，结束后出 `reports/soak-*.md`（等级 A/B/C/D）与逐帧 JSON；
+退出码 0 通过 / 1 待修 / 2 连接失败。口径与判定规则见 `docs/长跑压测说明.md`。
 
 ### 1.2 对外 / 正式（HTTPS，一条命令起全套，推荐）
 
@@ -108,6 +120,9 @@ zhixun-livecloud/
 ├── lib/
 │   ├── voice-clone.js            # ★ 真实音色克隆：样本落盘 / 服务商复刻 / 状态查询
 │   ├── voice-clone-poller.js     # ★ 复刻状态轮询器：异步复刻完成自动落库
+│   ├── soak-metrics.js           # ★ 压测指标聚合与判定（纯函数，可单测）
+│   ├── pricing.js                # ★ 报价与成本模型：折算 / 毛利 / 套餐推荐
+│   ├── version.js                # 版本号唯一来源（横幅/健康检查/报告共用）
 │   ├── store.js                  # ★ 多租户数据层：SQLite + AsyncLocalStorage + DB 代理
 │   ├── ai.js                     # ★ AI 双通道适配器（真实模型 / 本地模板）
 │   ├── https-proxy.js            # ★ HTTPS 反向代理（TLS 终止、安全头、XFF、证书热重载）
@@ -150,11 +165,17 @@ zhixun-livecloud/
 │   ├── security.test.js          # 35 个回归用例：口令策略 + 字段加密 + 证书 + 对账
 │   ├── audio-plan.test.js        # 24 个回归用例：8 模式 + 切分 + 防连续重复 + 插播
 │   ├── live-protocol.test.js     # 17 个回归用例：组帧 + 等待对齐 + 失败自愈 + 联动
-│   └── ws-hub.test.js            # 33 个回归用例：帧编解码 + 互动语节流 + 会话中枢
+│   ├── ws-hub.test.js            # 33 个回归用例：帧编解码 + 互动语节流 + 会话中枢
+│   ├── voice-clone.test.js       # 19 个回归用例：复刻链路 + 样本签名 + 服务商适配
+│   ├── voice-clone-poller.test.js # 17 个回归用例：轮询推进 + 放弃条件 + 上下文还原
+│   ├── soak-metrics.test.js      # 29 个回归用例：断音口径 + 丢帧/重播判定 + 报告渲染
+│   └── pricing.test.js           # 29 个回归用例：成本折算 + 套餐自洽 + 毛利与报价
 ├── mobile/
-│   └── android/                  # ★ Android 壳工程（WebView + 前台 Service 保活）
+│   ├── android/                  # ★ Android 壳工程（WebView + 前台 Service 保活）
+│   └── ios/                      # ★ iOS 壳工程（WKWebView + 后台音频 + 异步桥垫片）
 ├── scripts/
 │   ├── check-tts.js              # ★ TTS / 声音复刻自检（上线前必跑）
+│   ├── soak-live.js              # ★ 长跑压测：真实 WS 播报 + 断连干扰 + 出报告
 │   ├── start-all.js              # 一键启动：后端 + HTTPS 反代
 │   ├── https-proxy.js            # 只启动 HTTPS 反代（后端已单独在跑时用）
 │   ├── gen-dev-cert.js           # 生成自签开发证书（调 openssl）

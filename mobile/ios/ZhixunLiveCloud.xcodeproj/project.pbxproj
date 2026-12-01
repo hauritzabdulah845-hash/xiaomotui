@@ -1,0 +1,282 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		A1000001000000000000001 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000001000000000000001 /* AppDelegate.swift */; };
+		A1000002000000000000001 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000002000000000000001 /* SceneDelegate.swift */; };
+		A1000003000000000000001 /* MainViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000003000000000000001 /* MainViewController.swift */; };
+		A1000004000000000000001 /* ShellBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000004000000000000001 /* ShellBridge.swift */; };
+		A1000005000000000000001 /* ShellConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000005000000000000001 /* ShellConfig.swift */; };
+		A1000006000000000000001 /* WebShim.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000006000000000000001 /* WebShim.swift */; };
+		A1000007000000000000001 /* AudioSessionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000007000000000000001 /* AudioSessionManager.swift */; };
+		A1000008000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B1000008000000000000001 /* Assets.xcassets */; };
+		A1000009000000000000001 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = B1000009000000000000001 /* LaunchScreen.storyboard */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		B1000000000000000000001 /* ZhixunLiveCloud.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ZhixunLiveCloud.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B1000001000000000000001 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+		B1000002000000000000001 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
+		B1000003000000000000001 /* MainViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainViewController.swift; sourceTree = "<group>"; };
+		B1000004000000000000001 /* ShellBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellBridge.swift; sourceTree = "<group>"; };
+		B1000005000000000000001 /* ShellConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellConfig.swift; sourceTree = "<group>"; };
+		B1000006000000000000001 /* WebShim.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebShim.swift; sourceTree = "<group>"; };
+		B1000007000000000000001 /* AudioSessionManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioSessionManager.swift; sourceTree = "<group>"; };
+		B1000008000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		B1000009000000000000001 /* LaunchScreen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = LaunchScreen.storyboard; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
+		B100000A000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		F1000001000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		D1000001000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				D1000002000000000000001 /* ZhixunLiveCloud */,
+				D1000003000000000000001 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		D1000002000000000000001 /* ZhixunLiveCloud */ = {
+			isa = PBXGroup;
+			children = (
+				B1000001000000000000001 /* AppDelegate.swift */,
+				B1000002000000000000001 /* SceneDelegate.swift */,
+				B1000003000000000000001 /* MainViewController.swift */,
+				B1000004000000000000001 /* ShellBridge.swift */,
+				B1000005000000000000001 /* ShellConfig.swift */,
+				B1000006000000000000001 /* WebShim.swift */,
+				B1000007000000000000001 /* AudioSessionManager.swift */,
+				B1000008000000000000001 /* Assets.xcassets */,
+				B1000009000000000000001 /* LaunchScreen.storyboard */,
+				B100000A000000000000001 /* Info.plist */,
+			);
+			path = ZhixunLiveCloud;
+			sourceTree = "<group>";
+		};
+		D1000003000000000000001 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				B1000000000000000000001 /* ZhixunLiveCloud.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		E1000001000000000000001 /* ZhixunLiveCloud */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = H1000002000000000000001 /* Build configuration list for PBXNativeTarget "ZhixunLiveCloud" */;
+			buildPhases = (
+				G1000001000000000000001 /* Sources */,
+				F1000001000000000000001 /* Frameworks */,
+				G1000002000000000000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ZhixunLiveCloud;
+			productName = ZhixunLiveCloud;
+			productReference = B1000000000000000000001 /* ZhixunLiveCloud.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		E1000002000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1500;
+				LastUpgradeCheck = 1500;
+				TargetAttributes = {
+					E1000001000000000000001 = {
+						CreatedOnToolsVersion = 15.0;
+					};
+				};
+			};
+			buildConfigurationList = H1000001000000000000001 /* Build configuration list for PBXProject "ZhixunLiveCloud" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = zh-Hans;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				"zh-Hans",
+				en,
+				Base,
+			);
+			mainGroup = D1000001000000000000001;
+			productRefGroup = D1000003000000000000001 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				E1000001000000000000001 /* ZhixunLiveCloud */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		G1000002000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A1000008000000000000001 /* Assets.xcassets in Resources */,
+				A1000009000000000000001 /* LaunchScreen.storyboard in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		G1000001000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A1000001000000000000001 /* AppDelegate.swift in Sources */,
+				A1000002000000000000001 /* SceneDelegate.swift in Sources */,
+				A1000003000000000000001 /* MainViewController.swift in Sources */,
+				A1000004000000000000001 /* ShellBridge.swift in Sources */,
+				A1000005000000000000001 /* ShellConfig.swift in Sources */,
+				A1000006000000000000001 /* WebShim.swift in Sources */,
+				A1000007000000000000001 /* AudioSessionManager.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		I1000001000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		I1000002000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_NO_COMMON_BLOCKS = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		I1000003000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = ZhixunLiveCloud/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "智讯云播";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.zhixun.livecloud;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		I1000004000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = ZhixunLiveCloud/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "智讯云播";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.zhixun.livecloud;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		H1000001000000000000001 /* Build configuration list for PBXProject "ZhixunLiveCloud" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				I1000001000000000000001 /* Debug */,
+				I1000002000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		H1000002000000000000001 /* Build configuration list for PBXNativeTarget "ZhixunLiveCloud" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				I1000003000000000000001 /* Debug */,
+				I1000004000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = E1000002000000000000001 /* Project object */;
+}

@@ -447,6 +447,13 @@ ensureLiveCollections();
 /* ---------------- 云播控会话中枢：WS 指令流的服务端大脑 ---------------- */
 const TTS_CACHE_DIR = tts.cacheDir(DATA_DIR);
 
+/**
+ * 版本号唯一来源。
+ * 之前 /api/health、/api/system/info、启动横幅三处各写各的，改版本时漏一处就会出现
+ * 「报告里写的 2.3.1，横幅却写 v2.4」这种自相矛盾。压测报告会直接引用这个值。
+ */
+const PRODUCT_VERSION = require('./lib/version').VERSION;
+
 /** 按租户读设置（DB 代理已透明解密敏感字段） */
 function tenantSettings(tenantId) {
   return withTenant(tenantId, () => JSON.parse(JSON.stringify(DB.settings || {})));
@@ -2290,7 +2297,7 @@ function opsStatus() {
   ];
   const fail = items.filter(x => x.level === 'fail').length;
   return {
-    version: '2.4.1', at: now(), uptimeSec: Math.round(process.uptime()),
+    version: PRODUCT_VERSION, at: now(), uptimeSec: Math.round(process.uptime()),
     overall: fail ? 'fail' : (items.some(x => x.level === 'warn') ? 'warn' : 'ok'),
     failCount: fail,
     items,
@@ -2617,7 +2624,7 @@ const server = http.createServer(async (req, res) => {
     return json(res, 200, {
       code: 200,
       data: {
-        ok: true, version: '2.4.1', uptime: Math.round(process.uptime()),
+        ok: true, version: PRODUCT_VERSION, uptime: Math.round(process.uptime()),
         db: { tenants: s.tenants, docs: s.docs },
         proxySecret: !!PROXY_SECRET, ts: now()
       }
@@ -3117,7 +3124,7 @@ const backupJob = startBackupScheduler();
 server.listen(PORT, HOST, () => {
   const s = store.stats();
   console.log('');
-  console.log('智讯云播 Zhixun LiveCloud v2.4 已启动');
+  console.log('智讯云播 Zhixun LiveCloud v' + PRODUCT_VERSION + ' 已启动');
   console.log('监听地址：' + HOST + ':' + PORT + (HOST === '0.0.0.0' ? '（局域网可直接访问，仅建议内网调试）' : '（仅本机，外部需经 HTTPS 反代）'));
   if (PROXY_SECRET) {
     const hp = String(process.env.HTTPS_PORT || process.env.PUBLIC_PORT || '');
