@@ -30,25 +30,64 @@ function toast(msg) {
   const d = document.createElement('div'); d.className = 'toast'; d.textContent = msg;
   document.body.appendChild(d); setTimeout(() => d.remove(), 2600);
 }
-function badge(v) {
+/* 英文枚举 → 中文（播报类型等内部值不直出界面） */
+const ENUM_CN = {
+  script: '话术', fragment: '碎片音频', remix: '碎音频二创', clock: '整点报时', insert: '冷场插话',
+  welcome: '进场欢迎', follow: '关注答谢', thumb: '点赞答谢', gift: '礼物答谢', reply: '评论承接',
+  chat: '观众提问', forced: '优先插播', manual: '手动插播', host: '主播', aux: '助播',
+  local: '本地生成', ai: 'AI 生成', ok: '正常', warn: '提醒', danger: '风险',
+};
+const cnEnum = (v) => ENUM_CN[String(v || '')] || String(v || '');
+/* ISO 时间 → 本地可读（不直出 2026-12-02T01:04:25.222Z） */
+function fmtTime(v) {
   const s = String(v || '');
-  const cls = /完成|成功|已收录|已激活|可用|启用|已发布|高意向|新线索/.test(s) ? 'ok'
-    : /进行中|执行中|待发布|未开始|训练中|跟进中|分析中/.test(s) ? 'warn'
-    : /失败|未收录|未激活|停用|暂停/.test(s) ? 'danger' : '';
+  if (!/^\d{4}-\d{2}-\d{2}T/.test(s)) return s;
+  const d = new Date(s);
+  if (isNaN(d.getTime())) return s.slice(0, 16).replace('T', ' ');
+  const p = (n) => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+/* 状态徽章：按枚举显式上色，未知文案才走关键词兜底 */
+const STATUS_CLS = {
+  '直播中': 'danger', '已结束': '', '未开播': '', '已暂停': 'warn', '暂停': 'warn',
+  '训练中': 'warn', '训练完成': 'ok', '演示就绪': 'ok', '训练失败': 'danger',
+  '已激活': 'ok', '未激活': 'warn', '已停用': 'danger', '停用': 'danger',
+  '已使用': '', '未使用': 'ok', '可用': 'ok', '启用': 'ok', '已发布': 'ok', '完成': 'ok', '成功': 'ok',
+  '进行中': 'warn', '执行中': 'warn', '待发布': 'warn', '未开始': 'warn', '跟进中': 'warn', '分析中': 'warn',
+  '失败': 'danger', '未收录': 'danger', '已收录': 'ok', '高意向': 'ok', '新线索': 'ok',
+};
+function badge(v) {
+  const s = cnEnum(v);
+  let cls = STATUS_CLS[s];
+  if (cls === undefined) {
+    cls = /完成|成功|已收录|已激活|可用|启用|已发布|高意向|新线索/.test(s) ? 'ok'
+      : /进行中|执行中|待发布|未开始|训练中|跟进中|分析中/.test(s) ? 'warn'
+      : /失败|未收录|未激活|停用|暂停/.test(s) ? 'danger' : '';
+  }
   return '<span class="badge ' + cls + '">' + esc(s) + '</span>';
 }
 
 /* ---------------- 模块定义 ---------------- */
-const F = (k, l, t, o, full) => ({ k, l, t: t || 'text', o: o || [], full: !!full });
+const F = (k, l, t, o, full, dyn) => ({ k, l, t: t || 'text', o: o || [], full: !!full, dyn: dyn || '' });
+/* 动态下拉：把集合记录变成选项（值=ID，显示=名称），不再让用户手填 ID */
+function resolveDyn(fields) {
+  return (fields || []).map(f => {
+    if (!f.dyn) return f;
+    const rows = DB[f.dyn] || [];
+    const labelOf = (r) => r.name || r.product || r.title || r.id;
+    const opts = [{ v: '', l: '不关联' }].concat(rows.map(r => ({ v: r.id, l: labelOf(r) + (r.scene ? ' · ' + r.scene : '') })));
+    return Object.assign({}, f, { t: 'select', o: opts });
+  });
+}
 const MODULES = [
   { id: 'dashboard', name: '首页与数据中心', group: '总览', desc: '直播位、时长余额、本场播报与最近任务', custom: 'dashboard' },
 
   { id: 'console', name: '播控台', group: 'AI直播', desc: '开播、暂停、下一句、整点报时与冷场插话', custom: 'console' },
   { id: 'hub', name: '云播控', group: 'AI直播', desc: 'WebSocket 指令流、播放器接入、五类互动语与段末等待对齐', custom: 'hub' },
 
-  { id: 'tasks', name: '开播任务', group: 'AI直播', coll: 'liveTasks', desc: '一个任务 = 直播位 + 话术 + 音色 + 播控参数',
+  { id: 'tasks', name: '开播任务', group: 'AI直播', coll: 'liveTasks', noGenericAdd: true, desc: '一个任务 = 直播位 + 话术 + 音色 + 播控参数',
     cols: [F('name','任务名'),F('platform','平台'),F('mode','模式'),F('language','语言'),F('status','状态')],
-    fields: [F('name','任务名'),F('platform','平台','select',['抖音','快手','视频号','淘宝直播','拼多多','京东','小红书','美团','B站']),F('liveUrl','直播间地址'),F('roomId','房间号'),F('mode','模式','select',['全自动','仅提词']),F('language','语言','select',['中文','英文','日语','韩语','俄语','法语','德语']),F('dialect','方言','select',['普通话','广东','四川','河南','湖南','湖北','江西','山东','山西','陕西','甘肃','贵州','云南','宁夏','天津','闽南','上海']),F('status','状态','select',['未开播','直播中','已暂停','已结束']),F('scriptId','关联话术 ID（选填）')],
+    fields: [F('name','任务名'),F('platform','平台','select',['抖音','快手','视频号','淘宝直播','拼多多','京东','小红书','美团','B站']),F('liveUrl','直播间地址'),F('roomId','房间号'),F('mode','模式','select',['全自动','仅提词']),F('language','语言','select',['中文','英文','日语','韩语','俄语','法语','德语']),F('dialect','方言','select',['普通话','广东','四川','河南','湖南','湖北','江西','山东','山西','陕西','甘肃','贵州','云南','宁夏','天津','闽南','上海']),F('status','状态','select',['未开播','直播中','已暂停','已结束']),F('scriptId','关联话术（选填）','select',[],false,'scripts')],
     actions: [
       { label:'新建开播任务', action:'saveLiveTask', fields:[
         F('name','任务名'),F('platform','平台','select',['抖音','快手','视频号','淘宝直播','拼多多','京东','小红书','美团','B站']),
@@ -56,11 +95,15 @@ const MODULES = [
         F('mode','模式','select',['全自动','仅提词']),
         F('language','语言','select',['中文','英文','日语','韩语','俄语','法语','德语']),
         F('dialect','方言','select',['普通话','广东','四川','河南','湖南','湖北','江西','山东','山西','陕西','甘肃','贵州','云南','宁夏','天津','闽南','上海']),
+        F('audioMode','播报模式','select',['半自由模式','关闭模式','全自由模式','全拟人模式','碎片化音频模式','碎音频二创模式','助播模式','唠星人模式']),
         F('streamText','话术文案（按【小标题】自动分段）','textarea',[],true)
       ] },
-      { label:'从话术库建任务', action:'saveLiveTask', fields:[F('name','任务名'),F('scriptId','话术 ID（在「智能话术」里复制）'),F('platform','平台','select',['抖音','快手','视频号','淘宝直播','拼多多','京东','小红书','美团','B站'])] }
+      { label:'从话术库建任务', action:'saveLiveTask', fields:[F('name','任务名'),F('scriptId','选择话术','select',[],false,'scripts'),F('platform','平台','select',['抖音','快手','视频号','淘宝直播','拼多多','京东','小红书','美团','B站'])] }
     ],
-    rowActions: [{ label:'开播', action:'startLiveTask', params:{ id:'id' } },{ label:'关播', action:'stopLiveTask', params:{ id:'id' } }] },
+    rowActions: [
+      { label:'开播', action:'startLiveTask', params:{ id:'id' }, when: r => r.status !== '直播中' && r.status !== '已暂停' },
+      { label:'关播', action:'stopLiveTask', params:{ id:'id' }, danger: true, when: r => r.status === '直播中' || r.status === '已暂停' },
+    ] },
 
   { id: 'live', name: '直播位', group: 'AI直播', coll: 'liveSeats', desc: '直播位管理、续费激活、算力与直播时长',
     cols: [F('name','直播位'),F('phone','绑定手机'),F('status','状态'),F('expiry','有效期'),F('hours','时长(小时)'),F('remark','备注')],
@@ -79,7 +122,7 @@ const MODULES = [
         F('count','生成版本数（1-5）','number'),F('group','群名（私域场景用）'),F('industry','行业（选填）')
       ] },
       { label:'话术合规自检', action:'auditScriptText', fields:[
-        F('text','粘贴话术（留空则用下面 ID）','textarea',[],true),F('id','已有话术 ID（选填）'),
+        F('text','粘贴话术（留空则用下面所选话术）','textarea',[],true),F('id','已有话术（选填）','select',[],false,'scripts'),
         F('ignoreSoft','是否忽略「限时/名额」类提示','select',['否','是'])
       ] },
       { label:'载入私域引流样板', action:'privateAiTemplate', fields:[F('product','主题'),F('group','群名'),F('industry','行业（选填）')] },
@@ -490,19 +533,21 @@ function consoleHTML() {
   const opts = tasks.map(t => '<option value="' + esc(t.id) + '"' + (t.id === LIVE_ID ? ' selected' : '') + '>' + esc(t.name) + '（' + esc(t.status) + '）</option>').join('');
   return '<div class="page-head"><h1>播控台</h1><p>开播、暂停、下一句、整点报时与冷场插话，都在这一屏</p></div>' +
     '<div class="toolbar"><select id="cTask" style="min-width:260px">' + (opts || '<option value="">还没有开播任务</option>') + '</select>' +
-    '<button class="btn primary" id="cStart">开播</button><button id="cPause">暂停</button><button id="cResume">恢复</button>' +
-    '<button id="cNext">下一句</button><button id="cSkip">跳过</button><button class="btn danger" id="cStop">关播</button>' +
-    '<button id="cNew">新建任务</button><button id="cPlayer">打开云播放器</button></div>' +
+    '<button class="btn primary" id="cStart">开播</button><button class="btn" id="cPause">暂停</button><button class="btn" id="cResume">恢复</button>' +
+    '<button class="btn" id="cNext">下一句</button><button class="btn" id="cSkip">跳过</button><button class="btn danger" id="cStop">关播</button>' +
+    '<span style="flex:1"></span>' +
+    '<button class="btn ghost" id="cNew">新建任务</button><button class="btn ghost" id="cPlayer">打开云播放器</button></div>' +
     '<div id="consoleBody"><div class="panel box"><p class="muted">选择任务后加载播控状态</p></div></div>';
 }
 
 function bindConsole() {
   const sel = $('#cTask');
   if (sel) sel.onchange = () => { LIVE_ID = sel.value; loadConsole(); };
-  const act = (id, action, extra) => {
+  const act = (id, action, extra, confirmText) => {
     const b = $(id); if (!b) return;
     b.onclick = async () => {
       if (!LIVE_ID) return toast('先建一个开播任务');
+      if (confirmText && !(await confirmDlg(confirmText, '关播'))) return;
       try {
         const d = await api('/api/action/' + action, 'POST', Object.assign({ id: LIVE_ID }, extra || {}));
         toast((d && d.msg) || '已执行');
@@ -514,7 +559,7 @@ function bindConsole() {
   act('#cStart', 'startLiveTask');
   act('#cPause', 'pauseLiveTask');
   act('#cResume', 'resumeLiveTask');
-  act('#cStop', 'stopLiveTask');
+  act('#cStop', 'stopLiveTask', null, '确认关播？本场播报将立即停止，场次时长会结算入账。');
   act('#cNext', 'gotoSegment', { mode: 'next' });
   act('#cSkip', 'gotoSegment', { mode: 'skip' });
   const nb = $('#cNew'); if (nb) nb.onclick = newTaskForm;
@@ -534,6 +579,15 @@ async function loadConsole() {
   try { d = await api('/api/action/taskState', 'POST', { id: LIVE_ID }); }
   catch (e) { box.innerHTML = '<div class="panel box"><p class="muted">加载失败：' + esc(e.message) + '</p></div>'; return; }
   const v = d.view, t = d.item || {};
+  /* 按状态设防：与当前状态无关的按钮禁用，避免误触 */
+  const gate = (id, on) => { const b = $(id); if (b) b.disabled = !on; };
+  const live = v.status === '直播中', paused = v.status === '已暂停';
+  gate('#cStart', !live && !paused);
+  gate('#cPause', live);
+  gate('#cResume', paused);
+  gate('#cNext', live);
+  gate('#cSkip', live);
+  gate('#cStop', live || paused);
   const segs = (v.segments || []).map(s =>
     '<div class="seg' + (s.index === v.cursor ? ' seg-on' : '') + '" data-seg="' + s.index + '">' +
       '<b>' + (s.index + 1) + '. ' + esc(s.name) + '</b>' +
@@ -542,11 +596,13 @@ async function loadConsole() {
   const logs = (d.logs || []).map(x => '<tr><td>' + badge(x.type) + '</td><td>' + esc(cut(x.text, 60)) + '</td><td>' + esc(String(x.createdAt || '').slice(11, 19)) + '</td></tr>').join('');
   const tt = t.tellTime || {};
   box.innerHTML =
-    '<div class="grid2"><div class="panel box"><h3>正在播</h3>' +
-      '<div class="live-now"><div class="live-badge ' + (v.status === '直播中' ? 'on' : '') + '">' + esc(v.status) + '</div>' +
+    '<div class="grid2"><div class="panel box"><h3>' + (live ? '正在播' : paused ? '已暂停' : '未开播') + '</h3>' +
+      '<div class="live-now"><div class="live-badge ' + (live ? 'on' : '') + '">' + esc(v.status) + '</div>' +
       '<div class="live-seg-name">' + esc(v.segName || '—') + '</div></div>' +
-      '<div class="bar-track"><i style="width:' + v.segProgress + '%"></i></div>' +
-      '<div class="muted" style="margin-top:8px">本段还剩 ' + v.remainSec + ' 秒 · 已播 ' + Math.floor(v.elapsedSec / 60) + ' 分 ' + (v.elapsedSec % 60) + ' 秒 / 全长 ' + Math.floor(v.totalSec / 60) + ' 分</div>' +
+      (live || paused
+        ? '<div class="bar-track"><i style="width:' + v.segProgress + '%"></i></div>' +
+          '<div class="muted" style="margin-top:8px">本段还剩 ' + v.remainSec + ' 秒 · 已播 ' + Math.floor(v.elapsedSec / 60) + ' 分 ' + (v.elapsedSec % 60) + ' 秒 / 全长 ' + Math.floor(v.totalSec / 60) + ' 分</div>'
+        : '<div class="muted" style="margin-top:8px">' + (v.status === '已结束' ? '本场已结束' : '尚未开播') + ' · 全长 ' + Math.floor(v.totalSec / 60) + ' 分 · 点上方「开播」开始</div>') +
       '<div class="result" style="margin-top:12px">' + esc(v.segText || '（没有内容）') + '</div>' +
       '<div class="muted" style="margin-top:12px">当前音色：' + esc(v.voice.role) + ' · ' + esc(voiceName(v.voice.voiceId)) + (v.voice.nextSwitchInMs && t.voice && t.voice.partners && t.voice.partners.length ? '（' + Math.ceil(v.voice.nextSwitchInMs / 60000) + ' 分钟后轮换）' : '') + '</div>' +
     '</div>' +
@@ -1018,23 +1074,24 @@ function listHTML(m) {
   const rows = DB[m.coll] || [];
   const kw = SEARCH.toLowerCase();
   const filtered = kw ? rows.filter(r => JSON.stringify(r).toLowerCase().includes(kw)) : rows;
-  const acts = (m.actions||[]).map((a,i) => '<button class="btn" data-act="' + i + '">' + esc(a.label) + '</button>').join('');
+  const acts = (m.actions||[]).map((a,i) => '<button class="btn' + (m.noGenericAdd && i === 0 ? ' primary' : '') + '" data-act="' + i + '">' + esc(a.label) + '</button>').join('');
   const cols = m.cols.map(c => '<th>' + esc(c.l) + '</th>').join('');
   const body = filtered.map(r => {
     const cells = m.cols.map(c => {
       const v = r[c.k]; const s = String(v == null ? '' : v);
       const isStatus = /状态|意向|类型|方向|平台/.test(c.l);
-      return '<td>' + (isStatus ? badge(s) : '<span class="cell" title="' + esc(s) + '">' + esc(cut(s, 90)) + '</span>') + '</td>';
+      const isTime = /时间|日期/.test(c.l) || /^\d{4}-\d{2}-\d{2}T/.test(s);
+      return '<td>' + (isStatus ? badge(s) : '<span class="cell" title="' + esc(s) + '">' + esc(isTime ? fmtTime(s) : cut(s, 90)) + '</span>') + '</td>';
     }).join('');
     const rowActs = '<button class="btn mini" data-edit="' + r.id + '">编辑</button> <button class="btn mini danger" data-del="' + r.id + '">删除</button> ' +
-      (m.rowActions||[]).map((a,i) => '<button class="btn mini primary" data-rowact="' + i + '" data-id="' + r.id + '">' + esc(a.label) + '</button>').join('');
+      (m.rowActions||[]).map((a,i) => '<button class="btn mini ' + (a.danger ? 'danger' : 'primary') + '" data-rowact="' + i + '" data-id="' + r.id + '"' + (a.when && !a.when(r) ? ' disabled' : '') + '>' + esc(a.label) + '</button>').join('');
     return '<tr>' + cells + '<td>' + rowActs + '</td></tr>';
   }).join('');
   return '<div class="page-head"><h1>' + esc(m.name) + '</h1><p>' + esc(m.desc) + '</p></div>' +
     '<div class="toolbar"><input class="search" id="listSearch" placeholder="搜索…" value="' + esc(SEARCH) + '">' +
-    acts + '<button class="btn primary" id="btnAdd">新增</button></div>' +
+    acts + (m.noGenericAdd ? '' : '<button class="btn primary" id="btnAdd">新增</button>') + '</div>' +
     '<div class="panel table-wrap"><table><thead><tr>' + cols + '<th>操作</th></tr></thead><tbody>' +
-    (body || '<tr><td colspan="' + (m.cols.length+1) + '" class="empty">暂无数据，点击右上角「新增」开始</td></tr>') + '</tbody></table></div>';
+    (body || '<tr><td colspan="' + (m.cols.length+1) + '" class="empty">暂无数据，点击上方「' + esc(m.noGenericAdd && m.actions && m.actions[0] ? m.actions[0].label : '新增') + '」开始</td></tr>') + '</tbody></table></div>';
 }
 
 function bindPage(m) {
@@ -1084,16 +1141,32 @@ function openModal(title, body, buttons) {
   return mask;
 }
 function closeModal() { const m = $('#modalMask'); if (m) m.remove(); }
+/* 自定义确认框（替代原生 confirm，与界面风格一致） */
+function confirmDlg(text, okLabel, danger) {
+  return new Promise(resolve => {
+    const mask = openModal('请确认', '<p style="margin:0;line-height:1.7">' + esc(text) + '</p>', [
+      { label: '取消', run: () => { closeModal(); resolve(false); } },
+      { label: okLabel || '确认', cls: danger === false ? 'primary' : 'primary danger-solid', run: () => { closeModal(); resolve(true); } },
+    ]);
+    const c = $('#mClose'); if (c) c.onclick = () => { closeModal(); resolve(false); };
+    mask.onclick = e => { if (e.target === mask) { closeModal(); resolve(false); } };
+  });
+}
 function fieldHTML(f, val) {
   const v = val == null ? '' : val;
   const id = 'f_' + f.k;
   let input;
   if (f.t === 'textarea') input = '<textarea id="' + id + '">' + esc(v) + '</textarea>';
-  else if (f.t === 'select') input = '<select id="' + id + '">' + f.o.map(o => '<option ' + (String(v)===String(o)?'selected':'') + '>' + esc(o) + '</option>').join('') + '</select>';
+  else if (f.t === 'select') input = '<select id="' + id + '">' + f.o.map(o => {
+    const ov = (o && typeof o === 'object') ? o.v : o;
+    const ol = (o && typeof o === 'object') ? o.l : o;
+    return '<option value="' + esc(ov) + '" ' + (String(v)===String(ov)?'selected':'') + '>' + esc(ol) + '</option>';
+  }).join('') + '</select>';
   else input = '<input id="' + id + '" type="' + (f.t === 'number' ? 'number' : f.t === 'date' ? 'date' : f.t === 'password' ? 'password' : 'text') + '" value="' + esc(v) + '">';
   return '<div class="field ' + (f.full ? 'full' : '') + '"><label>' + esc(f.l) + '</label>' + input + '</div>';
 }
 function openForm(title, fields, values, onSubmit) {
+  fields = resolveDyn(fields);
   const body = '<div class="form-grid">' + fields.map(f => fieldHTML(f, values ? values[f.k] : '')).join('') + '</div>';
   openModal(title, body, [
     { label:'取消', run: closeModal },
@@ -1104,12 +1177,14 @@ function openForm(title, fields, values, onSubmit) {
   ]);
 }
 function openAction(m, a) {
+  a = Object.assign({}, a, { fields: resolveDyn(a.fields) });
   const body = a.fields.length ? '<div class="form-grid">' + a.fields.map(f => fieldHTML(f, '')).join('') + '</div>' : '<div class="tip">确认执行该操作？</div>';
   openModal(a.label, body, [
     { label:'取消', run: closeModal },
     { label:'开始执行', cls:'primary', run: async () => {
       const v = {}; if (a.params) Object.assign(v, a.params);
       a.fields.forEach(f => { const el = $('#f_' + f.k); if (!el) return; v[f.k] = f.t === 'number' ? Number(el.value||0) : el.value.trim(); });
+      if (v.audioMode) { v.audio = { mode: v.audioMode }; delete v.audioMode; }
       if (fHas(v,'platforms')) v.platforms = String(v.platforms||'').split(/[,，]/).map(x=>x.trim()).filter(Boolean);
       try {
         const d = a.kind === 'create' ? await api('/api/' + a.coll, 'POST', v) : await api('/api/action/' + a.action, 'POST', v);

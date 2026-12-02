@@ -37,7 +37,11 @@ a{color:var(--brand);text-decoration:none}
 .btn.primary:hover{background:#2847b8}
 .btn.ghost{background:#f5f7fc;border-color:transparent}
 .btn.mini{padding:5px 9px;font-size:12px;border-radius:6px}
-.btn.danger{color:var(--danger)}
+.btn.danger{color:var(--danger);border-color:#f2caca}
+.btn.danger:hover{background:#fdf1f1;border-color:var(--danger);color:var(--danger)}
+.btn.danger-solid{background:var(--danger);border-color:var(--danger);color:#fff}
+.btn.danger-solid:hover{background:#c23a3a;border-color:#c23a3a;color:#fff}
+.btn:disabled{opacity:.45;cursor:not-allowed;pointer-events:none}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:13px;box-shadow:var(--shadow)}
 .table-wrap{overflow:auto}
 table{width:100%;border-collapse:collapse;min-width:640px}
