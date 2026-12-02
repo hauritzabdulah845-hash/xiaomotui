@@ -153,7 +153,7 @@ function seed() {
       voiceCloneTargetModel: 'cosyvoice-v2', voiceCloneSpeakerId: '',
     },
     companies: [
-      { id: uid(), name: '成都云帆科技有限公司', industry: '教育培训', profile: '专注企业数字化营销培训，服务中小微企业超过 500 家。', tags: '数字化营销,企业培训', status: '已生成', createdAt: now() },
+      { id: uid(), name: '示例科技有限公司', industry: '教育培训', profile: '专注企业数字化营销培训，服务中小微企业超过 500 家。', tags: '数字化营销,企业培训', status: '已生成', createdAt: now() },
       { id: uid(), name: '蜀味餐饮管理有限公司', industry: '餐饮美食', profile: '川味连锁餐饮品牌，主打社区团购与到店消费。', tags: '川菜,团购,本地生活', status: '已生成', createdAt: now() }
     ],
     materials: [
@@ -214,15 +214,15 @@ function seed() {
       { id: uid(), type: '直播获客', platform: '抖音', keyword: '数字化营销', count: 50, status: '执行中', createdAt: now() }
     ],
     messages: [
-      { id: uid(), account: '云帆企业号', customer: '王女士', direction: '收到', content: '请问课程什么时候开课？', intent: '高意向', createdAt: now() },
-      { id: uid(), account: '云帆企业号', customer: '王女士', direction: '发送', content: '今晚8点正式开课，点击链接可预约席位。', intent: '高意向', createdAt: now() }
+      { id: uid(), account: '示例企业号', customer: '王女士', direction: '收到', content: '请问课程什么时候开课？', intent: '高意向', createdAt: now() },
+      { id: uid(), account: '示例企业号', customer: '王女士', direction: '发送', content: '今晚8点正式开课，点击链接可预约席位。', intent: '高意向', createdAt: now() }
     ],
     qa: [
       { id: uid(), question: '课程有效期多久？', answer: '课程永久有效，可反复观看，并享受后续更新。' },
       { id: uid(), question: '是否支持企业内训？', answer: '支持，可联系客服定制企业内训方案。' }
     ],
     miniweb: [
-      { id: uid(), key: 'companyName', value: '成都云帆科技有限公司', note: '公司名称' },
+      { id: uid(), key: 'companyName', value: '示例科技有限公司', note: '公司名称' },
       { id: uid(), key: 'phone', value: '400-888-1234', note: '联系电话' },
       { id: uid(), key: 'theme', value: '亮色主题', note: '网站风格' }
     ],
@@ -245,7 +245,7 @@ function seed() {
       { id: uid(), title: '海报-数字化营销', style: '宣传海报', size: '1080x1440', status: '生成成功', createdAt: now() }
     ],
     opinionReports: [
-      { id: uid(), brand: '云帆科技', competitor: '竞品A', status: '已完成', summary: '品牌声量稳步上升，主要集中在数字化营销与AI直播话题，建议加强短视频渠道内容密度。', createdAt: now() }
+      { id: uid(), brand: '示例科技', competitor: '竞品A', status: '已完成', summary: '品牌声量稳步上升，主要集中在数字化营销与AI直播话题，建议加强短视频渠道内容密度。', createdAt: now() }
     ],
     tenders: [
       { id: uid(), title: '某企业数字化平台建设项目招标', buyer: '某某集团', platform: '中国政府采购网', date: day(-2), contact: '028-12345678', status: '已采集' }
@@ -277,7 +277,7 @@ function seed() {
       { id: uid(), title: '带货话术-晓雅', script: '带货直播', chars: 486, duration: '01:36', status: '合成完成', createdAt: now() }
     ],
     liveRooms: [
-      { id: uid(), name: '云帆企业号直播间', scene: '带货直播', status: '未开播', planTime: '', remark: '主力直播位', createdAt: now() }
+      { id: uid(), name: '示例企业号直播间', scene: '带货直播', status: '未开播', planTime: '', remark: '主力直播位', createdAt: now() }
     ],
     /* 开播任务：一条任务 = 一个直播位 + 一套话术 + 一套播控参数 */
     liveTasks: [
@@ -309,7 +309,7 @@ function seed() {
       { id: uid(), code: 'XM-5T9B-6M1P', product: '合成字数', quota: 50000, unit: '字', status: '未使用', batch: '演示批次', createdAt: now() }
     ],
     liveChats: [
-      { id: uid(), room: '云帆企业号直播间', user: '直播间观众', content: '课程适合零基础吗？', direction: '收到', createdAt: now() }
+      { id: uid(), room: '示例企业号直播间', user: '直播间观众', content: '课程适合零基础吗？', direction: '收到', createdAt: now() }
     ],
     sitePages: [
       { id: uid(), type: '产品服务', title: '数字化营销培训', content: '面向中小微企业的实战课程与陪跑服务。', status: '已发布', createdAt: now() },

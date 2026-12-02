@@ -56,7 +56,7 @@ test('字符类别：只有两类字符时要拒', () => {
 test('不允许包含登录账号 / 品牌名', () => {
   const r = pol.analyzePassword('Zhangwei#2024', { username: 'zhangwei' });
   assert.ok(r.problems.some(p => p.code === 'containsUsername'));
-  const r2 = pol.analyzePassword('Yunfan#2024x', { brand: '云帆科技' });
+  const r2 = pol.analyzePassword('Yunfan#2024x', { brand: '示例科技' });
   assert.equal(r2.ok, true);   // 中文品牌名不影响英文密码
   const r3 = pol.analyzePassword('yunfan#2024X', { brand: 'yunfan' });
   assert.ok(r3.problems.some(p => p.code === 'containsBrand'));
