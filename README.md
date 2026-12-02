@@ -39,7 +39,7 @@ cd zhixun-livecloud
 node server.js              # 或双击 start.bat
 ```
 
-打开 `https://127.0.0.1:8443/`（自签证书点「高级 → 继续前往」；直连 `:8787` 会被反代密钥校验挡下，见排错节）
+打开 `https://127.0.0.1:8443/`（自签证书点「高级 → 继续前往」；直连 `:8789` 会被反代密钥校验挡下，见排错节）
 
 **语音链路自检**（配完 TTS key 后必跑）：
 
@@ -79,7 +79,7 @@ node scripts/start-all.js    # Windows 也可双击 start-https.bat
 
 打开 `https://localhost`（服务器上是 `https://你的域名`）。
 
-这条命令自动完成：生成/读取反代密钥 → 检查证书（没有就自建一张自签证书）→ 把后端锁在 `127.0.0.1:8787` → 健康检查通过后启动 HTTPS 反代（443），80 端口自动 301 跳 HTTPS。详细原理见**第十一节**。
+这条命令自动完成：生成/读取反代密钥 → 检查证书（没有就自建一张自签证书）→ 把后端锁在 `127.0.0.1:8789` → 健康检查通过后启动 HTTPS 反代（443），80 端口自动 301 跳 HTTPS。详细原理见**第十一节**。
 
 > 本机测试若 443/80 被占用：`HTTPS_PORT=8443 HTTP_PORT=8080 node scripts/start-all.js`
 
@@ -89,7 +89,7 @@ node scripts/start-all.js    # Windows 也可双击 start-https.bat
 | 演示租户 | `demo` / `123456` → 一套直播演示数据（1 个直播位、1 个 5 段开播任务、2 张卡密、100 小时时长） |
 | 其它演示租户 | `tenantA` / `tenantB` / `tenantC` / `staffA` / `Xmt@2026live`（仅旧版 db.json 迁移或平台代开演示租户时存在；全新安装只种子平台超管 `admin`，其余账号需自助注册或平台开通） |
 | 新企业 | 登录页点「免费开通」，自助注册，14 天试用 + 1000 算力 |
-| 默认监听 | `127.0.0.1:8787`，**只让本机反代访问** |
+| 默认监听 | `127.0.0.1:8789`，**只让本机反代访问** |
 | 局域网直连调试 | `HOST=0.0.0.0 node server.js`（明文 HTTP，仅限内网） |
 | 改后端端口 | `PORT=9000 node server.js` |
 | 健康检查 | `GET /api/health`（公开，无敏感信息） |
@@ -112,7 +112,7 @@ node scripts/reset-password.js tenantA 'Xxx@123456' --tenant platform   # 同名
 
 规则与安全边界：
 
-- **必须先停服务**（脚本会探测 8787/8443 并拒绝执行）。`Store` 有内存缓存，运行中写库会被下一次 `save()` 覆盖；确要强写加 `--force`，然后立刻重启。
+- **必须先停服务**（脚本会探测 8789/8443 并拒绝执行）。`Store` 有内存缓存，运行中写库会被下一次 `save()` 覆盖；确要强写加 `--force`，然后立刻重启。
 - 新口令走同一套密码策略：普通账号 ≥10 位、管理员 ≥12 位，纯数字/纯字母/键盘连串/含账号名一律拒绝。
 - 重置时 `pwdMustChange=false`、`pwdChangedAt=now()`，并 `deleteUserSessions()` 把该账号的历史 token 全部作废。
 - 每次操作都写 `audit` 表（模块「安全」，操作人 `cli`），可追溯。
@@ -473,7 +473,7 @@ node --check public/js/app.js
 
 ## 十一、HTTPS 反向代理（上线必配）
 
-后端默认只监听 `127.0.0.1:8787` 的**明文 HTTP**，公网流量必须经反代转成 HTTPS：密码和 token 不能明文传，抖音/微信的 OAuth 回调也强制要求 HTTPS。
+后端默认只监听 `127.0.0.1:8789` 的**明文 HTTP**，公网流量必须经反代转成 HTTPS：密码和 token 不能明文传，抖音/微信的 OAuth 回调也强制要求 HTTPS。
 
 ### 11.1 两套方案，二选一
 
@@ -503,7 +503,7 @@ HTTPS_PORT=8443 HTTP_PORT=8080 node scripts/start-all.js
 | TLS 终止 | TLS 1.2 / 1.3，443 监听；80 端口 301 跳 HTTPS |
 | 安全响应头 | HSTS(1年)、nosniff、SAMEORIGIN、Referrer-Policy、Permissions-Policy |
 | 真实 IP | 注入 `X-Forwarded-For / Proto / Host / Port`、`X-Real-IP`；后端**只有** `TRUST_PROXY=1` 且来源是本机才采信，防止伪造 |
-| 防绕过 | 注入 `X-Proxy-Secret`，后端校验；直连 8787 调业务接口返回 403 |
+| 防绕过 | 注入 `X-Proxy-Secret`，后端校验；直连 8789 调业务接口返回 403 |
 | 证书续期 | `/.well-known/acme-challenge/` 在 80 端口放行；证书文件变更后 10 分钟内自动热重载 |
 | 其他 | WebSocket/Upgrade 透传、8 MB 请求体上限、60s 上游超时、JSONL 访问日志 |
 
@@ -548,12 +548,12 @@ HOST=127.0.0.1 PROXY_SECRET=<同一密钥> TRUST_PROXY=1 node server.js
 | 变量 | 默认 | 说明 |
 |---|---|---|
 | `HOST` | `127.0.0.1` | 后端监听；`0.0.0.0` 为局域网直连（不加密，谨慎） |
-| `PORT` | `8787` | 后端端口 |
+| `PORT` | `8789` | 后端端口 |
 | `PROXY_SECRET` | 空 | 设置后后端只接受带同名 `X-Proxy-Secret` 的请求；`/api/health` 例外 |
 | `TRUST_PROXY` | 关 | `1` 时才采信来自本机的 `X-Forwarded-For` |
 | `HTTPS_PORT` / `HTTP_PORT` | `443` / `80` | 反代端口；`HTTP_PORT=0` 可关掉跳转服务 |
 | `HTTPS_CERT` / `HTTPS_KEY` | `deploy/cert/*` | 自定义证书路径 |
-| `UPSTREAM` | `http://127.0.0.1:8787` | 后端地址 |
+| `UPSTREAM` | `http://127.0.0.1:8789` | 后端地址 |
 | `PROXY_ACCESS_LOG` | 空 | 设路径后写 JSONL 访问日志，默认只在控制台打印 4xx/5xx |
 | `PROXY_LOG_ALL` | 关 | `1` 记录全部请求 |
 | `HSTS_MAX_AGE` | `31536000` | 设 `0` 关闭 HSTS（用自签证书做内网测试时可关） |
@@ -676,9 +676,9 @@ v2.2 已补上「口令 / 加密 / 证书 / 对账」四条上线硬门槛，但
 ## 十四、常见问题
 
 **端口被占用 / 页面还是旧版**
-Windows 上 `127.0.0.1:8787` 和 `0.0.0.0:8787` 可能被两个进程分别占用，本机请求会命中先绑 `127.0.0.1` 的旧进程，症状是「新接口全 404」。
+Windows 上 `127.0.0.1:8789` 和 `0.0.0.0:8789` 可能被两个进程分别占用，本机请求会命中先绑 `127.0.0.1` 的旧进程，症状是「新接口全 404」。
 ```powershell
-Get-NetTCPConnection -LocalPort 8787 -State Listen | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force }
+Get-NetTCPConnection -LocalPort 8789 -State Listen | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force }
 ```
 全部停掉后重新 `node server.js`。
 
@@ -705,7 +705,7 @@ Linux 上 `sudo ss -lntp | grep -E ':80|:443'` 查占用进程。
 **浏览器提示「您的连接不是私密连接」**
 自签证书的正常现象，内网测试点「高级 → 继续」即可；正式环境必须换成 Let's Encrypt 或云厂商证书（第十一节）。
 
-**直连 `http://127.0.0.1:8787/api/login` 返回 403**
+**直连 `http://127.0.0.1:8789/api/login` 返回 403**
 这是**故意的**：一键启动会生成 `data/.proxy-secret`，后端只接受反代转发的请求，防止有人绕过 HTTPS 直接打内网端口。`/api/health` 是例外，供监控探活。开发时想直连调试就单独 `node server.js`（不带 `PROXY_SECRET`）。
 
 **看到「请通过 HTTPS 入口访问」的卡片**
@@ -1114,8 +1114,8 @@ audio-plan（决定下一条） → live-protocol（组帧） → /ws/live（下
 close 帧、单条消息 2MB 上限。帧编解码是纯函数，可单独回归。
 
 `lib/https-proxy.js` 的 `handleUpgrade()` 原本就透传 upgrade，所以
-**浏览器走 `wss://<host>/ws/live`（8443）会自动转发到后端 8787，无需额外配置**。
-反过来，启用了 `PROXY_SECRET` 时直连 8787 的 WS 握手会被 403 拒绝 —— 实测确认这是
+**浏览器走 `wss://<host>/ws/live`（8443）会自动转发到后端 8789，无需额外配置**。
+反过来，启用了 `PROXY_SECRET` 时直连 8789 的 WS 握手会被 403 拒绝 —— 实测确认这是
 防绕过 HTTPS 的既定策略，不是故障。
 
 ### 21.4 会话中枢（`lib/live-hub.js`）
@@ -1183,7 +1183,7 @@ node --test tests/*.test.js   → 172 个用例全绿（20+26+17+35+24+17+33）
 真实 WebSocket 客户端 16 步端到端（经 8443 反代）：
 WSS 握手 → `hello` → 首条 `play` → `played` 自动推进 → 重复上报被忽略 →
 进场语插播 → 段末等待对齐（2.5s）→ 服务端暂停/恢复 → 会话统计 →
-断线续播（重发 seq=3、会话 seq 不变）→ 直连 8787 握手 403 → 非法令牌 401。
+断线续播（重发 seq=3、会话 seq 不变）→ 直连 8789 握手 403 → 非法令牌 401。
 
 无头 Chrome 通过 CDP 真实等待 9 秒后截图确认：状态「直播中」、
 任务名 / 模式 / 正在播报文本 / 语速 0.96× / 停顿 980ms / 序号 #2 /

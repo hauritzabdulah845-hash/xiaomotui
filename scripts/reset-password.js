@@ -38,7 +38,7 @@ const ROOT = path.resolve(__dirname, '..');
 const DATA_DIR = path.join(ROOT, 'data');
 const DB_FILE = path.join(DATA_DIR, 'omnigrowth.db');
 const SCRYPT_N = 16384;
-const PROBE_PORTS = [Number(process.env.PORT || 8787), Number(process.env.HTTPS_PORT || 8443)];
+const PROBE_PORTS = [Number(process.env.PORT || 8789), Number(process.env.HTTPS_PORT || 8443)];
 
 const C = process.stdout.isTTY
   ? { g: '\x1b[32m', r: '\x1b[31m', y: '\x1b[33m', d: '\x1b[2m', b: '\x1b[1m', x: '\x1b[0m' }

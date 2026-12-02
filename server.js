@@ -59,7 +59,7 @@ const PUBLIC = path.join(ROOT, 'public');
 const DATA_DIR = path.join(ROOT, 'data');
 const LEGACY_JSON = path.join(DATA_DIR, 'db.json');   // 旧版单文件数据，仅用于一次性迁移
 const DB_FILE = path.join(DATA_DIR, 'omnigrowth.db');
-const PORT = Number(process.env.PORT || 8787);
+const PORT = Number(process.env.PORT || 8789);
 const PLATFORM_TENANT = 'platform';
 
 /**
@@ -2399,7 +2399,7 @@ function opsStatus() {
         : '未启用（BACKUP_ENABLED=0）',
       fix: backupJob && backupJob.info && backupJob.info.enabled ? '' : '去掉 BACKUP_ENABLED=0 并重启，或加入计划任务' },
     { key: 'proxy', level: PROXY_SECRET ? 'ok' : 'warn',
-      title: '反代校验', detail: PROXY_SECRET ? '已启用 PROXY_SECRET，后端只接受反代转发' : '未启用：知道 8787 端口的人可绕过 HTTPS 直连',
+      title: '反代校验', detail: PROXY_SECRET ? '已启用 PROXY_SECRET，后端只接受反代转发' : '未启用：知道 8789 端口的人可绕过 HTTPS 直连',
       fix: PROXY_SECRET ? '' : '在反代与后端设置同一个 PROXY_SECRET 环境变量' },
     { key: 'data', level: 'ok', title: '数据量', detail: s.tenants + ' 个租户 / ' + s.docs + ' 条记录 / ' + (s.dbSize / 1024 / 1024).toFixed(1) + ' MB', fix: '' }
   ];
@@ -2686,7 +2686,7 @@ function platformCreateTenant(data) {
   return { tenant: store.getTenant(tenant), admin };
 }
 
-/* 误直连后端端口（最常见是 http://127.0.0.1:8787）时，给浏览器一张能点的跳转页，
+/* 误直连后端端口（最常见是 http://127.0.0.1:8789）时，给浏览器一张能点的跳转页，
    而不是甩一段 JSON —— 这才是「请通过 HTTPS 入口访问」真正该有的样子。 */
 function gatePage403(entry, host) {
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -2741,7 +2741,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   /* -------- 反代密钥：启用后只接受带正确 X-Proxy-Secret 的请求 -------- */
-  /* 目的：即使 8787 端口被公网扫到，也无法绕过 HTTPS 直接调接口。      */
+  /* 目的：即使 8789 端口被公网扫到，也无法绕过 HTTPS 直接调接口。      */
   if (PROXY_SECRET && req.headers['x-proxy-secret'] !== PROXY_SECRET) {
     /* 给浏览器（Accept: text/html）一张可点击的跳转页，API 调用仍返回 JSON */
     const accept = String(req.headers.accept || '');
@@ -3212,7 +3212,7 @@ const server = http.createServer(async (req, res) => {
 /**
  * WebSocket 升级：/ws/live
  * HTTPS 反代（lib/https-proxy.js）已原生转发 upgrade，所以浏览器走 8443 时
- * 握手会原样透传到这里的 8787，无需额外配置。
+ * 握手会原样透传到这里的 8789，无需额外配置。
  * 注意：握手本身不校验身份，鉴权放在第一帧 ready（token + taskId）。
  */
 wsLib.attachWS(server, {

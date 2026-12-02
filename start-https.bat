@@ -2,7 +2,7 @@
 cd /d "%~dp0"
 echo Starting OmniGrowth AI with HTTPS...
 echo.
-echo   Backend : 127.0.0.1:8787 (internal only)
+echo   Backend : 127.0.0.1:8789 (internal only)
 echo   Public  : https://localhost:443
 echo.
 echo If port 443 is occupied, close it first (IIS / Skype often use it),

@@ -113,7 +113,7 @@
 `attachWS(server, { path, secret, onConnection })` 挂在 `http.Server` 的
 `upgrade` 事件上。`lib/https-proxy.js::handleUpgrade()` 会把 101 响应与
 socket 双向 pipe 原样转发，所以 **8443 的 `wss://` 无需任何额外配置**。
-启用 `PROXY_SECRET` 时，直连 8787 的握手返回 403（实测确认，属预期安全策略）。
+启用 `PROXY_SECRET` 时，直连 8789 的握手返回 403（实测确认，属预期安全策略）。
 
 ---
 
@@ -277,7 +277,7 @@ hello 立即下发、seq 防重、progress、插播、等待对齐、TTS 注入�
 12 服务端恢复                  resume 帧
 13 会话状态                    live / players=1 / pushed=3 / played=1
 14 断线续播                    resumed=true, 重发 seq=3, 会话 seq 不变 ✓
-15 直连 8787 WS 握手            403（反代密钥拦截生效）
+15 直连 8789 WS 握手            403（反代密钥拦截生效）
 16 非法令牌                    401
 ```
 

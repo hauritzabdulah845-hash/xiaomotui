@@ -5,7 +5,7 @@
  *   HTTPS_PORT=8443 HTTP_PORT=8080 node scripts/start-all.js
  *
  * 做的事：
- *   1. 读取/生成 data/.proxy-secret（反代与后端共享，防止绕过 HTTPS 直连 8787）
+ *   1. 读取/生成 data/.proxy-secret（反代与后端共享，防止绕过 HTTPS 直连 8789）
  *   2. 检查证书，没有就生成一张本机自签证书（生产请自行替换为正式证书）
  *   3. 以 HOST=127.0.0.1 启动 server.js（只允许本机反代访问）
  *   4. 健康检查通过后，启动 lib/https-proxy.js 对外提供 HTTPS
@@ -20,7 +20,7 @@ const crypto = require('crypto');
 const { spawn } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '..');
-const PORT = Number(process.env.PORT || 8787);
+const PORT = Number(process.env.PORT || 8789);
 const HTTPS_PORT = Number(process.env.HTTPS_PORT || 443);
 const HTTP_PORT = Number(process.env.HTTP_PORT || 80);
 const SECRET_FILE = path.join(ROOT, 'data', '.proxy-secret');

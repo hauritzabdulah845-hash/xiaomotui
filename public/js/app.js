@@ -775,7 +775,7 @@ function douyinHTML() {
     '<div class="panel box"><h3>应用凭证配置</h3><div class="form-grid">' +
     '<div class="field"><label>Client Key</label><input id="dyKey" placeholder="tt10abc****"></div>' +
     '<div class="field"><label>Client Secret</label><input id="dySecret" type="password" placeholder="应用密钥（仅保存在本地）"></div>' +
-    '<div class="field full"><label>回调地址 Redirect URI</label><input id="dyUri" placeholder="http://127.0.0.1:8787/api/douyin/callback"></div>' +
+    '<div class="field full"><label>回调地址 Redirect URI</label><input id="dyUri" placeholder="' + location.origin + '/api/douyin/callback"></div>' +
     '<div class="field full"><label>授权 Scope（多个用逗号分隔）</label><input id="dyScope" value="user_info"></div>' +
     '</div><label style="display:flex;gap:8px;align-items:center;margin-top:14px"><input type="checkbox" id="dyMock"> 演示模式（不调用抖音服务器，用于本地测试完整流程）</label>' +
     '<div style="margin-top:14px"><button class="btn primary" id="dySaveCfg">保存配置</button></div>' +
@@ -1434,7 +1434,7 @@ function openTenantForm() {
       adminPassword: v.adminPassword, plan: v.plan || '试用', demo: String(v.demo).indexOf('演示') === 0
     });
     await loadTenants();
-    setTimeout(() => openModal('企业已开通', '<div class="result">企业：' + esc(r.name) + '\n登录地址：http://127.0.0.1:8787\n管理员账号：' + esc(v.adminUsername) + '\n初始密码：' + esc(v.adminPassword) + '\n\n请把以上信息交给客户，并提醒首次登录后立即修改密码。</div>',
+    setTimeout(() => openModal('企业已开通', '<div class="result">企业：' + esc(r.name) + '\n登录地址：' + location.origin + '\n管理员账号：' + esc(v.adminUsername) + '\n初始密码：' + esc(v.adminPassword) + '\n\n请把以上信息交给客户，并提醒首次登录后立即修改密码。</div>',
       [{ label: '知道了', cls: 'primary', run: closeModal }]), 300);
   });
 }

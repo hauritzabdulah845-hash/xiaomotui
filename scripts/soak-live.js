@@ -54,7 +54,7 @@ function num(v, d) { const n = Number(v); return Number.isFinite(n) ? n : d; }
 
 function parseArgs(argv) {
   const a = {
-    base: process.env.SOAK_BASE || 'http://127.0.0.1:8787',
+    base: process.env.SOAK_BASE || 'http://127.0.0.1:8789',
     user: process.env.SOAK_USER || 'demo',
     pass: process.env.SOAK_PASS || '123456',
     task: process.env.SOAK_TASK || '',
@@ -105,7 +105,7 @@ ${C.B}直播长跑压测${C.x}
 
   node scripts/soak-live.js [选项]
 
-  --base <url>           被测服务（默认 http://127.0.0.1:8787）
+  --base <url>           被测服务（默认 http://127.0.0.1:8789）
   --user / --pass        登录账号（默认 demo / 123456）
   --task <id>            复用已有播控任务（不传则自动建一条临时任务）
   --hours <h>            压测时长，默认 8

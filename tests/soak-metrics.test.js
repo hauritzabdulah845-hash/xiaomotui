@@ -275,7 +275,7 @@ test('报告含结论、环境、指标、交叉核对四块，且带上等级',
   const m = M.summarize(ev(healthy(4)), { timeScale: 2 });
   const v = M.judge(m);
   const md = M.renderMarkdown({
-    meta: { base: 'http://127.0.0.1:8787', version: '2.4.1', user: 'demo', taskName: '压测任务', taskId: 'T1', bulletsPerMin: 4 },
+    meta: { base: 'http://127.0.0.1:8789', version: '2.4.1', user: 'demo', taskName: '压测任务', taskId: 'T1', bulletsPerMin: 4 },
     metrics: m, verdict: v, cross: M.crossCheck(m, { pushed: 4, played: 4, errors: 0 }),
   });
   assert.ok(md.startsWith('# 直播长跑压测报告'));
