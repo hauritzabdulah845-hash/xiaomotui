@@ -79,7 +79,7 @@ button {
   gap: 42px;
   padding: 20px 32px;
   background:
-    radial-gradient(640px circle at 22% 18%, rgba(99, 102, 241, 0.16), transparent 65%),
+    radial-gradient(640px circle at 22% 18%, rgba(52, 87, 213, 0.16), transparent 65%),
     radial-gradient(580px circle at 80% 82%, rgba(6, 182, 212, 0.13), transparent 65%),
     var(--bg-stage);
 }
@@ -453,6 +453,35 @@ body.mode-full .floating-exit-full {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+}
+
+/* 演示台默认隐藏：?demo=1 或点浮动按钮才出现（产品面不暴露开发工具） */
+body:not(.show-deck) .studio-deck {
+  display: none;
+}
+.floating-deck-toggle {
+  position: fixed;
+  left: 16px;
+  top: 14px;
+  z-index: 90;
+  padding: 6px 12px;
+  border-radius: 99px;
+  background: rgba(15, 20, 36, 0.85);
+  border: 1px solid var(--line-strong);
+  color: var(--ink-2);
+  font-size: 12px;
+  backdrop-filter: blur(10px);
+  cursor: pointer;
+}
+body.mode-full .floating-deck-toggle,
+body.real-device .floating-deck-toggle,
+body.real-device .floating-exit-full {
+  display: none !important;
+}
+@media (max-width: 860px) {
+  .floating-deck-toggle {
+    display: none !important;
+  }
 }
 
 @media (max-width: 860px) {

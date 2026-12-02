@@ -131,7 +131,7 @@ const MODULES = [
     cols: [F('scene','场景'),F('product','产品/主题'),F('content','话术内容'),F('createdAt','生成时间')],
     fields: [F('scene','场景','select',['带货直播','团购直播','普通直播','私域引流','改写文案']),F('product','产品/主题'),F('content','话术内容','textarea',[],true)],
     actions: [
-      { label:'结构化话术（多版本·分段）', action:'generateScriptPro', fields:[
+      { label:'结构化话术（多版本·分段）', action:'generateScriptPro', primary: true, fields:[
         F('scene','直播类型','select',['带货直播','团购直播','普通直播','私域引流']),
         F('platform','平台','select',['抖音','视频号','快手','小红书']),
         F('product','产品 / 主题'),F('selling','核心卖点'),F('price','价格 / 福利（可留空）'),
@@ -141,10 +141,10 @@ const MODULES = [
         F('text','粘贴话术（留空则用下面所选话术）','textarea',[],true),F('id','已有话术（选填）','select',[],false,'scripts'),
         F('ignoreSoft','是否忽略「限时/名额」类提示','select',['否','是'])
       ] },
-      { label:'载入私域引流样板', action:'privateAiTemplate', fields:[F('product','主题'),F('group','群名'),F('industry','行业（选填）')] },
+      { label:'载入私域引流样板', action:'privateAiTemplate', more: true, fields:[F('product','主题'),F('group','群名'),F('industry','行业（选填）')] },
       { label:'AI 生成话术', action:'generateScript', fields:[F('scene','直播类型','select',['带货直播','团购直播','普通直播']),F('product','产品 / 主题'),F('prompt','补充要求','textarea',[],true)] },
-      { label:'AI 改写文案', action:'rewriteScript', fields:[F('product','产品 / 主题'),F('content','原话术','textarea',[],true)] },
-      { label:'直播参数设置（按平台）', action:'saveLiveConfig', fields:[
+      { label:'AI 改写文案', action:'rewriteScript', more: true, fields:[F('product','产品 / 主题'),F('content','原话术','textarea',[],true)] },
+      { label:'直播参数设置（按平台）', action:'saveLiveConfig', more: true, fields:[
         F('platform','直播平台','select',['抖音普通直播','抖音电商','抖音团购','视频号','淘宝直播','拼多多达人','拼多多商家','京东直播','小红书','快手普通直播','快手小店','快手团购','B站直播'],true),
         F('textReplyEnabled','公屏文字回复','select',['是','否']),
         F('voiceReplyEnabled','语音回复','select',['是','否']),
@@ -156,7 +156,7 @@ const MODULES = [
         F('simulation','仿真程度','select',['标准','自然','高拟真']),
         F('basic','基础设置（选填）'),F('advanced','高级设置（选填）')
       ] },
-      { label:'查看平台能力表', action:'platformCaps', fields:[] }
+      { label:'查看平台能力表', action:'platformCaps', more: true, fields:[] }
     ] },
 
   { id: 'voice', name: '音色库', group: 'AI直播', coll: 'voiceClones', desc: '系统内置音色与克隆音色，主播 / 助播轮换',
@@ -1121,7 +1121,11 @@ function listHTML(m) {
   let page = Math.min(LIST_PAGE[m.id] || 1, pages);
   LIST_PAGE[m.id] = page;
   const pageRows = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
-  const acts = (m.actions||[]).map((a,i) => '<button class="btn' + (m.noGenericAdd && i === 0 ? ' primary' : '') + '" data-act="' + i + '">' + esc(a.label) + '</button>').join('');
+  const acts = (m.actions||[]).map((a,i) => a.more ? '' : '<button class="btn' + (a.primary || (m.noGenericAdd && i === 0) ? ' primary' : '') + '" data-act="' + i + '">' + esc(a.label) + '</button>').join('') +
+    ((m.actions||[]).some(a => a.more)
+      ? '<span class="more-wrap"><button class="btn" id="moreBtn" aria-haspopup="menu">更多 ▾</button><span class="more-menu" id="moreMenu" role="menu">' +
+        (m.actions||[]).map((a,i) => a.more ? '<button class="btn ghost" data-act="' + i + '" role="menuitem">' + esc(a.label) + '</button>' : '').join('') + '</span></span>'
+      : '');
   const cols = m.cols.map(c => {
     const arrow = sort && sort.k === c.k ? (sort.dir === 'desc' ? ' ↓' : ' ↑') : '';
     return '<th class="sortable" data-sort="' + esc(c.k) + '" title="点击排序">' + esc(c.l) + arrow + '</th>';
@@ -1182,7 +1186,12 @@ function bindPage(m) {
     if (!(await confirmDlg('确认删除这条记录？删除后不可恢复。', '删除'))) return;
     await api('/api/' + m.coll + '/' + b.dataset.del, 'DELETE'); toast('已删除'); await reload();
   });
-  document.querySelectorAll('[data-act]').forEach(b => b.onclick = () => openAction(m, m.actions[Number(b.dataset.act)]));
+  document.querySelectorAll('[data-act]').forEach(b => b.onclick = () => { const mm = $('#moreMenu'); if (mm) mm.classList.remove('on'); openAction(m, m.actions[Number(b.dataset.act)]); });
+  const moreBtn = $('#moreBtn');
+  if (moreBtn) {
+    moreBtn.onclick = (e) => { e.stopPropagation(); const mm = $('#moreMenu'); if (mm) mm.classList.toggle('on'); };
+    document.onclick = (e) => { const mm = $('#moreMenu'); if (mm && !e.target.closest('.more-wrap')) mm.classList.remove('on'); };
+  }
   document.querySelectorAll('[data-rowact]').forEach(b => b.onclick = async () => {
     const a = m.rowActions[Number(b.dataset.rowact)]; const payload = {};
     const row = (DB[m.coll] || []).find(x => x.id === b.dataset.id) || {};

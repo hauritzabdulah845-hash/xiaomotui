@@ -3022,6 +3022,20 @@
   const initParams = new URLSearchParams(location.search);
   if (initParams.get('mode') === 'full') setDeviceMode('full');
 
+  // 真机（原生壳 / PWA 独立窗口 / 触屏窄屏）自动全屏，不给任何演示控件
+  const shellEnv = (window.ZX_SHELL && ZX_SHELL.ENV) || {};
+  const coarsePointer = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);
+  const narrowScreen = !!(window.matchMedia && matchMedia('(max-width: 860px)').matches);
+  const realDevice = !!(shellEnv.inShell || shellEnv.pwa || (coarsePointer && narrowScreen));
+  if (realDevice) {
+    document.body.classList.add('real-device');
+    setDeviceMode('full');
+  }
+  // 演示台默认藏起：?demo=1 才展示，PC 上也可点左上角浮动按钮开关
+  if (initParams.get('demo') === '1' && !realDevice) document.body.classList.add('show-deck');
+  const deckToggle = $('#deckToggleBtn');
+  if (deckToggle) deckToggle.onclick = () => document.body.classList.toggle('show-deck');
+
   // PC 演示台核心模块快速跳转
   $$('[data-jump]').forEach((b) => {
     b.onclick = () => {
