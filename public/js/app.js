@@ -347,10 +347,13 @@ function renderNav() {
     const items = list.filter(m => m.group === g);
     if (!items.length) return '';
     return '<div class="nav-group"><div class="nav-title">' + esc(g) + '</div>' + items.map(m =>
-      '<div class="nav-item ' + (m.id === CURRENT ? 'active' : '') + '" data-id="' + m.id + '"><span class="dot"></span>' + esc(m.name) + '</div>'
+      '<div class="nav-item ' + (m.id === CURRENT ? 'active' : '') + '" data-id="' + m.id + '" tabindex="0" role="button" aria-current="' + (m.id === CURRENT ? 'page' : 'false') + '"><span class="dot"></span>' + esc(m.name) + '</div>'
     ).join('') + '</div>';
   }).join('');
-  document.querySelectorAll('.nav-item').forEach(el => el.onclick = () => navigate(el.dataset.id));
+  document.querySelectorAll('.nav-item').forEach(el => {
+    el.onclick = () => navigate(el.dataset.id);
+    el.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); navigate(el.dataset.id); } };
+  });
 }
 function navigate(id) { CURRENT = id; SEARCH = ''; LIST_PAGE[id] = 1; if (location.hash !== '#/' + id) location.hash = '/' + id; renderNav(); render(); window.scrollTo(0, 0); }
 function render() {
@@ -385,6 +388,18 @@ function render() {
   const ei = $('#exitImpersonate'); if (ei) ei.onclick = exitImpersonate;
 }
 $('#noticeBtn').onclick = showNotices;
+/* 深色/浅色主题切换（持久化，index.html 头部脚本负责首屏应用） */
+(function initTheme() {
+  const btn = $('#themeBtn'); if (!btn) return;
+  const sync = () => { btn.textContent = document.documentElement.dataset.theme === 'dark' ? '浅色' : '深色'; };
+  sync();
+  btn.onclick = () => {
+    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = next;
+    try { localStorage.setItem('og_theme', next); } catch (e) {}
+    sync();
+  };
+})();
 
 async function doLogout() {
   if (!(await confirmDlg('确认退出登录？', '退出', false))) return;
@@ -1182,11 +1197,13 @@ function bindPage(m) {
 /* ---------------- 弹窗 ---------------- */
 function openModal(title, body, buttons) {
   const mask = document.createElement('div'); mask.className = 'modal-mask'; mask.id = 'modalMask';
-  mask.innerHTML = '<div class="modal"><div class="modal-head"><h3>' + esc(title) + '</h3><button class="close" id="mClose">×</button></div>' +
+  mask.innerHTML = '<div class="modal" role="dialog" aria-modal="true" aria-label="' + esc(title) + '"><div class="modal-head"><h3>' + esc(title) + '</h3><button class="close" id="mClose" aria-label="关闭">×</button></div>' +
     '<div class="modal-body">' + body + '</div><div class="modal-foot" id="mFoot"></div></div>';
   document.body.appendChild(mask);
   $('#mClose').onclick = closeModal;
   mask.onclick = e => { if (e.target === mask) closeModal(); };
+  mask.onkeydown = e => { if (e.key === 'Escape') closeModal(); };
+  const first = mask.querySelector('input,select,textarea'); if (first) setTimeout(() => first.focus(), 30);
   (buttons||[]).forEach(b => { const el = document.createElement('button'); el.className = 'btn ' + (b.cls||''); el.textContent = b.label; el.onclick = b.run; $('#mFoot').appendChild(el); });
   return mask;
 }

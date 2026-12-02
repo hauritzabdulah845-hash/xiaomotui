@@ -9,6 +9,9 @@
     --bg:#f4f6fb; --card:#fff; --line:#e3e8f2; --text:#182337; --sub:#6b7893;
     --brand:#3457d5; --ok:#0e9f6e; --warn:#d98b0b; --err:#d94b4b; --soft:#eef2ff;
   }
+  html[data-theme="dark"]{
+    --bg:#0d1220; --card:#161d33; --line:#2a3654; --text:#eef2ff; --sub:#93a3c4; --soft:#1e2c52;
+  }
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--text);
        font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif;padding:20px}
@@ -30,20 +33,20 @@
   .now{font-size:22px;line-height:1.55;min-height:96px;font-weight:600;
        background:var(--soft);border-radius:12px;padding:18px 20px;word-break:break-word}
   .now.empty{color:var(--sub);font-weight:400;font-size:15px}
-  .bar{height:8px;background:#e9eef8;border-radius:99px;overflow:hidden;margin:16px 0 8px}
-  .bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#2f6bff,#6d9bff);transition:width .25s}
+  .bar{height:8px;background:var(--line);border-radius:99px;overflow:hidden;margin:16px 0 8px}
+  .bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--brand),#6f8bf0);transition:width .25s}
   .kv{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:12px}
-  .kv div{background:#f7f9fd;border:1px solid var(--line);border-radius:9px;padding:9px 11px}
+  .kv div{background:var(--soft);border:1px solid var(--line);border-radius:9px;padding:9px 11px}
   .kv b{display:block;font-size:15px;margin-top:2px}
   .kv span{font-size:11px;color:var(--sub)}
   .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
-  button{border:1px solid var(--line);background:#fff;color:var(--text);border-radius:9px;
+  button{border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:9px;
          padding:8px 14px;font-size:13px;cursor:pointer;font-family:inherit}
   button:hover{border-color:var(--brand);color:var(--brand)}
   button.primary{background:var(--brand);border-color:var(--brand);color:#fff}
   button.primary:hover{opacity:.9;color:#fff}
   button:disabled{opacity:.45;cursor:not-allowed}
-  input,select{border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:inherit;background:#fff;color:var(--text)}
+  input,select{border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:inherit;background:var(--card);color:var(--text)}
   .login{margin-top:14px;padding:14px;border:1px dashed var(--brand);border-radius:10px;background:var(--soft)}
   .login p{margin:0 0 9px;font-size:12px;color:var(--sub)}
   .queue{list-style:none;margin:0;padding:0;max-height:180px;overflow:auto}
@@ -51,7 +54,7 @@
   .queue li:last-child{border:0}
   .queue b{color:var(--text);font-weight:600}
   .stats{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
-  .stats div{background:#f7f9fd;border:1px solid var(--line);border-radius:9px;padding:9px 11px}
+  .stats div{background:var(--soft);border:1px solid var(--line);border-radius:9px;padding:9px 11px}
   .stats b{display:block;font-size:17px}
   .stats span{font-size:11px;color:var(--sub)}
   .log{background:#101728;color:#cfd9ef;border-radius:10px;padding:12px;font:12px/1.7 Consolas,Monaco,monospace;
@@ -61,6 +64,13 @@
   .pill{display:inline-block;background:var(--soft);color:var(--brand);border-radius:6px;
         padding:2px 8px;font-size:11px;margin-left:6px}
   .hidden{display:none}
+  /* 运营视图：直播时常开的屏，藏调试面板、放大当前播报 */
+  body.ops .debug-only{display:none}
+  body.ops .grid{grid-template-columns:1fr;max-width:880px;margin:0 auto}
+  body.ops .now{font-size:30px;min-height:130px}
+  body.ops .now.empty{font-size:17px}
+  body.ops .queue{max-height:120px}
+  .view-btns{margin-left:auto;display:flex;gap:8px}
 </style>
 </head>
 <body>
@@ -71,6 +81,10 @@
     <span class="badge"><i class="dot" id="dot"></i><span id="statusText">未连接</span></span>
     <span class="badge" id="taskBadge">任务：—</span>
     <span class="badge" id="modeBadge">模式：—</span>
+    <span class="view-btns">
+      <button id="viewBtn" title="切换运营/调试视图">调试视图</button>
+      <button id="themeBtnP" title="切换深色/浅色">深色</button>
+    </span>
   </header>
 
   <div class="grid">
@@ -100,7 +114,7 @@
         </div>
       </div>
 
-      <div class="card" style="margin-top:16px">
+      <div class="card debug-only" style="margin-top:16px">
         <h2>模拟直播间事件（验证五类互动语 / 等待对齐）</h2>
         <div class="row" style="margin-top:0">
           <input id="nickInput" value="小美" style="width:110px" placeholder="昵称">
@@ -136,7 +150,7 @@
           <div><span>重连次数</span><b id="stRetry">0</b></div>
         </div>
       </div>
-      <div class="card" style="margin-top:16px">
+      <div class="card debug-only" style="margin-top:16px">
         <h2>指令流日志</h2>
         <div class="log" id="logBox"></div>
         <div class="tip">协议见 <code>GET /api/live/protocol</code>；断线按 1s→2s→4s…→15s 退避重连。</div>
@@ -152,6 +166,19 @@
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
   var audio = $('audio');
+
+  /* 视图与主题偏好：运营视图默认（直播常开屏），调试视图看日志/模拟 */
+  var view = localStorage.getItem('player_view') || 'ops';
+  var theme = localStorage.getItem('player_theme') || 'light';
+  function applyPrefs() {
+    document.body.classList.toggle('ops', view === 'ops');
+    document.documentElement.dataset.theme = theme;
+    $('viewBtn').textContent = view === 'ops' ? '调试视图' : '运营视图';
+    $('themeBtnP').textContent = theme === 'dark' ? '浅色' : '深色';
+  }
+  $('viewBtn').onclick = function () { view = view === 'ops' ? 'debug' : 'ops'; localStorage.setItem('player_view', view); applyPrefs(); };
+  $('themeBtnP').onclick = function () { theme = theme === 'dark' ? 'light' : 'dark'; localStorage.setItem('player_theme', theme); applyPrefs(); };
+  applyPrefs();
 
   var qs = new URLSearchParams(location.search);
   var taskId = qs.get('taskId') || '';

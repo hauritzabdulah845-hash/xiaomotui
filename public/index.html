@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>智讯云播 Zhixun LiveCloud</title>
+<script>try{document.documentElement.dataset.theme=localStorage.getItem('og_theme')||'light'}catch(e){}</script>
 <link rel="stylesheet" href="/css/style.css">
 </head>
 <body>
@@ -20,9 +21,10 @@
         <div class="crumb" id="crumb"></div>
         <div class="spacer"></div>
         <a class="app-h5-entry" href="/app.html" title="打开移动端 APP (H5) 仿真预览台">📱 APP 预览 (H5)</a>
-        <button class="bell" id="noticeBtn">通知<i id="noticeDot"></i></button>
+        <button class="bell" id="themeBtn" title="切换深色/浅色" aria-label="切换深色或浅色主题">深色</button>
+        <button class="bell" id="noticeBtn" aria-label="通知">通知<i id="noticeDot"></i></button>
         <button class="bell" id="logoutBtn" title="退出登录">退出</button>
-        <div class="avatar" id="avatar" title="当前账号">管</div>
+        <div class="avatar" id="avatar" title="当前账号" aria-label="当前账号">管</div>
       </header>
       <main class="content" id="content"></main>
     </div>
