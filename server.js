@@ -28,6 +28,8 @@ const { startVoiceClonePoller } = require('./lib/voice-clone-poller');
 const protocol = require('./lib/live-protocol');
 const interaction = require('./lib/interaction');
 const hubLib = require('./lib/live-hub');
+const douyinBullet = require('./lib/douyin-bullet');
+const douyinBulletBrowser = require('./lib/douyin-bullet-browser');
 const wsLib = require('./lib/ws-server');
 
 /**
@@ -151,6 +153,8 @@ function seed() {
       ttsAppId: '', ttsCluster: '',
       ttsVoice: '', ttsFormat: 'mp3', ttsTimeoutMs: 12000, ttsRetries: 2,
       voiceCloneTargetModel: 'cosyvoice-v2', voiceCloneSpeakerId: '',
+      // 抖音真实弹幕采集（私有协议）：任务里手动开启才采集；browser 内核需服务器有 Chrome
+      bulletKernel: 'browser', chromePath: '', signServiceUrl: '', signJsPath: '',
     },
     companies: [
       { id: uid(), name: '示例科技有限公司', industry: '教育培训', profile: '专注企业数字化营销培训，服务中小微企业超过 500 家。', tags: '数字化营销,企业培训', status: '已生成', createdAt: now() },
@@ -634,6 +638,83 @@ const liveHub = hubLib.createHub({
     } catch (e) { return null; }
   },
 });
+
+/* ---------------- 抖音真实弹幕采集（私有协议，任务手动开启） ----------------
+ * 与小魔推同路数：绑定直播间地址 → 采集真实弹幕 → 喂给 hub 的五类互动语回复链。
+ * ⚠️ 私有协议有账号风控/封禁风险，默认关闭；只读不发，不落弹幕原文库（只落播报流水）。
+ * 内核二选一（租户设置 bulletKernel）：browser=Chrome CDP 旁观（稳，需服务器有 Chrome）；
+ * lightweight=纯代码直连 WSS（需签名服务或 sign.js，见 lib/douyin-bullet.js 头注释）。
+ */
+const bulletCollectors = new Map(); // taskId -> { handle, tenantId, kernel, lastOnline, startedAt, status }
+
+function bulletEventToHub(taskId, tenantId, ev, entry) {
+  if (!ev || !ev.type) return;
+  if (ev.type === 'roomstats') {
+    entry.lastOnline = ev.onlineStr || String(ev.totalUser || ev.total || '');
+    return;
+  }
+  if (ev.type === 'control') {
+    if (ev.status === 3) stopBulletCollector(taskId); // 直播间已结束
+    return;
+  }
+  let kind = '', content = '';
+  if (ev.type === 'chat') { kind = 'reply'; content = ev.content || ''; }
+  else if (ev.type === 'member') kind = 'welcome';
+  else if (ev.type === 'social') { if (ev.action === 1) kind = 'follow'; }
+  else if (ev.type === 'like') kind = 'thumb';
+  else if (ev.type === 'gift') { kind = 'reply'; content = '送出了「' + (ev.giftName || '礼物') + '」×' + (ev.count || 1); }
+  if (!kind) return;
+  const pseudo = { id: 'douyin-bullet', closed: false, ready: true, meta: { taskId }, send: () => true };
+  withTenant(tenantId, () => {
+    liveHub.onBullet(pseudo, {
+      kind, nickname: ev.nickname || '观众', content,
+      online: entry.lastOnline || '', genMs: 0,
+    }).catch(() => {});
+  });
+}
+
+function startBulletCollector(task, tenantId) {
+  if (!task || task.bulletSource !== 'douyin') return;
+  const webRid = douyinBullet.parseWebRid(task.liveUrl || task.roomId || '');
+  if (!webRid) return;
+  stopBulletCollector(task.id);
+  const settings = tenantSettings(tenantId);
+  const kernel = settings.bulletKernel === 'lightweight' ? 'lightweight' : 'browser';
+  const entry = { tenantId, kernel, lastOnline: '', startedAt: Date.now(), status: 'connecting', handle: null };
+  const onEvent = (ev) => bulletEventToHub(task.id, tenantId, ev, entry);
+  const onStatus = (s) => { entry.status = s.state + (s.error ? ': ' + s.error : ''); };
+  try {
+    entry.handle = kernel === 'browser'
+      ? douyinBulletBrowser.startBrowserCollector({ webRid, chromePath: settings.chromePath || '', onEvent, onStatus })
+      : douyinBullet.startCollector({
+        webRid, signServiceUrl: settings.signServiceUrl || '', signJsPath: settings.signJsPath || '',
+        onEvent, onStatus,
+      });
+    bulletCollectors.set(task.id, entry);
+    audit('AI直播', '启动真实弹幕采集', task.name + '（' + kernel + ' 内核，房间 ' + webRid + '）');
+  } catch (e) {
+    entry.status = 'error: ' + e.message;
+    bulletCollectors.set(task.id, entry);
+  }
+}
+
+function stopBulletCollector(taskId) {
+  const entry = bulletCollectors.get(taskId);
+  if (!entry) return;
+  try { if (entry.handle) entry.handle.stop(); } catch (e) {}
+  bulletCollectors.delete(taskId);
+}
+
+function bulletCollectorStats() {
+  const out = {};
+  for (const [taskId, e] of bulletCollectors) {
+    out[taskId] = {
+      kernel: e.kernel, status: e.status, lastOnline: e.lastOnline,
+      startedAt: e.startedAt, stats: e.handle ? e.handle.stats : null,
+    };
+  }
+  return out;
+}
 
 /**
  * 用商品素材自动生成 4 段口播（P2）。
@@ -1917,10 +1998,16 @@ async function handleAction(action, p, req) {
       pushPlayLog(t, { type: '状态', name: '开播', text: '任务开播：' + t.name + (autoScript ? '（话术由商品素材自动生成）' : '') });
       logTask('AI直播', '开播', t.name);
       saveDB();
+      // 真实弹幕采集随开播启动（任务里手动开启才生效，默认模拟弹幕）
+      let bulletMsg = '';
+      if (t.bulletSource === 'douyin') {
+        startBulletCollector(t, (store.context() || {}).dataTenant || PLATFORM_TENANT);
+        bulletMsg = bulletCollectors.has(t.id) ? '；真实弹幕采集已启动' : '；真实弹幕未启动（未绑直播间地址）';
+      }
       return {
         item: t, view: taskView(t),
         autoScript: !!autoScript, stream: autoScript || undefined,
-        msg: '已开播，剩余时长 ' + hours.toFixed(1) + ' 小时' + (autoScript ? '；已按商品素材自动生成 ' + autoScript.length + ' 段话术' : ''),
+        msg: '已开播，剩余时长 ' + hours.toFixed(1) + ' 小时' + (autoScript ? '；已按商品素材自动生成 ' + autoScript.length + ' 段话术' : '') + bulletMsg,
       };
     }
 
@@ -1976,6 +2063,7 @@ async function handleAction(action, p, req) {
       if (DB.liveSessions.length > 2000) DB.liveSessions.length = 2000;
       pushPlayLog(t, { type: '状态', name: '关播', text: '关播，本场 ' + Math.round(usedMs / 60000) + ' 分钟' });
       liveHub.close(t.id); // 同步关掉 WS 会话，播放器收到 closet 停播
+      stopBulletCollector(t.id); // 真实弹幕采集随关播停止
       logTask('AI直播', '关播', t.name + '（' + Math.round(usedMs / 60000) + ' 分钟）');
       saveDB();
       return { item: t, view: taskView(t), msg: '已关播，' + (chargeMsg || '本场未产生消耗'), balance: balanceOf('直播时长') };
@@ -2088,7 +2176,7 @@ async function handleAction(action, p, req) {
         // 播放器会收到 closet 帧停播；无关联会话时仅更新房间状态记录。
         (DB.liveTasks || [])
           .filter((t) => t.seatId === room.id || (room.roomId && t.roomId === room.roomId))
-          .forEach((t) => { try { liveHub.close(t.id); } catch (e) { /* 无会话忽略 */ } });
+          .forEach((t) => { try { liveHub.close(t.id); stopBulletCollector(t.id); } catch (e) { /* 无会话忽略 */ } });
       }
       else if (cmd === '重进') { room.status = '直播中'; room.rejoinedAt = now(); }
       else if (cmd === '定时播报') { room.status = '定时等待'; room.planTime = p.time || ''; }
@@ -3005,6 +3093,7 @@ const server = http.createServer(async (req, res) => {
         if (p === '/api/live/sessions' && req.method === 'GET') {
           return json(res, 200, { code: 200, data: {
             sessions: liveHub.describe(), stats: liveHub.stats(),
+            bullets: bulletCollectorStats(),
             playerPath: '/player.html',
           } });
         }

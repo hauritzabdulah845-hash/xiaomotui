@@ -112,6 +112,7 @@ const MODULES = [
         F('language','语言','select',['中文','英文','日语','韩语','俄语','法语','德语']),
         F('dialect','方言','select',['普通话','广东','四川','河南','湖南','湖北','江西','山东','山西','陕西','甘肃','贵州','云南','宁夏','天津','闽南','上海']),
         F('audioMode','播报模式','select',['半自由模式','关闭模式','全自由模式','全拟人模式','碎片化音频模式','碎音频二创模式','助播模式','唠星人模式']),
+        F('bulletSource','弹幕来源','select',[{v:'sim',l:'模拟弹幕（默认）'},{v:'douyin',l:'抖音真实弹幕（私有协议，风险自负）'}]),
         F('streamText','话术文案（按【小标题】自动分段）','textarea',[],true)
       ] },
       { label:'从话术库建任务', action:'saveLiveTask', fields:[F('name','任务名'),F('scriptId','选择话术','select',[],false,'scripts'),F('platform','平台','select',['抖音','快手','视频号','淘宝直播','拼多多','京东','小红书','美团','B站'])] }
@@ -736,9 +737,10 @@ async function loadConsole() {
     F('dialect', '方言', 'select', ['普通话', '广东', '四川', '河南', '湖南', '湖北', '江西', '山东', '山西', '陕西', '甘肃', '贵州', '云南', '宁夏', '天津', '闽南', '上海']),
     F('mode', '模式', 'select', ['全自动', '仅提词']),
     F('audioMode', '播报模式', 'select', ['半自由模式', '关闭模式', '全自由模式', '全拟人模式', '碎片化音频模式', '碎音频二创模式', '助播模式', '唠星人模式']),
+    F('bulletSource', '弹幕来源', 'select', [{ v: 'sim', l: '模拟弹幕（默认）' }, { v: 'douyin', l: '抖音真实弹幕（私有协议，风险自负）' }]),
     F('liveUrl', '直播间地址'), F('roomId', '房间号'),
     F('tellTime', '报时（JSON，可留空）', 'text')
-  ], { platform: t.platform, language: t.language, dialect: t.dialect, mode: t.mode, audioMode: (t.audio && t.audio.mode) || '半自由模式', liveUrl: t.liveUrl, roomId: t.roomId }, async (val) => {
+  ], { platform: t.platform, language: t.language, dialect: t.dialect, mode: t.mode, audioMode: (t.audio && t.audio.mode) || '半自由模式', bulletSource: t.bulletSource || 'sim', liveUrl: t.liveUrl, roomId: t.roomId }, async (val) => {
     val.audio = { mode: val.audioMode }; delete val.audioMode;
     await api('/api/action/saveLiveTask', 'POST', Object.assign({ id: LIVE_ID }, val));
     toast('已保存'); await reload(); loadConsole();
@@ -753,8 +755,9 @@ function newTaskForm() {
     F('language', '语言', 'select', ['中文', '英文', '日语', '韩语', '俄语', '法语', '德语']),
     F('dialect', '方言', 'select', ['普通话', '广东', '四川', '河南', '湖南', '湖北', '江西', '山东', '山西', '陕西', '甘肃', '贵州', '云南', '宁夏', '天津', '闽南', '上海']),
     F('audioMode', '播报模式', 'select', ['半自由模式', '关闭模式', '全自由模式', '全拟人模式', '碎片化音频模式', '碎音频二创模式', '助播模式', '唠星人模式']),
+    F('bulletSource', '弹幕来源', 'select', [{ v: 'sim', l: '模拟弹幕（默认）' }, { v: 'douyin', l: '抖音真实弹幕（私有协议，风险自负）' }]),
     F('streamText', '话术文案（用【小标题】分段，没有小标题就按句号切）', 'textarea', [], true)
-  ], { platform: '抖音', language: '中文', dialect: '普通话', audioMode: '半自由模式' }, async (v) => {
+  ], { platform: '抖音', language: '中文', dialect: '普通话', audioMode: '半自由模式', bulletSource: 'sim' }, async (v) => {
     v.audio = { mode: v.audioMode }; delete v.audioMode;
     const d = await api('/api/action/saveLiveTask', 'POST', v);
     LIVE_ID = d.item.id;
@@ -1093,6 +1096,18 @@ function systemHTML() {
     '<div class="field"><label>API Key</label><input id="aiApiKey" type="password" value="' + esc(s.aiApiKey ? '******' : '') + '" placeholder="留空则不修改"></div>' +
     '</div><div style="margin-top:16px"><button class="btn primary" id="saveAI">保存 AI 配置</button><button class="btn" id="testAI" style="margin-left:8px">测试连接</button></div>' +
     '<div class="tip" id="aiStatus">当前：' + ((CTX && CTX.aiConfigured) ? '已接入真实大模型，生成失败会自动回落本地引擎' : '本地模板引擎（未配置密钥）') + '。接线后话术、文案、画像、舆情、爆文复刻都会走真实模型，并按算力扣费。</div></div>' +
+    '<div class="panel box" style="grid-column:1/-1"><h3>真实弹幕采集（抖音）</h3>' +
+    '<div class="tip" style="margin-bottom:12px">任务里把「弹幕来源」选成「抖音真实弹幕」并填直播间地址，开播时自动采集真实弹幕并回复。⚠️ 走抖音私有协议（与小魔推同路数），平台改协议会失效，账号有风控/封禁风险，默认关闭、只读不发。</div>' +
+    '<div class="form-grid">' +
+    '<div class="field"><label>采集内核</label><select id="bulletKernel">' +
+      [['browser', '浏览器内核（Chrome 旁观，最稳）'], ['lightweight', '轻量内核（纯代码直连，需签名）']]
+        .map(function (o) { return '<option value="' + o[0] + '"' + (((s.bulletKernel || 'browser')) === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') +
+    '</select></div>' +
+    '<div class="field"><label>Chrome 路径（浏览器内核，可选）</label><input id="chromePath" value="' + esc(s.chromePath || '') + '" placeholder="留空自动探测 /usr/bin/chromium 等"></div>' +
+    '<div class="field"><label>签名服务地址（轻量内核，可选）</label><input id="signServiceUrl" value="' + esc(s.signServiceUrl || '') + '" placeholder="POST {roomId,userUniqueId} → {signature}"></div>' +
+    '<div class="field"><label>sign.js 路径（轻量内核，可选）</label><input id="signJsPath" value="' + esc(s.signJsPath || '') + '" placeholder="服务器上的 sign.js 文件路径"></div>' +
+    '</div><div style="margin-top:16px"><button class="btn primary" id="saveBulletCfg">保存弹幕采集配置</button></div>' +
+    '<div class="tip">浏览器内核需要服务器装有 Chrome/Chromium；轻量内核需要签名服务或 sign.js 才能连上，抖音改签名时会失效。</div></div>' +
     '</div>';
 }
 function bindSystem() {
@@ -1139,6 +1154,18 @@ function bindSystem() {
       if (r.mode === 'audio' && r.url) new Audio(r.url).play().catch(function(){});
     } catch (e) { $('#ttsStatus').textContent = '测试失败：' + e.message; }
     testTts.disabled = false; testTts.textContent = '测试合成';
+  };
+  const saveBulletCfg = $('#saveBulletCfg');
+  if (saveBulletCfg) saveBulletCfg.onclick = async () => {
+    try {
+      await api('/api/saveSettings', 'POST', {
+        bulletKernel: $('#bulletKernel').value,
+        chromePath: $('#chromePath').value.trim(),
+        signServiceUrl: $('#signServiceUrl').value.trim(),
+        signJsPath: $('#signJsPath').value.trim(),
+      });
+      toast('弹幕采集配置已保存'); await reload();
+    } catch (e) { toast(e.message); }
   };
   const saveAI = $('#saveAI');
   if (saveAI) saveAI.onclick = async () => {
