@@ -112,6 +112,7 @@ const MODULES = [
         F('language','语言','select',['中文','英文','日语','韩语','俄语','法语','德语']),
         F('dialect','方言','select',['普通话','广东','四川','河南','湖南','湖北','江西','山东','山西','陕西','甘肃','贵州','云南','宁夏','天津','闽南','上海']),
         F('audioMode','播报模式','select',['半自由模式','关闭模式','全自由模式','全拟人模式','碎片化音频模式','碎音频二创模式','助播模式','唠星人模式']),
+        F('bulletSource','弹幕来源','select',[{v:'sim',l:'模拟弹幕（默认）'},{v:'douyin',l:'抖音真实弹幕（私有协议，风险自负）'}]),
         F('streamText','话术文案（按【小标题】自动分段）','textarea',[],true)
       ] },
       { label:'从话术库建任务', action:'saveLiveTask', fields:[F('name','任务名'),F('scriptId','选择话术','select',[],false,'scripts'),F('platform','平台','select',['抖音','快手','视频号','淘宝直播','拼多多','京东','小红书','美团','B站'])] }
@@ -247,7 +248,7 @@ function renderLogin() {
         ? '<div class="field"><label>账号</label><input id="lu" autocomplete="username" placeholder="请输入登录账号"></div>' +
           '<div class="field"><label>密码</label><input id="lp" type="password" autocomplete="current-password" placeholder="请输入密码"></div>' +
           '<button class="btn primary" id="loginBtn">登 录</button>'
-        : '<div class="field"><label>企业名称 <i>*</i></label><input id="rc" placeholder="如：成都云帆科技有限公司"></div>' +
+        : '<div class="field"><label>企业名称 <i>*</i></label><input id="rc" placeholder="请输入企业名称"></div>' +
           '<div class="field"><label>联系人</label><input id="rn" placeholder="您的称呼"></div>' +
           '<div class="field"><label>手机号</label><input id="rp" placeholder="选填，便于平台联系"></div>' +
           '<div class="field"><label>登录账号 <i>*</i></label><input id="ru" placeholder="4-20 位字母、数字或下划线"></div>' +
@@ -428,7 +429,7 @@ function setupSteps() {
   const s = DB.settings || {};
   const ttsOk = !!s.ttsProvider && (s.ttsProvider === 'custom' ? !!s.ttsBaseUrl : s.ttsApiKey === '******');
   return [
-    { done: ttsOk, label: '配置语音合成', hint: '配好后音质完整，还能克隆自己的声音', go: 'system', btn: '去配置' },
+    { done: ttsOk, label: '配置语音合成', hint: (CTX && CTX.platformTts) ? '已可直接用平台语音合成（按字数扣费）；配自有服务商可免字数费' : '配好后音质完整，还能克隆自己的声音', go: 'system', btn: '去配置' },
     { done: (DB.scripts || []).length > 0, label: '准备第一份话术', hint: 'AI 生成或粘贴现成稿子', go: 'scripts', btn: '去准备' },
     { done: (DB.liveTasks || []).length > 0, label: '建开播任务', hint: '话术 + 音色 + 播报模式，一分钟建好', go: 'tasks', btn: '去创建' },
     { done: (DB.liveSessions || []).length > 0 || (DB.livePlayLogs || []).length > 0, label: '完成首次开播', hint: '到播控台点开播，听听效果', go: 'console', btn: '去开播' },
@@ -468,6 +469,7 @@ function dashboardHTML() {
     ['直播中', live.length, '正在跑的任务'],
     ['时长余额', hoursBal.toFixed(1), '小时'],
     ['算力余额', powerBal, '写稿 / 合成可用'],
+    ['合成字数', bal('合成字数'), '字（平台合成扣费）'],
     ['今日播报', todayPlays, '条（话术/报时/插话）'],
     ['今日时长', todayHours.toFixed(1), '小时（已结算场次）']
   ];
@@ -735,9 +737,10 @@ async function loadConsole() {
     F('dialect', '方言', 'select', ['普通话', '广东', '四川', '河南', '湖南', '湖北', '江西', '山东', '山西', '陕西', '甘肃', '贵州', '云南', '宁夏', '天津', '闽南', '上海']),
     F('mode', '模式', 'select', ['全自动', '仅提词']),
     F('audioMode', '播报模式', 'select', ['半自由模式', '关闭模式', '全自由模式', '全拟人模式', '碎片化音频模式', '碎音频二创模式', '助播模式', '唠星人模式']),
+    F('bulletSource', '弹幕来源', 'select', [{ v: 'sim', l: '模拟弹幕（默认）' }, { v: 'douyin', l: '抖音真实弹幕（私有协议，风险自负）' }]),
     F('liveUrl', '直播间地址'), F('roomId', '房间号'),
     F('tellTime', '报时（JSON，可留空）', 'text')
-  ], { platform: t.platform, language: t.language, dialect: t.dialect, mode: t.mode, audioMode: (t.audio && t.audio.mode) || '半自由模式', liveUrl: t.liveUrl, roomId: t.roomId }, async (val) => {
+  ], { platform: t.platform, language: t.language, dialect: t.dialect, mode: t.mode, audioMode: (t.audio && t.audio.mode) || '半自由模式', bulletSource: t.bulletSource || 'sim', liveUrl: t.liveUrl, roomId: t.roomId }, async (val) => {
     val.audio = { mode: val.audioMode }; delete val.audioMode;
     await api('/api/action/saveLiveTask', 'POST', Object.assign({ id: LIVE_ID }, val));
     toast('已保存'); await reload(); loadConsole();
@@ -752,8 +755,9 @@ function newTaskForm() {
     F('language', '语言', 'select', ['中文', '英文', '日语', '韩语', '俄语', '法语', '德语']),
     F('dialect', '方言', 'select', ['普通话', '广东', '四川', '河南', '湖南', '湖北', '江西', '山东', '山西', '陕西', '甘肃', '贵州', '云南', '宁夏', '天津', '闽南', '上海']),
     F('audioMode', '播报模式', 'select', ['半自由模式', '关闭模式', '全自由模式', '全拟人模式', '碎片化音频模式', '碎音频二创模式', '助播模式', '唠星人模式']),
+    F('bulletSource', '弹幕来源', 'select', [{ v: 'sim', l: '模拟弹幕（默认）' }, { v: 'douyin', l: '抖音真实弹幕（私有协议，风险自负）' }]),
     F('streamText', '话术文案（用【小标题】分段，没有小标题就按句号切）', 'textarea', [], true)
-  ], { platform: '抖音', language: '中文', dialect: '普通话', audioMode: '半自由模式' }, async (v) => {
+  ], { platform: '抖音', language: '中文', dialect: '普通话', audioMode: '半自由模式', bulletSource: 'sim' }, async (v) => {
     v.audio = { mode: v.audioMode }; delete v.audioMode;
     const d = await api('/api/action/saveLiveTask', 'POST', v);
     LIVE_ID = d.item.id;
@@ -1083,7 +1087,7 @@ function systemHTML() {
     '<div class="field"><label>复刻目标模型</label><input id="voiceCloneTargetModel" value="' + esc(s.voiceCloneTargetModel || 'cosyvoice-v2') + '" placeholder="cosyvoice-v2"></div>' +
     '<div class="field"><label>火山复刻槽位 ID（可选）</label><input id="voiceCloneSpeakerId" value="' + esc(s.voiceCloneSpeakerId || '') + '" placeholder="预付费 S_xxx；留空走后付费自定义代号"></div>' +
     '</div><div style="margin-top:16px"><button class="btn primary" id="saveTts">保存语音配置</button><button class="btn" id="testTts" style="margin-left:8px">测试合成</button></div>' +
-    '<div class="tip" id="ttsStatus">当前：' + (s.ttsProvider ? ('已选择 ' + esc(s.ttsProvider) + '，保存后生效') : '未配置 —— 播控与话术照常可用，但不会出声（浏览器朗读兜底）') + '</div></div>' +
+    '<div class="tip" id="ttsStatus">当前：' + (s.ttsProvider ? ('已选择 ' + esc(s.ttsProvider) + '（自有账户合成，不扣合成字数），保存后生效') : ((CTX && CTX.platformTts) ? '未配置自有服务商 —— 将使用平台语音合成，按合成字数扣费（复播缓存不扣费）' : '未配置 —— 播控与话术照常可用，但不会出声（浏览器朗读兜底）')) + '</div></div>' +
     '<div class="panel box" style="grid-column:1/-1"><h3>AI 引擎</h3>' +
     '<div class="form-grid">' +
     '<div class="field"><label>引擎模式</label><select id="aiProvider"><option value="local"' + ((s.aiProvider || 'local') === 'local' ? ' selected' : '') + '>本地模板引擎（免费，效果稳定）</option><option value="openai"' + (s.aiProvider === 'openai' ? ' selected' : '') + '>真实大模型（OpenAI 兼容接口）</option></select></div>' +
@@ -1092,6 +1096,18 @@ function systemHTML() {
     '<div class="field"><label>API Key</label><input id="aiApiKey" type="password" value="' + esc(s.aiApiKey ? '******' : '') + '" placeholder="留空则不修改"></div>' +
     '</div><div style="margin-top:16px"><button class="btn primary" id="saveAI">保存 AI 配置</button><button class="btn" id="testAI" style="margin-left:8px">测试连接</button></div>' +
     '<div class="tip" id="aiStatus">当前：' + ((CTX && CTX.aiConfigured) ? '已接入真实大模型，生成失败会自动回落本地引擎' : '本地模板引擎（未配置密钥）') + '。接线后话术、文案、画像、舆情、爆文复刻都会走真实模型，并按算力扣费。</div></div>' +
+    '<div class="panel box" style="grid-column:1/-1"><h3>真实弹幕采集（抖音）</h3>' +
+    '<div class="tip" style="margin-bottom:12px">任务里把「弹幕来源」选成「抖音真实弹幕」并填直播间地址，开播时自动采集真实弹幕并回复。⚠️ 走抖音私有协议（与小魔推同路数），平台改协议会失效，账号有风控/封禁风险，默认关闭、只读不发。</div>' +
+    '<div class="form-grid">' +
+    '<div class="field"><label>采集内核</label><select id="bulletKernel">' +
+      [['browser', '浏览器内核（Chrome 旁观，最稳）'], ['lightweight', '轻量内核（纯代码直连，需签名）']]
+        .map(function (o) { return '<option value="' + o[0] + '"' + (((s.bulletKernel || 'browser')) === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') +
+    '</select></div>' +
+    '<div class="field"><label>Chrome 路径（浏览器内核，可选）</label><input id="chromePath" value="' + esc(s.chromePath || '') + '" placeholder="留空自动探测 /usr/bin/chromium 等"></div>' +
+    '<div class="field"><label>签名服务地址（轻量内核，可选）</label><input id="signServiceUrl" value="' + esc(s.signServiceUrl || '') + '" placeholder="POST {roomId,userUniqueId} → {signature}"></div>' +
+    '<div class="field"><label>sign.js 路径（轻量内核，可选）</label><input id="signJsPath" value="' + esc(s.signJsPath || '') + '" placeholder="服务器上的 sign.js 文件路径"></div>' +
+    '</div><div style="margin-top:16px"><button class="btn primary" id="saveBulletCfg">保存弹幕采集配置</button></div>' +
+    '<div class="tip">浏览器内核需要服务器装有 Chrome/Chromium；轻量内核需要签名服务或 sign.js 才能连上，抖音改签名时会失效。</div></div>' +
     '</div>';
 }
 function bindSystem() {
@@ -1138,6 +1154,18 @@ function bindSystem() {
       if (r.mode === 'audio' && r.url) new Audio(r.url).play().catch(function(){});
     } catch (e) { $('#ttsStatus').textContent = '测试失败：' + e.message; }
     testTts.disabled = false; testTts.textContent = '测试合成';
+  };
+  const saveBulletCfg = $('#saveBulletCfg');
+  if (saveBulletCfg) saveBulletCfg.onclick = async () => {
+    try {
+      await api('/api/saveSettings', 'POST', {
+        bulletKernel: $('#bulletKernel').value,
+        chromePath: $('#chromePath').value.trim(),
+        signServiceUrl: $('#signServiceUrl').value.trim(),
+        signJsPath: $('#signJsPath').value.trim(),
+      });
+      toast('弹幕采集配置已保存'); await reload();
+    } catch (e) { toast(e.message); }
   };
   const saveAI = $('#saveAI');
   if (saveAI) saveAI.onclick = async () => {
@@ -1341,10 +1369,44 @@ function fHas(o,k){ return Object.prototype.hasOwnProperty.call(o,k); }
 
 /* ---------------- 平台控制台：租户管理 ---------------- */
 function tenantsHTML() {
+  const s = DB.settings || {};
+  const pt = DB.__ctx && DB.__ctx.platformTts;
   return '<div class="page-head"><h1>租户管理</h1><p>开通企业、管理套餐与试用期，必要时进入查看</p></div>' +
+    '<div class="panel box" style="margin-bottom:16px"><h3>平台语音合成（统一充）</h3>' +
+    '<div class="tip" style="margin-bottom:12px">平台统一采购的 TTS：未自配服务商的商家自动走这里合成，按「合成字数」扣费（缓存复播不扣费）；商家自配后走自有账户，不扣字数。</div>' +
+    '<div class="form-grid">' +
+    '<div class="field"><label>服务商</label><select id="pttsProvider">' +
+      [['', '未配置（不启用统一充）'], ['aliyun', '阿里 DashScope · CosyVoice'], ['volc', '火山引擎 · 语音合成'], ['openai', 'OpenAI 兼容接口'], ['custom', '自建 TTS 服务']]
+        .map(function (o) { return '<option value="' + o[0] + '"' + ((s.ttsProvider || '') === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') +
+    '</select></div>' +
+    '<div class="field"><label>模型</label><input id="pttsModel" value="' + esc(s.ttsModel || '') + '" placeholder="cosyvoice-v3.5-flash"></div>' +
+    '<div class="field"><label>火山 AppID（volc 专用）</label><input id="pttsAppId" value="' + esc(s.ttsAppId || '') + '" placeholder="火山应用 ID"></div>' +
+    '<div class="field"><label>火山 Cluster（volc 专用）</label><input id="pttsCluster" value="' + esc(s.ttsCluster || '') + '" placeholder="volcano_tts"></div>' +
+    '<div class="field"><label>接口地址（可选）</label><input id="pttsBaseUrl" value="' + esc(s.ttsBaseUrl || '') + '" placeholder="留空用官方默认"></div>' +
+    '<div class="field"><label>API Key</label><input id="pttsApiKey" type="password" value="' + esc(s.ttsApiKey ? '******' : '') + '" placeholder="留空则不修改"></div>' +
+    '<div class="field"><label>默认音色</label><input id="pttsVoice" value="' + esc(s.ttsVoice || '') + '" placeholder="longxiaochun / alloy"></div>' +
+    '</div><div style="margin-top:16px"><button class="btn primary" id="savePlatformTts">保存平台语音配置</button></div>' +
+    '<div class="tip">当前：' + (pt ? '平台语音合成已启用（' + esc(s.ttsProvider || '') + '），未自配商家走平台合成扣字数' : '未启用 —— 商家只能自配服务商或浏览器朗读兜底') + '</div></div>' +
     '<div id="tenantsBody"><div class="empty">加载中…</div></div>';
 }
-function bindTenants() { loadTenants(); }
+function bindTenants() {
+  const b = $('#savePlatformTts');
+  if (b) b.onclick = async () => {
+    try {
+      await api('/api/saveSettings', 'POST', {
+        ttsProvider: $('#pttsProvider').value,
+        ttsModel: $('#pttsModel').value.trim(),
+        ttsAppId: $('#pttsAppId').value.trim(),
+        ttsCluster: $('#pttsCluster').value.trim(),
+        ttsBaseUrl: $('#pttsBaseUrl').value.trim(),
+        ttsApiKey: $('#pttsApiKey').value,
+        ttsVoice: $('#pttsVoice').value.trim(),
+      });
+      toast('平台语音配置已保存'); await reload();
+    } catch (e) { toast(e.message); }
+  };
+  loadTenants();
+}
 
 async function loadTenants() {
   try {
