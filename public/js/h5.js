@@ -1554,8 +1554,9 @@
           const st = await api('/api/barrage/status?taskId=' + encodeURIComponent(task.id));
           if (st && st.active) {
             box.style.display = 'block';
-            box.innerHTML = `当前通道：<b>${esc(st.active.platformName)}</b> · 状态 <b>${esc(st.active.status)}</b> · 已采 <b>${st.active.stats ? st.active.stats.total : 0}</b> 条`
-              + (st.companionUrl ? `<br><a href="${esc(st.companionUrl)}" target="_blank" style="color:var(--brand-2)">打开伴侣脚本下载</a>` : '');
+            box.innerHTML = `当前通道：<b>${esc(st.active.platformName)}</b> · 状态 <b>${esc(st.active.status)}</b>${st.active.status === 'reconnecting' ? ` (第 ${st.active.reconnectCount || 1} 次重连)` : ''} · 已采 <b>${st.active.stats ? st.active.stats.total : 0}</b> 条`
+              + (st.extensionZipUrl ? `<br><a href="${esc(st.extensionZipUrl)}" target="_blank" style="color:var(--brand-2)">📦 下载 Chrome/Edge 扩展包(免CSP)</a>` : '')
+              + (st.companionUrl ? ` · <a href="${esc(st.companionUrl)}" target="_blank" style="color:var(--brand-2)">油猴伴侣脚本 v2.0</a>` : '');
           }
         } catch (e) {}
         $('#h5BarStop').onclick = async () => {
@@ -1573,7 +1574,8 @@
             box.style.display = 'block';
             box.innerHTML = `已启动：<b>${esc(r.platformName)}</b>（<code>${esc(r.mode)}</code> · 状态 <b>${esc(r.status)}</b>）`
               + (r.lastError ? `<br><span style="color:#fca5a5">${esc(r.lastError)}</span>` : '')
-              + (r.companionUrl ? `<br><a href="${esc(r.companionUrl)}" target="_blank" style="color:var(--brand-2)">一键安装浏览器弹幕伴侣脚本</a>` : '');
+              + (r.extensionZipUrl ? `<br><a href="${esc(r.extensionZipUrl)}" target="_blank" style="color:var(--brand-2)">📦 下载 Chrome/Edge 扩展包(推荐/防CSP)</a>` : '')
+              + (r.companionUrl ? `<br><a href="${esc(r.companionUrl)}" target="_blank" style="color:var(--brand-2)">安装浏览器弹幕伴侣脚本 (v2.0 智能选区)</a>` : '');
             addFeed('弹幕直连', `${r.platformName} (${r.mode}) -> ${r.status}`, 'reply');
             toast('已配置直连采集通道');
           } catch (e) { toast(e.message); }

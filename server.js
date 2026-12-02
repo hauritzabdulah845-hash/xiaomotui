@@ -2693,6 +2693,7 @@ function maskSettings(s) {
   if (o.payPrivateKey) o.payPrivateKey = '******';
   if (o.payWebhookSecret) o.payWebhookSecret = '******';
   if (o.barrageSignApiKey) o.barrageSignApiKey = '******';
+  if (o.barrageBiliCookie) o.barrageBiliCookie = '******';
   return o;
 }
 
@@ -3211,7 +3212,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { code: 200, data: out });
     }
 
-    if (p === '/api/barrage/companion.user.js' && req.method === 'GET') {
+    if ((p === '/api/barrage/companion.user.js' || p === '/api/barrage/extension.zip') && req.method === 'GET') {
       const qTok = u.searchParams.get('token') || '';
       const qTask = u.searchParams.get('taskId') || '';
       const authTok = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
@@ -3229,15 +3230,26 @@ const server = http.createServer(async (req, res) => {
       }
       const cTok = barrageToken(tenantId, taskId);
       const br = currentBrand(req, { tenantId, code: u.searchParams.get('brand') || '' });
-      const script = barrageCol.renderCompanionScript({
+      const safeId = String(taskId || 'live').replace(/[^a-zA-Z0-9_-]/g, '') || 'live';
+      const opt = {
         ingestUrl: publicBaseUrl(req) + '/api/barrage/ingest',
         collectorToken: cTok,
         taskId,
         brandName: (br && br.name) || '智讯云播',
-      });
+      };
+      if (p === '/api/barrage/extension.zip') {
+        const zipBuf = barrageCol.buildChromeExtensionZip(opt);
+        res.writeHead(200, {
+          'Content-Type': 'application/zip',
+          'Content-Length': String(zipBuf.length),
+          'Content-Disposition': `attachment; filename="barrage-extension-${safeId}.zip"`,
+        });
+        return res.end(zipBuf);
+      }
+      const script = barrageCol.renderCompanionScript(opt);
       res.writeHead(200, {
         'Content-Type': 'application/javascript; charset=utf-8',
-        'Content-Disposition': `attachment; filename="barrage-companion-${taskId}.user.js"`,
+        'Content-Disposition': `attachment; filename="barrage-companion-${safeId}.user.js"`,
       });
       return res.end(script);
     }
@@ -3734,7 +3746,7 @@ const server = http.createServer(async (req, res) => {
           return json(res, 200, { code: 200, data: out });
         }
 
-        /* -------- 多平台实时弹幕直连采集（Batch 3） -------- */
+        /* -------- 多平台实时弹幕直连采集（Batch 3 + 扩展增强） -------- */
         if (p === '/api/barrage/catalog' && req.method === 'GET') {
           const st = DB.settings || {};
           return json(res, 200, { code: 200, data: {
@@ -3742,8 +3754,10 @@ const server = http.createServer(async (req, res) => {
             config: {
               barrageSignApiUrl: st.barrageSignApiUrl || '',
               barrageSignApiKey: st.barrageSignApiKey ? '******' : '',
+              barrageBiliCookie: st.barrageBiliCookie ? '******' : '',
               barrageAutoReply: st.barrageAutoReply !== false,
               signConfigured: !!st.barrageSignApiUrl,
+              biliCookieConfigured: !!st.barrageBiliCookie,
             },
           } });
         }
@@ -3752,6 +3766,7 @@ const server = http.createServer(async (req, res) => {
           const patch = {
             barrageSignApiUrl: data.barrageSignApiUrl !== undefined ? String(data.barrageSignApiUrl || '').trim() : undefined,
             barrageSignApiKey: (data.barrageSignApiKey && data.barrageSignApiKey !== '******') ? String(data.barrageSignApiKey) : undefined,
+            barrageBiliCookie: (data.barrageBiliCookie && data.barrageBiliCookie !== '******') ? String(data.barrageBiliCookie).trim() : undefined,
             barrageAutoReply: data.barrageAutoReply !== undefined ? !!data.barrageAutoReply : undefined,
           };
           Object.keys(patch).forEach((k) => { if (patch[k] === undefined) delete patch[k]; });
@@ -3770,12 +3785,14 @@ const server = http.createServer(async (req, res) => {
           const list = barrageHub.list(ctx.dataTenant);
           const tok = taskId ? barrageToken(ctx.dataTenant, taskId) : (tasks[0] ? barrageToken(ctx.dataTenant, tasks[0].id) : '');
           const refId = taskId || (tasks[0] ? tasks[0].id : '');
+          const base = publicBaseUrl(req);
           return json(res, 200, { code: 200, data: {
             collectors: list,
             active: taskId ? barrageHub.get(taskId) : (list[0] || null),
             collectorToken: tok,
-            ingestUrl: publicBaseUrl(req) + '/api/barrage/ingest',
-            companionUrl: refId ? (publicBaseUrl(req) + `/api/barrage/companion.user.js?taskId=${encodeURIComponent(refId)}&token=${encodeURIComponent(tok)}`) : '',
+            ingestUrl: base + '/api/barrage/ingest',
+            companionUrl: refId ? (`${base}/api/barrage/companion.user.js?taskId=${encodeURIComponent(refId)}&token=${encodeURIComponent(tok)}`) : '',
+            extensionZipUrl: refId ? (`${base}/api/barrage/extension.zip?taskId=${encodeURIComponent(refId)}&token=${encodeURIComponent(tok)}`) : '',
           } });
         }
         if (p === '/api/barrage/start' && req.method === 'POST') {
@@ -3793,6 +3810,7 @@ const server = http.createServer(async (req, res) => {
             mode: data.mode || 'auto',
             signApiUrl: st.barrageSignApiUrl || '',
             signApiKey: st.barrageSignApiKey || '',
+            biliCookie: st.barrageBiliCookie || '',
           });
           const tok = barrageToken(ctx.dataTenant, taskId);
           const base = publicBaseUrl(req);
@@ -3801,6 +3819,7 @@ const server = http.createServer(async (req, res) => {
             collectorToken: tok,
             ingestUrl: base + '/api/barrage/ingest',
             companionUrl: `${base}/api/barrage/companion.user.js?taskId=${encodeURIComponent(taskId)}&token=${encodeURIComponent(tok)}`,
+            extensionZipUrl: `${base}/api/barrage/extension.zip?taskId=${encodeURIComponent(taskId)}&token=${encodeURIComponent(tok)}`,
             cliCommand: `node scripts/barrage-bridge.js --ingest=${base}/api/barrage/ingest --task=${taskId} --token=${tok} --url=${sess.shareUrl || 'https://live.bilibili.com/' + (sess.roomId || '房间号')}`,
           }) });
         }

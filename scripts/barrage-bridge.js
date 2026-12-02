@@ -28,6 +28,7 @@ const collectorToken = args.token || process.env.BARRAGE_COLLECTOR_TOKEN || '';
 const shareUrl = args.url || process.env.BARRAGE_ROOM_URL || '';
 const signApiUrl = args['sign-url'] || process.env.BARRAGE_SIGN_URL || '';
 const signApiKey = args['sign-key'] || process.env.BARRAGE_SIGN_KEY || '';
+const biliCookie = args['bili-cookie'] || process.env.BARRAGE_BILI_COOKIE || '';
 
 if (!ingestUrl || !taskId || !collectorToken || !shareUrl) {
   console.error('用法：node scripts/barrage-bridge.js --ingest=<URL> --task=<ID> --token=<TOKEN> --url=<直播间链接>');
@@ -63,6 +64,7 @@ if (!ingestUrl || !taskId || !collectorToken || !shareUrl) {
   if (parsed.platform === 'bilibili') {
     await collector.connectBilibiliRoom({
       roomId: parsed.roomId,
+      cookie: biliCookie,
       onStatus: (st, info) => console.log('[barrage-bridge] B站链路状态：', st, info || ''),
       onError: (err) => console.error('[barrage-bridge] B站链路异常：', err.message),
       onEvents: pushEvents,

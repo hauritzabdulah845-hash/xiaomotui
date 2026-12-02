@@ -1163,9 +1163,12 @@ async function loadConsole() {
           '</div>' +
           '<div class="tip" style="margin-top:8px">' +
             (activeCol
-              ? ('通道：<b>' + esc(activeCol.platformName || activeCol.platform) + '</b> (' + esc(activeCol.mode) + ') · ' + badge(activeCol.status) + ' · 已采 <b>' + ((activeCol.stats && activeCol.stats.total) || 0) + '</b> 条（问答 ' + ((activeCol.stats && activeCol.stats.reply) || 0) + ' / 礼物 ' + ((activeCol.stats && activeCol.stats.gift) || 0) + '）')
-              : '未启动直连 · SignWSS：' + ((bCat.config && bCat.config.signConfigured) ? '已配' : '未配（可用 B站直连 或 伴侣脚本）')) +
-            (bStatus.companionUrl ? ' · <a href="' + esc(bStatus.companionUrl) + '" target="_blank" rel="noopener">下载伴侣脚本</a>' : '') +
+              ? ('通道：<b>' + esc(activeCol.platformName || activeCol.platform) + '</b> (' + esc(activeCol.mode) + ') · ' + badge(activeCol.status) +
+                  (activeCol.status === 'reconnecting' ? (' <span class="warn-t">（第 ' + (activeCol.reconnectCount || 1) + ' 次自动重连中）</span>') : '') +
+                  ' · 已采 <b>' + ((activeCol.stats && activeCol.stats.total) || 0) + '</b> 条（问答 ' + ((activeCol.stats && activeCol.stats.reply) || 0) + ' / 礼物 ' + ((activeCol.stats && activeCol.stats.gift) || 0) + '）')
+              : '未启动直连 · SignWSS：' + ((bCat.config && bCat.config.signConfigured) ? '已配' : '未配（可用 B站直连 / Chrome 扩展 / 伴侣脚本）')) +
+            (bStatus.extensionZipUrl ? ' · <a href="' + esc(bStatus.extensionZipUrl) + '" target="_blank" rel="noopener"><b>📦 Chrome 扩展包(推荐/免CSP)</b></a>' : '') +
+            (bStatus.companionUrl ? ' · <a href="' + esc(bStatus.companionUrl) + '" target="_blank" rel="noopener">油猴脚本</a>' : '') +
           '</div>' +
           '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">' +
             '<button class="btn mini" id="cSimBullet">模拟弹幕互动</button>' +
@@ -1243,21 +1246,24 @@ async function loadConsole() {
   if ($('#cSignCfg')) $('#cSignCfg').onclick = async () => {
     let cur = {};
     try { const cat = await api('/api/barrage/catalog'); cur = (cat && cat.config) || {}; } catch (e) {}
-    openForm('抖音 SignWSS 签名网关配置', [
-      F('barrageSignApiUrl', 'SignWSS 签名接口地址'),
-      F('barrageSignApiKey', '签名接口密钥（留空或******不改）', 'password'),
+    openForm('抖音 SignWSS / B站采集凭证配置', [
+      F('barrageSignApiUrl', '抖音 SignWSS 接口地址（支持 POST 或含 {roomId} 的 GET 模板）'),
+      F('barrageSignApiKey', 'SignWSS 密钥（留空或******不改）', 'password'),
+      F('barrageBiliCookie', 'B站 Cookie（选填，含 SESSDATA 可防止观众昵称打码）', 'password'),
       F('barrageAutoReply', '弹幕采集后自动 AI 语音回复', 'select', ['true', 'false'])
     ], {
       barrageSignApiUrl: cur.barrageSignApiUrl || '',
       barrageSignApiKey: cur.barrageSignApiKey || '',
+      barrageBiliCookie: cur.barrageBiliCookie || '',
       barrageAutoReply: cur.barrageAutoReply === false ? 'false' : 'true'
     }, async v => {
       await api('/api/barrage/config', 'POST', {
         barrageSignApiUrl: v.barrageSignApiUrl,
         barrageSignApiKey: v.barrageSignApiKey,
+        barrageBiliCookie: v.barrageBiliCookie,
         barrageAutoReply: v.barrageAutoReply !== 'false'
       });
-      toast('弹幕签名配置已保存');
+      toast('弹幕采集凭证已保存');
       loadConsole();
     });
   };
@@ -1327,8 +1333,11 @@ function openBarrageConnectModal(taskId) {
           });
           const box = $('#bcResult'); box.style.display = 'block';
           box.innerHTML = '<div>状态：<b>' + esc(r.status) + '</b>（模式 <code>' + esc(r.mode) + '</code>' + (r.lastError ? ' · ' + esc(r.lastError) : '') + '）</div>' +
-            '<div style="margin-top:8px"><a class="btn primary" href="' + esc(r.companionUrl) + '" target="_blank" rel="noopener">下载 Tampermonkey 伴侣脚本</a></div>' +
-            '<div style="margin-top:8px;font-size:11px">本地桥接命令：<code>' + esc(r.cliCommand || '') + '</code></div>';
+            '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">' +
+              (r.extensionZipUrl ? '<a class="btn primary" href="' + esc(r.extensionZipUrl) + '" target="_blank" rel="noopener">📦 下载 Chrome/Edge 扩展包 (免油猴/防CSP)</a>' : '') +
+              '<a class="btn" href="' + esc(r.companionUrl) + '" target="_blank" rel="noopener">下载 Tampermonkey 脚本 (v2.0 智能选区)</a>' +
+            '</div>' +
+            '<div style="margin-top:8px;font-size:11px">安装扩展包：解压后打开 <code>chrome://extensions</code> → 开启开发者模式 → 加载已解压的扩展程序。若改版未识别可点右上角胶囊「🎯 选区」。<br>本地桥接命令：<code>' + esc(r.cliCommand || '') + '</code></div>';
           toast('已启动弹幕采集通道');
           loadConsole();
         } catch (e) { toast(e.message); }

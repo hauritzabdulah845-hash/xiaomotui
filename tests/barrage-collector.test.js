@@ -132,7 +132,7 @@ test('3. 抖音纯 JS Protobuf 帧解码（PushFrame -> gzip Response -> Chat/Me
   assert.equal(ackFields[7][0].toString('utf8'), 'ack');
 });
 
-test('4. 浏览器伴侣脚本生成 & barrageSignApiKey 落库加密', () => {
+test('4. 浏览器伴侣脚本 v2.0 & Chrome MV3 扩展包生成 & barrageSignApiKey/biliCookie 加密', () => {
   const js = bc.renderCompanionScript({
     ingestUrl: 'https://live.example.com/api/barrage/ingest',
     collectorToken: 'tok_demo_123',
@@ -145,12 +145,45 @@ test('4. 浏览器伴侣脚本生成 & barrageSignApiKey 落库加密', () => {
   assert.ok(js.includes('https://live.example.com/api/barrage/ingest'));
   assert.ok(js.includes('tok_demo_123'));
   assert.ok(js.includes('星火云播'));
+  assert.ok(js.includes('🎯 选区'));
+  assert.ok(js.includes('extractStructuredParts'));
+  assert.doesNotThrow(() => new Function(js), '伴侣脚本必须语法合法');
+
+  const files = bc.renderChromeExtensionFiles({
+    ingestUrl: 'https://live.example.com/api/barrage/ingest',
+    collectorToken: 'tok_demo_123',
+    taskId: 'task_001',
+    brandName: '星火云播',
+  });
+  assert.equal(files.length, 6);
+  const mf = JSON.parse(files.find((f) => f.name === 'manifest.json').data);
+  assert.equal(mf.manifest_version, 3);
+  assert.equal(mf.background.service_worker, 'background.js');
+  assert.doesNotThrow(() => new Function(files.find((f) => f.name === 'background.js').data));
+  assert.doesNotThrow(() => new Function(files.find((f) => f.name === 'content.js').data));
+  assert.doesNotThrow(() => new Function(files.find((f) => f.name === 'popup.js').data));
+
+  const zipBuf = bc.buildChromeExtensionZip({
+    ingestUrl: 'https://live.example.com/api/barrage/ingest',
+    collectorToken: 'tok_demo_123',
+    taskId: 'task_001',
+  });
+  assert.equal(zipBuf.readUInt32LE(0), 0x04034b50, 'ZIP 必须以 PK\\x03\\x04 开头');
+  assert.ok(zipBuf.includes(Buffer.from('manifest.json', 'utf8')));
+  assert.ok(zipBuf.includes(Buffer.from('background.js', 'utf8')));
+  assert.equal(zipBuf.readUInt32LE(zipBuf.length - 22), 0x06054b50, 'ZIP 必须包含 EOCD 结尾');
 
   const box = sb.createSecretBox({ envKey: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef', quiet: true });
   const codec = sb.makeCodec(box);
-  const enc = codec.encode('settings', { barrageSignApiKey: 'secret-sign-key-999' });
+  const enc = codec.encode('settings', {
+    barrageSignApiKey: 'secret-sign-key-999',
+    barrageBiliCookie: 'SESSDATA=demo_cookie_123; buvid3=xyz',
+  });
   assert.notEqual(enc.barrageSignApiKey, 'secret-sign-key-999');
-  assert.equal(codec.decode('settings', enc).barrageSignApiKey, 'secret-sign-key-999');
+  assert.notEqual(enc.barrageBiliCookie, 'SESSDATA=demo_cookie_123; buvid3=xyz');
+  const dec = codec.decode('settings', enc);
+  assert.equal(dec.barrageSignApiKey, 'secret-sign-key-999');
+  assert.equal(dec.barrageBiliCookie, 'SESSDATA=demo_cookie_123; buvid3=xyz');
 });
 
 test('5. BarrageHub 事件去重、分类统计与会话生命周期', async () => {
@@ -194,4 +227,44 @@ test('5. BarrageHub 事件去重、分类统计与会话生命周期', async () 
 
   hub.stopCollector('task_x');
   assert.equal(hub.get('task_x').status, 'stopped');
+});
+
+test('6. BarrageHub WS 断线自动重连、Cookie 透传与手动停止取消重试', async () => {
+  let attempts = 0;
+  let seenCookie = '';
+  const hub = bc.createBarrageHub({
+    baseRetryMs: 30,
+    maxReconnects: 3,
+    connectBilibili: async ({ cookie, onStatus, onEvents }) => {
+      attempts += 1;
+      seenCookie = cookie || '';
+      onStatus('running');
+      if (attempts === 1) {
+        setTimeout(() => onStatus('disconnected'), 10);
+      } else {
+        setTimeout(() => onEvents([{ kind: 'reply', nickname: '重连观众', content: '恢复了', ts: Date.now() }]), 10);
+      }
+      return { stop: () => {} };
+    },
+  });
+
+  await hub.startCollector({
+    tenantId: 't_demo',
+    taskId: 'task_bili',
+    shareUrl: 'https://live.bilibili.com/22625025',
+    mode: 'native-ws',
+    biliCookie: 'SESSDATA=abc; DedeUserID=888',
+  });
+  assert.equal(seenCookie, 'SESSDATA=abc; DedeUserID=888');
+
+  // 等待第一次断线触发 reconnecting 并随后重连成功
+  await new Promise((r) => setTimeout(r, 120));
+  const st = hub.get('task_bili');
+  assert.equal(attempts >= 2, true);
+  assert.equal(st.status, 'running');
+  assert.equal(st.reconnectCount, 0);
+  assert.equal(st.stats.reply, 1);
+
+  hub.stopCollector('task_bili');
+  assert.equal(hub.get('task_bili').status, 'stopped');
 });
