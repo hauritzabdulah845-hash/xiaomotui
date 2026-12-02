@@ -39,7 +39,7 @@ mobile/android/
 
 | # | 文件 | 改什么 |
 |---|---|---|
-| 1 | `ShellConfig.kt` | `BASE_URL` 改成你的域名（必须 **https**） |
+| 1 | 构建参数 | 服务器域名用 `-PzxBaseUrl=https://你的域名` 注入（必须 **https**）；不传则用占位域名，装上打不开 |
 | 2 | `app/build.gradle` | `applicationId` 改成正式包名（如 `com.zhixun.livecloud`） |
 | 3 | `res/values/strings.xml` | APP 名称 |
 | 4 | 签名 | 在 `build.gradle` 里配 `signingConfigs`（生产包必须签名，debug 包不能上线） |
@@ -50,12 +50,16 @@ mobile/android/
 
 ```bash
 cd mobile/android
-./gradlew assembleDebug          # 产物 app/build/outputs/apk/debug/app-debug.apk
-./gradlew assembleRelease        # 需要先配签名
+gradle assembleDebug -PzxBaseUrl=https://你的域名    # 产物 app/build/outputs/apk/debug/app-debug.apk，可直接装机测试
+gradle assembleRelease -PzxBaseUrl=https://你的域名  # 需要先配签名
 ```
 
 > 仓库里没有 `gradle/wrapper/gradle-wrapper.jar`（二进制不入库），
 > 首次构建请用本机已装的 Gradle 8.x：`gradle wrapper` 生成后再用 `./gradlew`。
+>
+> **没有本地 Android 环境时**：推到 GitHub 后在 Actions 页手动运行
+> 「Build Android APK」工作流（`.github/workflows/build-apk.yml`），填服务器域名，
+> 构建完成后在该次运行的 Artifacts 里下载 APK。
 
 **最低 SDK 24（Android 7.0）**，目标 SDK 34。
 覆盖率参考：Android 7.0 及以上约占国内活跃设备的 98%。

@@ -14,6 +14,8 @@ android {
         targetSdk 34
         versionCode 1
         versionName "2.4.0"
+        // 服务器域名：构建时用 -PzxBaseUrl=https://你的域名 注入；不传则用占位域名（装上打不开）
+        buildConfigField "String", "ZX_BASE_URL", "\"${project.findProperty('zxBaseUrl') ?: 'https://live.example.com'}\""
     }
 
     /* 生产签名：把 keystore 放 ../keystore/ 并在这里引用，不要提交到仓库 */

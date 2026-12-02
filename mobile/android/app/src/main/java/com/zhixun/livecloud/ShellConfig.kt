@@ -6,12 +6,13 @@ package com.zhixun.livecloud
 object ShellConfig {
 
     /**
-     * ⚠️ 改成你的正式域名，必须是 https。
+     * ⚠️ 服务器域名，必须是 https。构建时注入：gradle assembleDebug -PzxBaseUrl=https://你的域名
+     * 不注入时是占位域名 live.example.com（装上打不开，仅用于验证能编过）。
      *
      * 允许 http 仅用于本地联调（配合 network_security_config.xml 里的白名单），
      * 生产包请务必保持 https：H5 里的麦克风录音、Service Worker 都要求安全上下文。
      */
-    const val BASE_URL = "https://live.example.com"
+    val BASE_URL: String = BuildConfig.ZX_BASE_URL
 
     /** 移动端入口路径（服务端已把 /h5 与 /app 都映射到同一个 H5） */
     const val ENTRY_PATH = "/h5"
@@ -35,7 +36,9 @@ object ShellConfig {
      * 允许在 WebView 内部打开的外链域名白名单。
      * 不在名单里的链接一律交给系统浏览器 —— 避免用户在壳里误入第三方页面却出不去。
      */
-    val TRUSTED_HOSTS = listOf("live.example.com")
+    val TRUSTED_HOSTS: List<String> = listOf(
+        try { java.net.URI(BASE_URL).host ?: "" } catch (e: Exception) { "" }
+    ).filter { it.isNotEmpty() }
 
     /** 是否允许长按选择文字（直播场景建议关闭，避免误触） */
     const val ALLOW_TEXT_SELECTION = false
