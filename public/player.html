@@ -91,6 +91,23 @@
           <button id="btnNext">跳过本条</button>
           <button id="btnStop">断开</button>
           <button id="btnPull">要下一条</button>
+          <button id="btnDuck">🎙️ 开启真人插话避让</button>
+        </div>
+
+        <div class="row" style="align-items:center;margin-top:10px;background:#f7f9fd;border:1px solid var(--line);border-radius:10px;padding:10px 12px">
+          <span class="pill" id="duckState">真人避让：未开启</span>
+          <label style="font-size:12px;color:var(--sub);display:flex;align-items:center;gap:6px">
+            触发阈值 <input id="duckThresh" type="range" min="-55" max="-15" value="-34" style="width:110px">
+            <span id="duckThreshVal">-34 dB</span>
+          </label>
+          <select id="duckVol" style="font-size:12px;padding:5px 8px">
+            <option value="0.08">说话时压低到 8%</option>
+            <option value="0">说话时完全静音</option>
+            <option value="0.2">说话时压低到 20%</option>
+          </select>
+          <div style="flex:1;min-width:90px;height:6px;background:#e4eaf5;border-radius:99px;overflow:hidden">
+            <div id="duckMeter" style="height:100%;width:0%;background:#1a7f4b;transition:width .08s"></div>
+          </div>
         </div>
 
         <div class="login hidden" id="loginBox">
@@ -146,7 +163,7 @@
 </div>
 
 <audio id="audio" preload="auto"></audio>
-
+<script src="/js/ducking.js"></script>
 <script>
 (function () {
   'use strict';
@@ -426,6 +443,51 @@
     $('loginBox').classList.add('hidden');
     attempt = 0; connect();
   };
+
+  if (window.LiveDucking) {
+    var duckCtrl = window.LiveDucking.createController({
+      audioEl: audio,
+      thresholdDb: -34,
+      duckVolume: 0.08,
+      onLevel: function (info) {
+        var pct = Math.max(0, Math.min(100, Math.round(((info.db + 70) / 55) * 100)));
+        $('duckMeter').style.width = pct + '%';
+        $('duckMeter').style.background = info.ducked ? '#d94b4b' : '#1a7f4b';
+      },
+      onState: function (st) {
+        if (!st.enabled) {
+          $('btnDuck').textContent = '🎙️ 开启真人插话避让';
+          $('duckState').textContent = '真人避让：未开启';
+          $('duckMeter').style.width = '0%';
+        } else if (st.ducked) {
+          $('btnDuck').textContent = '🎙️ 关闭真人避让';
+          $('duckState').textContent = '🎙️ 检测到真人说话 · AI 已压低';
+        } else {
+          $('btnDuck').textContent = '🎙️ 关闭真人避让';
+          $('duckState').textContent = '监听中（无真人说话，正常出声）';
+        }
+      },
+    });
+    $('btnDuck').onclick = function () {
+      if (duckCtrl.isEnabled()) {
+        duckCtrl.stop();
+        log('已关闭真人插话避让');
+      } else {
+        duckCtrl.start().then(function () {
+          log('已开启麦克风真人插话避让（阈值 ' + $('duckThresh').value + ' dB）', 'ok');
+        }).catch(function (e) {
+          log('无法开启麦克风避让：' + (e && e.message || e), 'err');
+        });
+      }
+    };
+    $('duckThresh').oninput = function () {
+      $('duckThreshVal').textContent = this.value + ' dB';
+      duckCtrl.setThresholdDb(Number(this.value));
+    };
+    $('duckVol').onchange = function () {
+      duckCtrl.setDuckVolume(Number(this.value));
+    };
+  }
   Array.prototype.forEach.call(document.querySelectorAll('[data-kind]'), function (b) {
     b.onclick = function () { fireBullet(b.getAttribute('data-kind')); };
   });
