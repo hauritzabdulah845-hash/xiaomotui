@@ -1184,13 +1184,19 @@
           <button class="m-btn" id="btnForceInsert" ${!isLive ? 'disabled' : ''}>📢 插话</button>
         </div>
 
-        <div style="margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:10px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.08)">
-          <span id="h5DuckBadge" style="font-size:11.5px;color:${LIVE_WS.duckDucked ? '#fda4af' : 'var(--ink-2)'}">
-            ${LIVE_WS.duckEnabled ? (LIVE_WS.duckDucked ? '🎙️ 检测到真人说话 · AI 已自动压低' : '🎙️ 真人避让监听中') : '🎙️ 真人插话自动压低 AI（未开启）'}
-          </span>
-          <button class="m-btn sm" id="btnToggleDuck" type="button" style="flex-shrink:0">
-            ${LIVE_WS.duckEnabled ? '关闭避让' : '开启避让'}
-          </button>
+        <div style="margin-top:10px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.08)">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+            <span id="h5DuckBadge" style="font-size:11.5px;color:${LIVE_WS.duckDucked ? '#fda4af' : 'var(--ink-2)'}">
+              ${LIVE_WS.duckEnabled ? (LIVE_WS.duckDucked ? '🎙️ 检测到真人说话 · AI 已自动压低' : '🎙️ 真人避让监听中') : '🎙️ 真人插话自动压低 AI（未开启）'}
+            </span>
+            <span id="h5DuckDb" style="font-family:monospace;font-size:11px;color:var(--ink-3)">${LIVE_WS.duckEnabled ? '-- dB' : '未监听'}</span>
+            <button class="m-btn sm" id="btnToggleDuck" type="button" style="flex-shrink:0">
+              ${LIVE_WS.duckEnabled ? '关闭避让' : '开启避让'}
+            </button>
+          </div>
+          <div class="h5-vu-row">
+            <div class="h5-vu-bars" id="h5DuckVu">${'<i></i>'.repeat(14)}</div>
+          </div>
         </div>
       </div>
 
@@ -1336,6 +1342,15 @@
           audioEl: LIVE_WS.audio,
           thresholdDb: -34,
           duckVolume: 0.08,
+          onLevel: (lv) => {
+            const bars = document.querySelectorAll('#h5DuckVu i');
+            const lit = lv.active ? Math.round(((lv.pct != null ? lv.pct : 0) / 100) * bars.length) : 0;
+            bars.forEach((el, idx) => {
+              el.className = idx < lit ? (idx >= 11 ? 'hot' : (idx >= 8 ? 'warn' : 'on')) : '';
+            });
+            const dbEl = $('#h5DuckDb');
+            if (dbEl) dbEl.textContent = lv.active ? (lv.db + ' dB') : '未监听';
+          },
           onState: (st) => {
             LIVE_WS.duckEnabled = !!st.enabled;
             LIVE_WS.duckDucked = !!st.ducked;
@@ -1348,6 +1363,10 @@
                 : '🎙️ 真人插话自动压低 AI（未开启）';
             }
             if (bt) bt.textContent = st.enabled ? '关闭避让' : '开启避让';
+            if (!st.enabled) {
+              document.querySelectorAll('#h5DuckVu i').forEach((el) => { el.className = ''; });
+              if ($('#h5DuckDb')) $('#h5DuckDb').textContent = '未监听';
+            }
           },
         });
       }
@@ -2090,11 +2109,14 @@
           ${v.providerVoiceId ? `<div class="list-card-meta"><span>voice_id</span><code>${esc(v.providerVoiceId)}</code></div>` : ''}
           ${v.failReason ? `<div class="list-card-err">${esc(v.failReason)}</div>` : ''}
           ${v.lastPollError ? `<div class="list-card-err">最近一次查询异常：${esc(v.lastPollError)}</div>` : ''}
+          <div style="display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid var(--line);margin:8px 0">
+            <div class="h5-wave" id="h5Wave_${esc(v.id)}">${'<i></i>'.repeat(16)}</div>
+            <button class="m-btn sm primary" data-try-voice="${esc(v.id)}">▶ 试听音色</button>
+          </div>
           <div class="list-card-foot">
             <span>${esc(v.status === '训练中' && v.lastPolledAt
               ? ('后台自动查询中 · 上次 ' + timeAgo(v.lastPolledAt))
               : (v.statusMessage || ('样本时长：' + (v.duration || '10秒'))))}</span>
-            <button class="m-btn sm" data-try-voice="${esc(v.id)}">🔊 试听</button>
             <button class="m-btn sm" data-reclone="${esc(v.id)}">🔄 复查</button>
             <button class="m-btn sm danger" data-del-voice="${esc(v.id)}">删除</button>
           </div>
@@ -2107,22 +2129,29 @@
     $$('[data-try-voice]', box).forEach((b) => {
       b.onclick = async () => {
         const v = list.find((x) => x.id === b.dataset.tryVoice) || {};
+        const waveEl = $('#h5Wave_' + v.id);
+        $$('.h5-wave.playing').forEach((w) => w.classList.remove('playing'));
+        if (waveEl) waveEl.classList.add('playing');
         const text = '你好，我是' + (v.name || '这位主播') + '，欢迎来到直播间，今天由我配合大家完成整场直播场控。';
         b.disabled = true; b.textContent = '合成中…';
         try {
           const r = await api('/api/action/previewVoice', 'POST', { id: v.id, text });
           if (r.mode === 'audio' && r.url) {
             const a = new Audio(r.url);
-            a.play().catch(() => toast('浏览器拦截了自动播放，请再点一次'));
+            a.onended = () => { if (waveEl) waveEl.classList.remove('playing'); };
+            a.onerror = () => { if (waveEl) waveEl.classList.remove('playing'); };
+            a.play().catch(() => { if (waveEl) waveEl.classList.remove('playing'); toast('浏览器拦截了自动播放，请再点一次'); });
             toast('服务端合成音频 · ' + (r.provider || 'TTS'));
           } else {
             speakLocal(text);
+            setTimeout(() => { if (waveEl) waveEl.classList.remove('playing'); }, 3500);
             toast('未配置 TTS，已用浏览器朗读兜底');
           }
         } catch (e) {
           speakLocal(text);
+          setTimeout(() => { if (waveEl) waveEl.classList.remove('playing'); }, 2500);
           toast(e.message);
-        } finally { b.disabled = false; b.textContent = '🔊 试听'; }
+        } finally { b.disabled = false; b.textContent = '▶ 试听音色'; }
       };
     });
 

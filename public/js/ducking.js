@@ -72,6 +72,7 @@
       }
       const rms = Math.sqrt(sum / dataArr.length);
       const db = rms > 1e-6 ? Math.max(-96, Math.round(20 * Math.log10(rms))) : -96;
+      const pct = Math.max(0, Math.min(100, Math.round(((db + 60) / 54) * 100)));
       lastDb = db;
       const now = Date.now();
       if (db >= thresholdDb) {
@@ -80,7 +81,7 @@
       } else if (ducked && now - lastVoiceAt >= holdMs) {
         setDuckState(false);
       }
-      onLevel({ db, ducked, thresholdDb, active: enabled });
+      onLevel({ rms, pct, db, ducked, thresholdDb, active: enabled });
     }
 
     async function start() {

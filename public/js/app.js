@@ -64,10 +64,9 @@ function badge(v) {
 /* ---------------- 模块定义 ---------------- */
 const F = (k, l, t, o, full) => ({ k, l, t: t || 'text', o: o || [], full: !!full });
 const MODULES = [
-  { id: 'dashboard', name: '首页与数据中心', group: '总览', desc: '直播位、时长余额、本场播报与最近任务', custom: 'dashboard' },
+  { id: 'dashboard', name: '极速开播向导', group: '总览', desc: '三步极速开播、音色试听、话术生成与核心数据总览', custom: 'dashboard' },
 
-  { id: 'console', name: '播控台', group: 'AI直播', desc: '开播、暂停、下一句、整点报时与冷场插话', custom: 'console' },
-  { id: 'hub', name: '云播控', group: 'AI直播', desc: 'WebSocket 指令流、播放器接入、五类互动语与段末等待对齐', custom: 'hub' },
+  { id: 'console', name: '云播控台', group: 'AI直播', desc: '一体式提词播控、13平台弹幕直连、麦克风电平避让与多端链路监控', custom: 'console' },
 
   { id: 'tasks', name: '开播任务', group: 'AI直播', coll: 'liveTasks', desc: '一个任务 = 直播位 + 话术 + 音色 + 播控参数',
     cols: [F('name','任务名'),F('platform','平台'),F('mode','模式'),F('language','语言'),F('status','状态')],
@@ -124,7 +123,7 @@ const MODULES = [
       { label:'查看平台能力表', action:'platformCaps', fields:[] }
     ] },
 
-  { id: 'voice', name: '音色库', group: 'AI直播', coll: 'voiceClones', desc: '系统内置音色与克隆音色，主播 / 助播轮换',
+  { id: 'voice', name: '音色库与试听', group: 'AI直播', coll: 'voiceClones', desc: '5秒声音复刻、实时声波试听卡片与主播/助播轮换', custom: 'voice',
     cols: [F('name','音色名称'),F('role','用途'),F('gender','性别'),F('dialect','语言/方言'),F('engine','来源'),F('status','状态')],
     fields: [F('name','音色名称'),F('role','用途','select',['主播','助播','通用']),F('gender','性别','select',['男声','女声']),F('language','语言','select',['中文','英文','法语','德语','日语','韩语','俄语']),F('dialect','方言','select',['普通话','广东','山东','上海','闽南','江西','四川','湖南','湖北','河南','天津','山西','甘肃','贵州','云南']),F('engine','来源','select',['系统内置','声音克隆']),F('scope','可见范围','select',['私密','公开']),F('duration','样本时长'),F('status','状态','select',['训练中','训练完成'])],
     actions: [
@@ -322,8 +321,14 @@ function renderNav() {
   }).join('');
   document.querySelectorAll('.nav-item').forEach(el => el.onclick = () => navigate(el.dataset.id));
 }
-function navigate(id) { CURRENT = id; SEARCH = ''; if (location.hash !== '#/' + id) location.hash = '/' + id; renderNav(); render(); }
+function navigate(id) {
+  const target = id === 'hub' ? 'console' : id;
+  CURRENT = target; SEARCH = '';
+  if (location.hash !== '#/' + target) location.hash = '/' + target;
+  renderNav(); render();
+}
 function render() {
+  if (CURRENT === 'hub') CURRENT = 'console';
   const m = byId(CURRENT) || visibleModules()[0] || MODULES[0];
   renderNav();
   const tn = CTX && CTX.tenant ? CTX.tenant.name : '';
@@ -342,7 +347,7 @@ function render() {
       ' <button class="btn mini primary" id="trialBuyBtn" style="margin-left:8px">立即购买套餐</button></div>' : '';
   if (m.custom === 'dashboard') c.innerHTML = banner + trial + dashboardHTML();
   else if (m.custom === 'console') c.innerHTML = banner + trial + consoleHTML();
-  else if (m.custom === 'hub') c.innerHTML = banner + trial + hubHTML();
+  else if (m.custom === 'voice') c.innerHTML = banner + trial + voiceHTML();
   else if (m.custom === 'clients') c.innerHTML = banner + trial + clientsHTML();
   else if (m.custom === 'system') c.innerHTML = banner + systemHTML();
   else if (m.custom === 'douyin') c.innerHTML = banner + douyinHTML();
@@ -371,19 +376,518 @@ async function doLogout() {
 }
 $('#logoutBtn').onclick = doLogout;
 
-/* ---------------- 仪表盘 ---------------- */
+/* ---------------- 全局音频试听 / 5秒复刻 / 实时 VU 电平表 ---------------- */
+let ACTIVE_AUDIO = null;
+let ACTIVE_WAVE_ID = '';
+let PC_DUCK_CTRL = null;
+let PC_DUCK_META = { enabled: false, ducked: false, db: -96, pct: 0, thresholdDb: -34, duckVolume: 0.08 };
+let VOICE_PREVIEW_TEXT = '欢迎来到直播间，新来的朋友点个关注！今天主推这款高性价比好物，下单立享直播间专属优惠！';
+let VOICE_VIEW_MODE = 'cards';
+
+function stopVoiceAuditionUI() {
+  if (ACTIVE_AUDIO) { try { ACTIVE_AUDIO.pause(); ACTIVE_AUDIO.src = ''; } catch (e) {} ACTIVE_AUDIO = null; }
+  if ('speechSynthesis' in window) { try { window.speechSynthesis.cancel(); } catch (e) {} }
+  ACTIVE_WAVE_ID = '';
+  document.querySelectorAll('.wave-bars.playing').forEach(el => el.classList.remove('playing'));
+}
+
+async function playVoiceAudition(voiceId, text, waveSelector) {
+  stopVoiceAuditionUI();
+  const sampleText = String(text || VOICE_PREVIEW_TEXT).trim() || VOICE_PREVIEW_TEXT;
+  const waveEl = waveSelector ? document.querySelector(waveSelector) : null;
+  if (waveEl) waveEl.classList.add('playing');
+  ACTIVE_WAVE_ID = voiceId || 'default';
+  try {
+    const r = await api('/api/action/previewVoice', 'POST', { id: voiceId || '', text: sampleText });
+    if (r && r.mode === 'audio' && r.url) {
+      const a = new Audio(r.url);
+      ACTIVE_AUDIO = a;
+      if (PC_DUCK_CTRL) PC_DUCK_CTRL.attachAudio(a);
+      a.onended = () => { if (waveEl) waveEl.classList.remove('playing'); ACTIVE_AUDIO = null; };
+      a.onerror = () => { if (waveEl) waveEl.classList.remove('playing'); toast('音频播放失败，请检查签名或网络'); };
+      await a.play();
+      toast('▶ 正在试听 · ' + (r.cached ? '命中缓存省字符' : ('计费 ' + (r.billableChars || 0) + ' 字符')));
+      return r;
+    }
+    if ('speechSynthesis' in window) {
+      const u = new SpeechSynthesisUtterance(sampleText);
+      u.lang = 'zh-CN';
+      u.onend = () => { if (waveEl) waveEl.classList.remove('playing'); };
+      u.onerror = () => { if (waveEl) waveEl.classList.remove('playing'); };
+      window.speechSynthesis.speak(u);
+      toast('演示模式：使用浏览器本地语音试听（配置 TTS Key 后可试听真实克隆音色）');
+    } else {
+      if (waveEl) waveEl.classList.remove('playing');
+      toast((r && r.reason) || '当前环境不支持本地语音朗读，请配置云端 TTS');
+    }
+    return r;
+  } catch (e) {
+    if (waveEl) waveEl.classList.remove('playing');
+    toast(e.message);
+    return null;
+  }
+}
+
+async function playVoiceSample(sampleFile, waveSelector) {
+  stopVoiceAuditionUI();
+  const waveEl = waveSelector ? document.querySelector(waveSelector) : null;
+  if (waveEl) waveEl.classList.add('playing');
+  try {
+    const res = await fetch('/api/voice/sample/' + encodeURIComponent(sampleFile), {
+      headers: { Authorization: 'Bearer ' + TOKEN }
+    });
+    if (!res.ok) throw new Error('样本文件读取失败（' + res.status + '）');
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = new Audio(url);
+    ACTIVE_AUDIO = a;
+    a.onended = () => { if (waveEl) waveEl.classList.remove('playing'); URL.revokeObjectURL(url); ACTIVE_AUDIO = null; };
+    a.onerror = () => { if (waveEl) waveEl.classList.remove('playing'); URL.revokeObjectURL(url); toast('原声样本播放失败'); };
+    await a.play();
+    toast('▶ 正在播放上传/录制的原始声音样本');
+  } catch (e) {
+    if (waveEl) waveEl.classList.remove('playing');
+    toast(e.message);
+  }
+}
+
+function renderVuBoxHtml(prefix) {
+  const segs = Array.from({ length: 18 }, (_, i) => '<div class="vu-seg" data-vu="' + prefix + '" data-idx="' + i + '"></div>').join('');
+  const threshPct = Math.max(0, Math.min(100, Math.round(((PC_DUCK_META.thresholdDb + 60) / 54) * 100)));
+  return '<div class="vu-box">' +
+    '<div class="vu-head">' +
+      '<b id="' + prefix + 'DuckState">' + (PC_DUCK_META.enabled ? (PC_DUCK_META.ducked ? '🎙️ 检测到真人说话 · AI 已压低' : '🎙️ 麦克风实时监听中') : '🎙️ 麦克风实时电平 & 真人避让') + '</b>' +
+      '<span class="mono muted" id="' + prefix + 'DuckDb">' + (PC_DUCK_META.enabled ? (PC_DUCK_META.db + ' dB') : '未开启') + '</span>' +
+    '</div>' +
+    '<div class="vu-meter" id="' + prefix + 'VuMeter">' + segs +
+      '<div class="vu-thresh-line" id="' + prefix + 'ThreshLine" style="left:' + threshPct + '%"></div>' +
+    '</div>' +
+    '<div class="vu-controls">' +
+      '<button class="btn mini ' + (PC_DUCK_META.enabled ? 'danger' : 'primary') + '" id="' + prefix + 'DuckToggle">' + (PC_DUCK_META.enabled ? '关闭监听' : '开启麦克风监听') + '</button>' +
+      '<label>阈值 <input type="range" id="' + prefix + 'DuckThresh" min="-55" max="-15" value="' + PC_DUCK_META.thresholdDb + '" style="width:92px;vertical-align:middle"> <span id="' + prefix + 'DuckThreshVal">' + PC_DUCK_META.thresholdDb + ' dB</span></label>' +
+      '<select id="' + prefix + 'DuckVol" style="font-size:12px;padding:3px 6px">' +
+        '<option value="0.08"' + (PC_DUCK_META.duckVolume === 0.08 ? ' selected' : '') + '>压低到 8%</option>' +
+        '<option value="0"' + (PC_DUCK_META.duckVolume === 0 ? ' selected' : '') + '>说话时静音</option>' +
+        '<option value="0.2"' + (PC_DUCK_META.duckVolume === 0.2 ? ' selected' : '') + '>压低到 20%</option>' +
+      '</select>' +
+    '</div></div>';
+}
+
+function paintVuMeter(prefix, pct, db, ducked, enabled, thresholdDb) {
+  const segs = document.querySelectorAll('[data-vu="' + prefix + '"]');
+  const lit = enabled ? Math.round((pct / 100) * segs.length) : 0;
+  segs.forEach((el, idx) => {
+    el.className = 'vu-seg' + (idx < lit ? (idx >= 15 ? ' hot' : (idx >= 11 ? ' warn' : ' on')) : '');
+  });
+  const stEl = document.getElementById(prefix + 'DuckState');
+  if (stEl) stEl.textContent = enabled ? (ducked ? '🎙️ 检测到真人说话 · AI 已自动压低' : '🎙️ 麦克风监听中（说话即自动避让）') : '🎙️ 麦克风实时电平 & 真人避让';
+  const dbEl = document.getElementById(prefix + 'DuckDb');
+  if (dbEl) dbEl.textContent = enabled ? (db + ' dB') : '未开启';
+  const line = document.getElementById(prefix + 'ThreshLine');
+  if (line && thresholdDb != null) {
+    line.style.left = Math.max(0, Math.min(100, Math.round(((thresholdDb + 60) / 54) * 100))) + '%';
+  }
+}
+
+function bindVuMeter(prefix) {
+  if (window.LiveDucking && !PC_DUCK_CTRL) {
+    PC_DUCK_CTRL = window.LiveDucking.createController({
+      audioEl: ACTIVE_AUDIO,
+      thresholdDb: PC_DUCK_META.thresholdDb,
+      duckVolume: PC_DUCK_META.duckVolume,
+      onLevel: (lv) => {
+        PC_DUCK_META.db = lv.db; PC_DUCK_META.pct = lv.pct; PC_DUCK_META.ducked = lv.ducked;
+        paintVuMeter(prefix, lv.pct, lv.db, lv.ducked, lv.active, lv.thresholdDb);
+      },
+      onState: (st) => {
+        PC_DUCK_META.enabled = st.enabled; PC_DUCK_META.ducked = st.ducked;
+        const btn = document.getElementById(prefix + 'DuckToggle');
+        if (btn) {
+          btn.textContent = st.enabled ? '关闭监听' : '开启麦克风监听';
+          btn.className = 'btn mini ' + (st.enabled ? 'danger' : 'primary');
+        }
+        paintVuMeter(prefix, PC_DUCK_META.pct, st.db, st.ducked, st.enabled, st.thresholdDb);
+      }
+    });
+  }
+  const tBtn = document.getElementById(prefix + 'DuckToggle');
+  if (tBtn && PC_DUCK_CTRL) tBtn.onclick = async () => {
+    try {
+      if (PC_DUCK_CTRL.isEnabled()) PC_DUCK_CTRL.stop();
+      else { await PC_DUCK_CTRL.start(); toast('麦克风实时监听已开启'); }
+    } catch (e) { toast(e.message || '无法访问麦克风'); }
+  };
+  const th = document.getElementById(prefix + 'DuckThresh');
+  if (th) th.oninput = () => {
+    const val = Number(th.value);
+    PC_DUCK_META.thresholdDb = val;
+    if (PC_DUCK_CTRL) PC_DUCK_CTRL.setThresholdDb(val);
+    const vEl = document.getElementById(prefix + 'DuckThreshVal');
+    if (vEl) vEl.textContent = val + ' dB';
+    paintVuMeter(prefix, PC_DUCK_META.pct, PC_DUCK_META.db, PC_DUCK_META.ducked, PC_DUCK_META.enabled, val);
+  };
+  const dv = document.getElementById(prefix + 'DuckVol');
+  if (dv) dv.onchange = () => {
+    const v = Number(dv.value);
+    PC_DUCK_META.duckVolume = v;
+    if (PC_DUCK_CTRL) PC_DUCK_CTRL.setDuckVolume(v);
+  };
+}
+
+function openQuickVoiceRecorder(onCreated) {
+  let recTimer = null;
+  let mediaRec = null;
+  let mediaStream = null;
+  let audioCtx = null;
+  let lvlTimer = null;
+  let chunks = [];
+  let recordedSample = null;
+  let startMs = 0;
+
+  const stopTracks = () => {
+    if (recTimer) { clearInterval(recTimer); recTimer = null; }
+    if (lvlTimer) { clearInterval(lvlTimer); lvlTimer = null; }
+    if (mediaRec && mediaRec.state === 'recording') { try { mediaRec.stop(); } catch (e) {} }
+    if (mediaStream) { try { mediaStream.getTracks().forEach(t => t.stop()); } catch (e) {} mediaStream = null; }
+    if (audioCtx) { try { audioCtx.close(); } catch (e) {} audioCtx = null; }
+  };
+
+  const segs = Array.from({ length: 18 }, (_, i) => '<div class="vu-seg" data-vu="recModal" data-idx="' + i + '"></div>').join('');
+  openModal('🎙️ 5–15 秒快速声音复刻',
+    '<div class="tip">支持直接点击录制（建议 6–12 秒清晰朗读）或选择本地 MP3/WAV/M4A 音频自动转 16kHz WAV 提交复刻。</div>' +
+    '<div class="form-grid" style="margin-top:10px">' +
+      '<div class="field"><label>音色名称</label><input id="rvName" placeholder="如：金牌女主播小悦" value="专属克隆音色"></div>' +
+      '<div class="field"><label>角色</label><select id="rvRole"><option>主播</option><option>助播</option><option>通用</option></select></div>' +
+      '<div class="field"><label>性别</label><select id="rvGender"><option>女声</option><option>男声</option></select></div>' +
+      '<div class="field"><label>语言 / 方言</label><select id="rvDialect"><option>普通话</option><option>广东</option><option>四川</option><option>上海</option><option>湖南</option><option>河南</option><option>闽南</option><option>英语</option></select></div>' +
+    '</div>' +
+    '<div class="vu-box" style="margin-top:14px">' +
+      '<div class="vu-head"><b id="recStatusText">准备就绪 · 点击下方开始录音或选择文件</b><span class="mono" id="recClock">0.0s / 15s</span></div>' +
+      '<div class="vu-meter">' + segs + '</div>' +
+      '<div class="tip" style="margin:8px 0 0;font-size:12px">建议朗读：「欢迎大家来到直播间，新来的朋友点点关注，今天全场好物直降到底！」</div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">' +
+        '<button class="btn primary" id="rvStartRec" type="button">🎙️ 开始录音</button>' +
+        '<button class="btn" id="rvStopRec" type="button" disabled>⏹ 停止录音</button>' +
+        '<button class="btn" id="rvPickFile" type="button">📁 选择本地音频自动转码</button>' +
+        '<input type="file" id="rvFile" accept="audio/*" style="display:none">' +
+      '</div>' +
+    '</div>',
+    [
+      { label: '取消', run: () => { stopTracks(); closeModal(); } },
+      { label: '提交云端复刻', cls: 'primary', run: async () => {
+        const name = ($('#rvName').value || '').trim();
+        if (!name) return toast('请填写音色名称');
+        const dial = $('#rvDialect').value;
+        const lang = dial === '英语' ? '英语' : '中文';
+        const payload = {
+          name, role: $('#rvRole').value, gender: $('#rvGender').value,
+          language: lang, dialect: dial === '英语' ? '普通话' : dial,
+          duration: recordedSample ? (Math.max(5, Math.round(recordedSample.durationSec)) + '秒') : '8秒',
+          sampleSeconds: recordedSample ? recordedSample.durationSec : 8,
+          sampleDataUrl: recordedSample ? ('data:audio/wav;base64,' + recordedSample.base64) : '',
+          sampleExt: 'wav'
+        };
+        try {
+          const r = await api('/api/action/trainVoice', 'POST', payload);
+          stopTracks();
+          closeModal();
+          toast(r.mode === 'real' ? '已提交云端音色复刻，稍后自动训练完成' : '演示模式已创建音色（可直接试听与开播）');
+          await reload();
+          if (typeof onCreated === 'function' && r.item) onCreated(r.item);
+        } catch (e) { toast(e.message); }
+      } }
+    ]);
+
+  const oldClose = $('#mClose');
+  if (oldClose) oldClose.onclick = () => { stopTracks(); closeModal(); };
+
+  $('#rvStartRec').onclick = async () => {
+    try {
+      mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (AudioCtx) {
+        audioCtx = new AudioCtx();
+        const src = audioCtx.createMediaStreamSource(mediaStream);
+        const an = audioCtx.createAnalyser();
+        an.fftSize = 512;
+        src.connect(an);
+        const arr = new Uint8Array(an.fftSize);
+        lvlTimer = setInterval(() => {
+          an.getByteTimeDomainData(arr);
+          let sum = 0; for (let i = 0; i < arr.length; i++) { const v = (arr[i] - 128) / 128; sum += v * v; }
+          const db = Math.max(-96, Math.round(20 * Math.log10(Math.max(1e-6, Math.sqrt(sum / arr.length)))));
+          const pct = Math.max(0, Math.min(100, Math.round(((db + 60) / 54) * 100)));
+          paintVuMeter('recModal', pct, db, false, true);
+        }, 65);
+      }
+      chunks = [];
+      mediaRec = new MediaRecorder(mediaStream);
+      mediaRec.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) chunks.push(ev.data); };
+      mediaRec.onstop = async () => {
+        const blob = new Blob(chunks, { type: mediaRec.mimeType || 'audio/webm' });
+        const dur = Math.max(1, Math.round((Date.now() - startMs) / 100) / 10);
+        $('#recStatusText').textContent = '正在转码 16kHz WAV…';
+        try {
+          const conv = window.LiveAudioTools
+            ? await window.LiveAudioTools.fileToWavBase64(new File([blob], 'record.webm'), 16000)
+            : { base64: '', durationSec: dur };
+          recordedSample = { base64: conv.base64, durationSec: conv.durationSec || dur };
+          $('#recStatusText').textContent = '✅ 录音完成（' + recordedSample.durationSec + 's WAV），请点「提交云端复刻」';
+        } catch (err) { $('#recStatusText').textContent = '转码失败：' + err.message; }
+      };
+      startMs = Date.now();
+      mediaRec.start();
+      $('#rvStartRec').disabled = true;
+      $('#rvStopRec').disabled = false;
+      $('#recStatusText').textContent = '🔴 正在录音，请清晰朗读…';
+      recTimer = setInterval(() => {
+        const sec = (Date.now() - startMs) / 1000;
+        if ($('#recClock')) $('#recClock').textContent = sec.toFixed(1) + 's / 15s';
+        if (sec >= 15) $('#rvStopRec').click();
+      }, 100);
+    } catch (e) { toast('麦克风启动失败：' + (e.message || '请检查权限')); }
+  };
+
+  $('#rvStopRec').onclick = () => {
+    if (recTimer) { clearInterval(recTimer); recTimer = null; }
+    if (lvlTimer) { clearInterval(lvlTimer); lvlTimer = null; }
+    if (mediaRec && mediaRec.state === 'recording') mediaRec.stop();
+    if (mediaStream) { try { mediaStream.getTracks().forEach(t => t.stop()); } catch (e) {} mediaStream = null; }
+    if (audioCtx) { try { audioCtx.close(); } catch (e) {} audioCtx = null; }
+    $('#rvStartRec').disabled = false;
+    $('#rvStopRec').disabled = true;
+    paintVuMeter('recModal', 0, -96, false, false);
+  };
+
+  $('#rvPickFile').onclick = () => $('#rvFile').click();
+  $('#rvFile').onchange = async (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    $('#recStatusText').textContent = '正在转码 ' + f.name + ' …';
+    try {
+      const conv = window.LiveAudioTools ? await window.LiveAudioTools.fileToWavBase64(f, 16000) : null;
+      if (!conv || !conv.base64) throw new Error('浏览器转码工具未就绪');
+      recordedSample = conv;
+      $('#recStatusText').textContent = '✅ 已转码 WAV（' + conv.durationSec + 's），可点「提交云端复刻」';
+      $('#recClock').textContent = conv.durationSec + 's';
+    } catch (err) { toast('音频解析失败：' + err.message); }
+  };
+}
+
+/* ---------------- 音色试听卡片库 ---------------- */
+function voiceCardHTML(v, idx, selectedId, compact) {
+  const isSel = selectedId && v.id === selectedId;
+  const waveId = (compact ? 'wizWave_' : 'vcWave_') + idx;
+  const modeLabel = v.mode === 'real' ? '真实复刻' : (v.engine === '声音克隆' ? '克隆音色' : '系统内置');
+  const waves = Array.from({ length: 14 }, () => '<i></i>').join('');
+  return '<div class="voice-card' + (isSel ? ' selected' : '') + '" data-vcard="' + esc(v.id) + '">' +
+    '<div class="voice-card-top">' +
+      '<div class="voice-avatar">' + esc((v.name || '音').slice(0, 1)) + '</div>' +
+      '<div style="min-width:0;flex:1">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px">' +
+          '<b style="font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(v.name) + '</b>' +
+          badge(v.status || '训练完成') +
+        '</div>' +
+        '<div class="voice-tags" style="margin-top:4px">' +
+          '<span class="voice-tag">' + esc(v.role || '主播') + '</span>' +
+          '<span class="voice-tag">' + esc(v.gender || '女声') + '</span>' +
+          '<span class="voice-tag">' + esc(v.language || '中文') + '·' + esc(v.dialect || '普通话') + '</span>' +
+          '<span class="voice-tag">' + esc(modeLabel) + '</span>' +
+        '</div>' +
+      '</div>' +
+    '</div>' +
+    '<div class="wave-row">' +
+      '<div class="wave-bars' + (ACTIVE_WAVE_ID === v.id ? ' playing' : '') + '" id="' + waveId + '">' + waves + '</div>' +
+      '<button class="btn mini primary" data-vaud="' + esc(v.id) + '" data-wave="#' + waveId + '" type="button">▶ 试听</button>' +
+      (v.sampleFile ? '<button class="btn mini" data-vsample="' + esc(v.sampleFile) + '" data-wave="#' + waveId + '" type="button">原声</button>' : '') +
+    '</div>' +
+    (v.failReason ? '<div class="fail-t" style="font-size:11.5px">失败原因：' + esc(v.failReason) + '</div>' : '') +
+    (compact
+      ? '<div class="voice-card-ops"><button class="btn mini ' + (isSel ? 'primary' : '') + '" data-wselvoice="' + esc(v.id) + '" type="button">' + (isSel ? '✓ 已选为主播音色' : '选定此音色') + '</button></div>'
+      : '<div class="voice-card-ops">' +
+          (v.status === '训练中' ? '<button class="btn mini" data-vquery="' + esc(v.id) + '">查训练进度</button>' : '') +
+          '<button class="btn mini" data-vedit="' + esc(v.id) + '">编辑</button>' +
+          '<button class="btn mini danger" data-vdel="' + esc(v.id) + '">删除</button>' +
+        '</div>') +
+  '</div>';
+}
+
+function voiceHTML() {
+  const list = DB.voiceClones || [];
+  const kw = SEARCH.toLowerCase();
+  const filtered = kw ? list.filter(r => JSON.stringify(r).toLowerCase().includes(kw)) : list;
+  const body = VOICE_VIEW_MODE === 'table'
+    ? '<div class="panel table-wrap"><table><thead><tr><th>音色名称</th><th>用途</th><th>性别</th><th>语言/方言</th><th>来源</th><th>状态</th><th>操作</th></tr></thead><tbody>' +
+      (filtered.map(r => '<tr><td><b>' + esc(r.name) + '</b></td><td>' + esc(r.role) + '</td><td>' + esc(r.gender) + '</td><td>' + esc((r.language || '') + ' / ' + (r.dialect || '')) + '</td><td>' + esc(r.engine) + '</td><td>' + badge(r.status) + '</td><td><button class="btn mini primary" data-vaud="' + esc(r.id) + '">▶ 试听</button> <button class="btn mini" data-vedit="' + esc(r.id) + '">编辑</button> <button class="btn mini danger" data-vdel="' + esc(r.id) + '">删除</button></td></tr>').join('') || '<tr><td colspan="7" class="empty">暂无音色</td></tr>') +
+      '</tbody></table></div>'
+    : '<div class="voice-grid">' + (filtered.map((v, i) => voiceCardHTML(v, i, '', false)).join('') || '<div class="panel box empty" style="grid-column:1/-1">暂无音色，点击「录制 5–15 秒声音复刻」立即打造专属主播声线</div>') + '</div>';
+
+  return '<div class="page-head"><h1>音色库与实时试听</h1><p>支持 5 秒录音 / 本地音频自动转码复刻、18+ 方言试听卡片与原声回放</p></div>' +
+    '<div class="toolbar">' +
+      '<input class="search" id="listSearch" placeholder="搜索音色名、方言、角色…" value="' + esc(SEARCH) + '">' +
+      '<button class="btn primary" id="vcRecordBtn">🎙️ 录制 5–15 秒复刻</button>' +
+      '<button class="btn" id="vcTestLinkBtn">⚡ 试听默认合成链路</button>' +
+      '<button class="btn" id="vcBuySlots">购买声音槽位</button>' +
+      '<button class="btn" id="vcToggleView">' + (VOICE_VIEW_MODE === 'cards' ? '切换表格视图' : '切换试听卡片') + '</button>' +
+    '</div>' +
+    '<div class="panel box" style="margin-bottom:16px">' +
+      '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">' +
+        '<span class="muted" style="white-space:nowrap">试听台词：</span>' +
+        '<input id="vcPreviewLine" style="flex:1;min-width:260px;padding:8px 11px;border:1px solid var(--line);border-radius:8px" value="' + esc(VOICE_PREVIEW_TEXT) + '">' +
+        '<button class="btn mini" id="vcStopPlay">⏹ 停止试听</button>' +
+      '</div>' +
+    '</div>' +
+    body;
+}
+
+function bindVoice() {
+  const s = $('#listSearch');
+  if (s) s.oninput = () => { SEARCH = s.value; const pos = s.selectionStart; render(); const ns = $('#listSearch'); if (ns) { ns.focus(); ns.setSelectionRange(pos, pos); } };
+  const pl = $('#vcPreviewLine');
+  if (pl) pl.onchange = () => { VOICE_PREVIEW_TEXT = pl.value; };
+  if ($('#vcStopPlay')) $('#vcStopPlay').onclick = stopVoiceAuditionUI;
+  if ($('#vcRecordBtn')) $('#vcRecordBtn').onclick = () => openQuickVoiceRecorder();
+  if ($('#vcTestLinkBtn')) $('#vcTestLinkBtn').onclick = () => playVoiceAudition('', $('#vcPreviewLine') ? $('#vcPreviewLine').value : VOICE_PREVIEW_TEXT, '');
+  if ($('#vcBuySlots')) $('#vcBuySlots').onclick = () => openAction(byId('voice'), byId('voice').actions[1]);
+  if ($('#vcToggleView')) $('#vcToggleView').onclick = () => { VOICE_VIEW_MODE = VOICE_VIEW_MODE === 'cards' ? 'table' : 'cards'; render(); };
+
+  document.querySelectorAll('[data-vaud]').forEach(b => b.onclick = () => {
+    const txt = ($('#vcPreviewLine') && $('#vcPreviewLine').value) || VOICE_PREVIEW_TEXT;
+    playVoiceAudition(b.dataset.vaud, txt, b.dataset.wave || '');
+  });
+  document.querySelectorAll('[data-vsample]').forEach(b => b.onclick = () => playVoiceSample(b.dataset.vsample, b.dataset.wave || ''));
+  document.querySelectorAll('[data-vquery]').forEach(b => b.onclick = async () => {
+    try { const r = await api('/api/action/queryVoice', 'POST', { id: b.dataset.vquery }); toast('当前状态：' + ((r && r.item && r.item.status) || '已更新')); await reload(); }
+    catch (e) { toast(e.message); }
+  });
+  document.querySelectorAll('[data-vedit]').forEach(b => b.onclick = () => {
+    const item = (DB.voiceClones || []).find(x => x.id === b.dataset.vedit);
+    if (!item) return;
+    openForm('编辑音色', byId('voice').fields, item, async v => { await api('/api/voiceClones/' + item.id, 'PUT', v); toast('已保存'); await reload(); });
+  });
+  document.querySelectorAll('[data-vdel]').forEach(b => b.onclick = async () => {
+    if (!confirm('确认删除该音色？')) return;
+    try { await api('/api/action/deleteVoice', 'POST', { id: b.dataset.vdel }); toast('已删除'); await reload(); }
+    catch (e) { toast(e.message); }
+  });
+}
+
+/* ---------------- 首页 · 三步极速开播向导 + 数据总览 ---------------- */
+let WIZ = {
+  step: 1,
+  voiceId: '',
+  productId: '',
+  productName: '',
+  sellingPoints: '',
+  price: '',
+  scene: '带货直播',
+  platform: '抖音',
+  audioMode: 0,
+  language: '中文',
+  dialect: '普通话',
+  streamText: '',
+  riskNotice: '',
+  shareUrl: '',
+  parsedRoom: null,
+  seatId: ''
+};
+
 function dashboardHTML() {
   const n = (k) => (DB[k] || []).length;
   const bal = (t) => (DB.ledgers || []).filter(x => x.type === t)
     .reduce((s, x) => s + (x.direction === '收入' ? 1 : -1) * Number(x.amount || 0), 0);
+  const voices = DB.voiceClones || [];
+  const prods = DB.products || [];
+  const seats = DB.liveSeats || [];
   const tasks = DB.liveTasks || [];
   const live = tasks.filter(t => t.status === '直播中');
+  if (!WIZ.voiceId && voices.length) WIZ.voiceId = voices[0].id;
+  if (!WIZ.seatId && seats.length) WIZ.seatId = seats[0].id;
+  if (!WIZ.productId && prods.length) WIZ.productId = prods[0].id;
+
+  const selVoice = voices.find(v => v.id === WIZ.voiceId);
+  const stepTabs = [
+    { num: 1, title: '① 选定 / 5秒复刻音色', sub: selVoice ? ('已选：' + selVoice.name) : '录 5–15 秒或选默认音色', done: !!selVoice },
+    { num: 2, title: '② 选商品生成分段话术', sub: WIZ.streamText ? ('已生成 ' + WIZ.streamText.length + ' 字话术') : '选商品与 8 种播报模式', done: !!WIZ.streamText.trim() },
+    { num: 3, title: '③ 接弹幕直连一键开播', sub: WIZ.parsedRoom ? (WIZ.parsedRoom.platformName + ' · ' + WIZ.parsedRoom.roomId) : '粘贴直播间链接直接启动', done: live.length > 0 }
+  ].map(s => '<div class="wiz-step' + (WIZ.step === s.num ? ' active' : (s.done ? ' done' : '')) + '" data-wstep="' + s.num + '">' +
+    '<div class="wiz-num">' + (s.done && WIZ.step !== s.num ? '✓' : s.num) + '</div>' +
+    '<div class="wiz-step-meta"><b>' + esc(s.title) + '</b><small>' + esc(s.sub) + '</small></div></div>').join('');
+
+  let stepBody = '';
+  if (WIZ.step === 1) {
+    const previewList = voices.slice(0, 4);
+    stepBody =
+      '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">' +
+        '<div><b>选择本次直播的主播音色</b> <span class="muted">点击卡片即可试听声线与方言效果</span></div>' +
+        '<div style="display:flex;gap:8px"><button class="btn primary mini" id="wizRecVoice" type="button">🎙️ 录制 5–15 秒声音复刻</button><button class="btn mini" data-go="voice" type="button">进入完整音色库</button></div>' +
+      '</div>' +
+      '<div class="voice-grid">' + (previewList.map((v, i) => voiceCardHTML(v, i, WIZ.voiceId, true)).join('') || '<div class="empty">暂无音色，点右上角「录制 5–15 秒声音复刻」立即新建</div>') + '</div>';
+  } else if (WIZ.step === 2) {
+    const prodOpts = '<option value="">— 手动填写商品卖点 —</option>' + prods.map(p => '<option value="' + esc(p.id) + '"' + (WIZ.productId === p.id ? ' selected' : '') + '>' + esc(p.name) + '（¥' + esc(p.price) + '）</option>').join('');
+    const modeOpts = [
+      [0,'0 · 关闭增强（按话术顺序循环）'], [1,'1 · 碎片化主辅音频混播'], [2,'2 · 助播接话模式'],
+      [3,'3 · 纯碎片随机连播'], [4,'4 · 全自由随机播'], [5,'5 · 一句一插播模式'], [6,'6 · 商品多段精讲'], [7,'7 · 二创去重混音']
+    ].map(m => '<option value="' + m[0] + '"' + (Number(WIZ.audioMode) === m[0] ? ' selected' : '') + '>' + esc(m[1]) + '</option>').join('');
+    const curProd = prods.find(p => p.id === WIZ.productId);
+    stepBody =
+      '<div class="form-grid">' +
+        '<div class="field"><label>关联商品素材（可选）</label><select id="wProdId">' + prodOpts + '</select></div>' +
+        '<div class="field"><label>主推商品名 / 直播主题</label><input id="wProdName" value="' + esc(WIZ.productName || (curProd ? curProd.name : '夏季冰丝防晒衣')) + '"></div>' +
+        '<div class="field"><label>核心卖点（用逗号分隔）</label><input id="wSell" value="' + esc(WIZ.sellingPoints || (curProd && curProd.sellingPoints ? curProd.sellingPoints.join('，') : 'UPF50+防晒，凉感透气，今天直降')) + '"></div>' +
+        '<div class="field"><label>直播间到手价</label><input id="wPrice" value="' + esc(WIZ.price || (curProd ? curProd.price : '79元')) + '"></div>' +
+        '<div class="field"><label>直播场景</label><select id="wScene"><option' + (WIZ.scene==='带货直播'?' selected':'') + '>带货直播</option><option' + (WIZ.scene==='团购直播'?' selected':'') + '>团购直播</option><option' + (WIZ.scene==='普通直播'?' selected':'') + '>普通直播</option><option' + (WIZ.scene==='私域引流'?' selected':'') + '>私域引流</option></select></div>' +
+        '<div class="field"><label>8 种播报模式</label><select id="wMode">' + modeOpts + '</select></div>' +
+        '<div class="field"><label>播报语种</label><select id="wLang">' + ['中文','英语','日语','韩语','泰语','越南语','马来语','印尼语','西班牙语'].map(l => '<option' + (WIZ.language===l?' selected':'') + '>' + l + '</option>').join('') + '</select></div>' +
+        '<div class="field"><label>方言音色</label><select id="wDial">' + ['普通话','广东','四川','河南','湖南','湖北','上海','闽南','山东'].map(d => '<option' + (WIZ.dialect===d?' selected':'') + '>' + d + '</option>').join('') + '</select></div>' +
+      '</div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px">' +
+        '<button class="btn primary" id="wGenScript" type="button">✨ 一键生成分段话术（含合规自检）</button>' +
+        '<button class="btn" id="wSampleScript" type="button">填入示范话术</button>' +
+      '</div>' +
+      (WIZ.riskNotice ? '<div class="tip" style="margin-top:8px">' + esc(WIZ.riskNotice) + '</div>' : '') +
+      '<div class="field full" style="margin-top:12px"><label>口播话术预览与微调（支持【开场】【循环】【逼单】自动分段）</label>' +
+      '<textarea id="wScriptText" style="min-height:140px">' + esc(WIZ.streamText) + '</textarea></div>';
+  } else {
+    const seatOpts = seats.map(s => '<option value="' + esc(s.id) + '"' + (WIZ.seatId === s.id ? ' selected' : '') + '>' + esc(s.name) + '（' + esc(s.status) + ' · 余 ' + (s.hours || 0) + 'h）</option>').join('');
+    stepBody =
+      '<div class="form-grid">' +
+        '<div class="field"><label>开播直播位</label><select id="wSeatId">' + (seatOpts || '<option value="">自动使用默认直播位</option>') + '</select></div>' +
+        '<div class="field"><label>目标平台</label><select id="wPlat">' + ['抖音','快手','视频号','淘宝直播','拼多多','京东','小红书','B站'].map(p => '<option' + (WIZ.platform===p?' selected':'') + '>' + p + '</option>').join('') + '</select></div>' +
+        '<div class="field full"><label>直播间分享链接 / 口令（选填，填后开播同时启动 13 平台实时弹幕直连）</label>' +
+          '<div style="display:flex;gap:8px"><input id="wShareUrl" style="flex:1" placeholder="例如：https://live.bilibili.com/21452505 或 抖音分享口令" value="' + esc(WIZ.shareUrl) + '">' +
+          '<button class="btn" id="wParseUrl" type="button">解析房间</button></div>' +
+          (WIZ.parsedRoom ? '<div class="tip ok-t" style="margin-top:6px">✅ 已识别：' + esc(WIZ.parsedRoom.platformName) + ' · 房间号 ' + esc(WIZ.parsedRoom.roomId) + '（推荐模式：' + esc(WIZ.parsedRoom.recommendedMode) + '）</div>' : '') +
+        '</div>' +
+      '</div>' +
+      '<div class="tip">确认后点击下方「🚀 一键创建任务并立即开播」，将自动进入一体式「云播控台」大屏，可在同屏查看麦克风实时电平、13 平台弹幕互动与独立播放器。</div>';
+  }
+
+  const wizardHtml =
+    '<div class="wizard-shell">' +
+      '<div class="wizard-head">' +
+        '<div><h2>⚡ 三步极速开播向导</h2><span class="muted">5秒备好音色 · AI 生成合规话术 · 13 平台弹幕直连一键开播</span></div>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-go="console">直接进云播控大屏 (' + live.length + ' 场直播中)</button></div>' +
+      '</div>' +
+      '<div class="wizard-steps">' + stepTabs + '</div>' +
+      '<div class="wiz-body">' + stepBody +
+        '<div class="wiz-foot">' +
+          '<div>' + (WIZ.step > 1 ? '<button class="btn" id="wPrev" type="button">← 上一步</button>' : '<span class="muted">支持 PC 一键播控 + 手机 H5 遥控 + VB-CABLE 虚拟声卡</span>') + '</div>' +
+          '<div style="display:flex;gap:8px">' +
+            (WIZ.step < 3
+              ? '<button class="btn primary" id="wNext" type="button">下一步 →</button>'
+              : '<button class="btn primary" id="wLaunch" type="button">🚀 创建任务并立即开播</button>') +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+
   const cards = [
     ['直播位', n('liveSeats'), '可用的开播席位'],
     ['直播中', live.length, '正在跑的任务'],
     ['直播时长', bal('直播时长').toFixed(1), '小时（余额）'],
-    ['音色库', n('voiceClones'), '主播 / 助播'],
-    ['话术', n('scripts'), '可复用的稿子'],
+    ['音色库', voices.length, '主播 / 助播'],
+    ['话术库', n('scripts'), '可复用的稿子'],
     ['播报记录', n('livePlayLogs'), '话术 / 报时 / 插话']
   ];
   const days = []; for (let i = 6; i >= 0; i--) { const d = new Date(Date.now() - i * 86400000); days.push(d.toISOString().slice(0, 10)); }
@@ -392,22 +896,134 @@ function dashboardHTML() {
   const bars = days.map((d, i) => '<div class="bar" style="height:' + Math.max(6, series[i] / max * 120) + 'px" title="' + d + '：' + series[i] + ' 条"><span>' + d.slice(5) + '</span></div>').join('');
   const recent = (DB.livePlayLogs || []).slice(0, 6).map(x =>
     '<tr><td>' + esc(cut(x.task || '', 18)) + '</td><td>' + badge(x.type) + '</td><td>' + esc(cut(x.text, 50)) + '</td></tr>').join('');
-  return '<div class="page-head"><h1>直播语音中控</h1><p>' + esc((DB.settings || {}).slogan || '一人控多场：话术、音色、报时、插话都在这里') + '</p></div>' +
+
+  return '<div class="page-head"><h1>极速开播工作台</h1><p>' + esc((DB.settings || {}).slogan || '一人控多场：音色复刻、话术生成、实时弹幕与云端播控全闭环') + '</p></div>' +
+    wizardHtml +
     '<div class="stats">' + cards.map(c => '<div class="stat"><span>' + c[0] + '</span><b>' + c[1] + '</b><small>' + c[2] + '</small></div>').join('') + '</div>' +
     '<div class="grid2"><div class="panel box"><h3>近 7 天播报量</h3><div class="bars">' + bars + '</div></div>' +
     '<div class="panel box"><h3>快捷入口</h3><div class="quick">' +
-    ['console', 'tasks', 'scripts', 'voice', 'cards', 'finance'].map(id => '<button data-go="' + id + '">' + esc(byId(id).name) + '</button>').join('') +
+    ['console', 'voice', 'scripts', 'tasks', 'clients', 'finance'].map(id => '<button data-go="' + id + '">' + esc(byId(id).name) + '</button>').join('') +
     '</div><h3 style="margin-top:24px">最近播报</h3><div class="table-wrap"><table><thead><tr><th>任务</th><th>类型</th><th>内容</th></tr></thead><tbody>' +
-    (recent || '<tr><td colspan="3" class="empty">还没有播报记录，先去「播控台」开一场</td></tr>') + '</tbody></table></div></div></div>';
+    (recent || '<tr><td colspan="3" class="empty">还没有播报记录，完成上方 3 步即可一键开播</td></tr>') + '</tbody></table></div></div></div>';
 }
+
 function bindDashboard() {
   document.querySelectorAll('[data-go]').forEach(b => b.onclick = () => navigate(b.dataset.go));
+  document.querySelectorAll('[data-wstep]').forEach(b => b.onclick = () => {
+    saveWizStepInputs();
+    WIZ.step = Number(b.dataset.wstep);
+    render();
+  });
+  function saveWizStepInputs() {
+    if ($('#wProdId')) WIZ.productId = $('#wProdId').value;
+    if ($('#wProdName')) WIZ.productName = $('#wProdName').value.trim();
+    if ($('#wSell')) WIZ.sellingPoints = $('#wSell').value.trim();
+    if ($('#wPrice')) WIZ.price = $('#wPrice').value.trim();
+    if ($('#wScene')) WIZ.scene = $('#wScene').value;
+    if ($('#wMode')) WIZ.audioMode = Number($('#wMode').value);
+    if ($('#wLang')) WIZ.language = $('#wLang').value;
+    if ($('#wDial')) WIZ.dialect = $('#wDial').value;
+    if ($('#wScriptText')) WIZ.streamText = $('#wScriptText').value;
+    if ($('#wSeatId')) WIZ.seatId = $('#wSeatId').value;
+    if ($('#wPlat')) WIZ.platform = $('#wPlat').value;
+    if ($('#wShareUrl')) WIZ.shareUrl = $('#wShareUrl').value.trim();
+  }
+
+  if ($('#wPrev')) $('#wPrev').onclick = () => { saveWizStepInputs(); WIZ.step = Math.max(1, WIZ.step - 1); render(); };
+  if ($('#wNext')) $('#wNext').onclick = () => { saveWizStepInputs(); WIZ.step = Math.min(3, WIZ.step + 1); render(); };
+  if ($('#wizRecVoice')) $('#wizRecVoice').onclick = () => openQuickVoiceRecorder((item) => { WIZ.voiceId = item.id; render(); });
+
+  document.querySelectorAll('[data-vaud]').forEach(b => b.onclick = () => playVoiceAudition(b.dataset.vaud, VOICE_PREVIEW_TEXT, b.dataset.wave || ''));
+  document.querySelectorAll('[data-vsample]').forEach(b => b.onclick = () => playVoiceSample(b.dataset.vsample, b.dataset.wave || ''));
+  document.querySelectorAll('[data-wselvoice]').forEach(b => b.onclick = () => { WIZ.voiceId = b.dataset.wselvoice; toast('已选定主播音色'); render(); });
+
+  if ($('#wProdId')) $('#wProdId').onchange = () => {
+    WIZ.productId = $('#wProdId').value;
+    const hit = (DB.products || []).find(x => x.id === WIZ.productId);
+    if (hit) {
+      WIZ.productName = hit.name;
+      WIZ.sellingPoints = (hit.sellingPoints || []).join('，');
+      WIZ.price = String(hit.price || '');
+    }
+    render();
+  };
+  if ($('#wSampleScript')) $('#wSampleScript').onclick = () => {
+    saveWizStepInputs();
+    const nm = WIZ.productName || '热销好物';
+    WIZ.streamText = '【开场】欢迎来到直播间，新朋友先点关注！今天重点介绍' + nm + '。\n【循环卖点】' + (WIZ.sellingPoints || '品质优选，实用百搭') + '，现在拍下享直播间专属价 ' + (WIZ.price || '优惠价') + '。\n【逼单】库存有限，需要的朋友直接看左下角链接下单！';
+    render();
+  };
+  if ($('#wGenScript')) $('#wGenScript').onclick = async () => {
+    saveWizStepInputs();
+    const btn = $('#wGenScript'); btn.disabled = true; btn.textContent = '生成中…';
+    try {
+      const r = await api('/api/action/generateScriptPro', 'POST', {
+        scene: WIZ.scene, platform: WIZ.platform,
+        productId: WIZ.productId || '',
+        product: WIZ.productName || '直播主推商品',
+        selling: WIZ.sellingPoints,
+        price: WIZ.price,
+      });
+      WIZ.streamText = r.content || '';
+      WIZ.riskNotice = r.notice || '';
+      toast('已生成结构化分段话术');
+      await reload();
+      WIZ.step = 2;
+      render();
+    } catch (e) { toast(e.message); btn.disabled = false; btn.textContent = '✨ 一键生成分段话术（含合规自检）'; }
+  };
+
+  if ($('#wParseUrl')) $('#wParseUrl').onclick = async () => {
+    saveWizStepInputs();
+    if (!WIZ.shareUrl) return toast('请先粘贴直播间链接或分享口令');
+    try {
+      const r = await api('/api/barrage/parse-url', 'POST', { url: WIZ.shareUrl, platform: WIZ.platform });
+      WIZ.parsedRoom = r;
+      if (r.platformName) toast('识别成功：' + r.platformName + ' / 房间 ' + r.roomId);
+      render();
+    } catch (e) { toast(e.message); }
+  };
+
+  if ($('#wLaunch')) $('#wLaunch').onclick = async () => {
+    saveWizStepInputs();
+    if (!WIZ.streamText.trim()) {
+      const nm = WIZ.productName || '默认商品';
+      WIZ.streamText = '【开场】欢迎大家来到直播间！今天主推' + nm + '。\n【循环卖点】' + (WIZ.sellingPoints || '性价比极高，直播间下单即发') + '。';
+    }
+    const btn = $('#wLaunch'); btn.disabled = true; btn.textContent = '正在开播…';
+    try {
+      const taskName = (WIZ.productName || '智能直播间') + ' · ' + new Date().toTimeString().slice(0, 5);
+      const saved = await api('/api/action/saveLiveTask', 'POST', {
+        name: taskName,
+        platform: WIZ.platform,
+        seatId: WIZ.seatId || '',
+        productId: WIZ.productId || '',
+        language: WIZ.language,
+        dialect: WIZ.dialect,
+        voice: { anchor: WIZ.voiceId || '', partners: [] },
+        audio: { mode: Number(WIZ.audioMode) || 0 },
+        streamText: WIZ.streamText,
+      });
+      const tid = saved.item.id;
+      await api('/api/action/startLiveTask', 'POST', { id: tid });
+      if (WIZ.shareUrl) {
+        await api('/api/barrage/start', 'POST', { taskId: tid, shareUrl: WIZ.shareUrl, mode: 'auto' }).catch(() => {});
+      }
+      LIVE_ID = tid;
+      toast('🎉 开播成功！已进入一体式云播控台');
+      await reload();
+      navigate('console');
+    } catch (e) {
+      toast(e.message);
+      btn.disabled = false;
+      btn.textContent = '🚀 创建任务并立即开播';
+    }
+  };
 }
 
-/* ---------------- 播控台 ---------------- */
+/* ---------------- 一体式云播控大屏（合并播控台 + 云播控 + 弹幕直连 + 麦克风电平） ---------------- */
 let LIVE_ID = '';
 
-/* ---------------- 云播控：WS 指令流实时面板 ---------------- */
 const HUB_STATUS_CN = {
   idle: '未接入', connecting: '连接中', live: '直播中', reconnecting: '重连中',
   failed: '链路异常', paused: '已暂停', ended: '已结束'
@@ -416,203 +1032,24 @@ const hubStatusCls = s => s === 'live' ? 'ok-t'
   : (s === 'reconnecting' || s === 'connecting' || s === 'paused') ? 'warn-t'
     : s === 'failed' ? 'fail-t' : '';
 
-function hubHTML() {
-  const tasks = DB.liveTasks || [];
-  const opts = tasks.map(t => '<option value="' + esc(t.id) + '">' + esc(t.name) + '</option>').join('');
-  return '<div class="page-head"><h1>云播控</h1><p>服务端决定「播什么」，播放器只负责出声。这里看实时指令流与多平台弹幕直连状态</p></div>' +
-    '<div class="toolbar"><button class="btn primary" id="hRefresh">刷新</button>' +
-    '<select id="hTask" style="min-width:250px">' + (opts || '<option value="">还没有开播任务</option>') + '</select>' +
-    '<button id="hPlayer">打开播放器</button><button id="hBarrage">弹幕直连采集</button><button id="hBullet">模拟一条弹幕</button>' +
-    '<button id="hPush">手动插播</button><button id="hSignCfg">网关签名配置</button></div>' +
-    '<div id="hubBody"><div class="panel box"><p class="muted">加载中…</p></div></div>';
-}
-
-function openBarrageConnectModal(taskId) {
-  if (!taskId) return toast('先建一个开播任务');
-  openModal('多平台实时弹幕直连采集（13 平台支持）',
-    '<div class="tip">支持直接粘贴抖音/B站/快手/视频号/淘宝/拼多多/京东/小红书手机分享口令或直播间链接。B站支持服务端原生 WSS 直连，抖音可配 SignWSS 网关或使用浏览器弹幕伴侣脚本。</div>' +
-    '<div class="f"><label>分享口令 / 直播间链接 / 房间号</label><input id="bcUrl" placeholder="例如：https://live.bilibili.com/21452505 或 抖音分享口令"></div>' +
-    '<div class="f"><label>采集模式</label><select id="bcMode"><option value="auto">自动识别（推荐）</option><option value="native-ws">B站原生二进制 WSS</option><option value="sign-wss">抖音 SignWSS 协议直连</option><option value="companion">13 平台浏览器伴侣脚本 / 本地桥接</option></select></div>' +
-    '<div id="bcResult" class="tip" style="display:none;margin-top:10px"></div>',
-    [
-      { label: '解析链接', run: async () => {
-        try {
-          const r = await api('/api/barrage/parse-url', 'POST', { url: $('#bcUrl').value.trim() });
-          const box = $('#bcResult'); box.style.display = 'block';
-          box.innerHTML = '已识别：<b>' + esc(r.platformName) + '</b> · 房间号 <code>' + esc(r.roomId) + '</code> · 推荐模式 <code>' + esc(r.recommendedMode) + '</code>';
-        } catch (e) { toast(e.message); }
-      }},
-      { label: '启动直连 / 生成伴侣脚本', cls: 'primary', run: async () => {
-        try {
-          const r = await api('/api/barrage/start', 'POST', {
-            taskId, shareUrl: $('#bcUrl').value.trim(), mode: $('#bcMode').value
-          });
-          const box = $('#bcResult'); box.style.display = 'block';
-          box.innerHTML = '<div>状态：<b>' + esc(r.status) + '</b>（模式 <code>' + esc(r.mode) + '</code>' + (r.lastError ? ' · ' + esc(r.lastError) : '') + '）</div>' +
-            '<div style="margin-top:8px"><a class="btn primary" href="' + esc(r.companionUrl) + '" target="_blank" rel="noopener">下载 Tampermonkey 伴侣脚本</a></div>' +
-            '<div style="margin-top:8px;font-size:11px">本地桥接命令：<code>' + esc(r.cliCommand || '') + '</code></div>';
-          toast('已启动弹幕采集通道');
-          loadHub();
-        } catch (e) { toast(e.message); }
-      }},
-      { label: '关闭', run: closeModal }
-    ]);
-}
-
-function bindHub() {
-  const rf = $('#hRefresh'); if (rf) rf.onclick = loadHub;
-  const sel = $('#hTask'); if (sel) sel.onchange = loadHub;
-  const pl = $('#hPlayer');
-  if (pl) pl.onclick = () => {
-    const id = sel && sel.value;
-    if (!id) return toast('先建一个开播任务');
-    window.open('/player.html?taskId=' + encodeURIComponent(id), '_blank', 'noopener');
-  };
-  const bg = $('#hBarrage');
-  if (bg) bg.onclick = () => openBarrageConnectModal(sel && sel.value);
-  const sc = $('#hSignCfg');
-  if (sc) sc.onclick = async () => {
-    let cur = {};
-    try { const cat = await api('/api/barrage/catalog'); cur = (cat && cat.config) || {}; } catch (e) {}
-    openForm('抖音 SignWSS 签名网关配置', [
-      F('barrageSignApiUrl', 'SignWSS 签名接口地址'),
-      F('barrageSignApiKey', '签名接口密钥（留空或******不改）', 'password'),
-      F('barrageAutoReply', '弹幕采集后自动 AI 语音回复', 'select', ['true', 'false'])
-    ], {
-      barrageSignApiUrl: cur.barrageSignApiUrl || '',
-      barrageSignApiKey: cur.barrageSignApiKey || '',
-      barrageAutoReply: cur.barrageAutoReply === false ? 'false' : 'true'
-    }, async v => {
-      try {
-        await api('/api/barrage/config', 'POST', {
-          barrageSignApiUrl: v.barrageSignApiUrl,
-          barrageSignApiKey: v.barrageSignApiKey,
-          barrageAutoReply: v.barrageAutoReply !== 'false'
-        });
-        toast('弹幕签名配置已保存');
-        loadHub();
-      } catch (e) { toast(e.message); }
-    });
-  };
-  const bl = $('#hBullet');
-  if (bl) bl.onclick = () => {
-    const id = sel && sel.value;
-    if (!id) return toast('先选一个任务');
-    openForm('模拟直播间事件', [
-      F('kind', '事件类型', 'select', ['welcome', 'follow', 'thumb', 'reply', 'clock']),
-      F('nickname', '昵称'), F('content', '弹幕内容'), F('genMs', '生成耗时(ms)', 'number')
-    ], { kind: 'reply', nickname: '小美', content: '这个多少钱？', genMs: 0 }, async v => {
-      try {
-        const r = await api('/api/live/bullet', 'POST', Object.assign({ taskId: id }, v));
-        toast((r && r.reason) || '已上报'); loadHub();
-      } catch (e) { toast(e.message); }
-    });
-  };
-  const ps = $('#hPush');
-  if (ps) ps.onclick = () => {
-    const id = sel && sel.value;
-    if (!id) return toast('先选一个任务');
-    openForm('手动插播', [F('text', '播报内容', 'textarea', [], true)], {}, async v => {
-      try { await api('/api/live/hub', 'POST', { taskId: id, op: 'push', text: v.text }); toast('已插播'); loadHub(); }
-      catch (e) { toast(e.message); }
-    });
-  };
-  loadHub();
-}
-
-async function loadHub() {
-  const box = $('#hubBody'); if (!box) return;
-  let proto, sess, bStatus, bCat;
-  const selId = ($('#hTask') && $('#hTask').value) || '';
-  try {
-    const ab = await Promise.all([
-      api('/api/live/protocol'),
-      api('/api/live/sessions'),
-      api('/api/barrage/status?taskId=' + encodeURIComponent(selId)).catch(() => ({ collectors: [] })),
-      api('/api/barrage/catalog').catch(() => ({ platforms: [], config: {} }))
-    ]);
-    proto = ab[0]; sess = ab[1]; bStatus = ab[2] || {}; bCat = ab[3] || {};
-  } catch (e) { box.innerHTML = '<div class="panel box"><p class="muted">加载失败：' + esc(e.message) + '</p></div>'; return; }
-  const st = proto.hub || {}, P = proto.protocol || {}, I = proto.interaction || {}, T = proto.tts || {};
-  const kindRows = Object.keys(I.kindNames || {}).map(k =>
-    '<tr><td>' + esc(I.kindNames[k]) + '</td><td><code>' + esc(k) + '</code></td><td>' +
-    ((I.defaults && I.defaults.minIntervalMs && I.defaults.minIntervalMs[k]) || 0) + ' ms</td><td>' +
-    ((I.defaults && I.defaults.maxPerMinute && I.defaults.maxPerMinute[k]) || 0) + ' 次/分</td></tr>').join('');
-  const collectors = bStatus.collectors || [];
-  const barrageRows = collectors.map(c =>
-    '<tr><td><b>' + esc(c.platformName || c.platform) + '</b><div class="muted" style="font-size:11px">房间 ' + esc(c.roomId || '伴侣采集') + '</div></td>' +
-    '<td><code>' + esc(c.mode) + '</code></td>' +
-    '<td>' + badge(c.status) + (c.lastError ? '<div class="fail-t" style="font-size:11px">' + esc(cut(c.lastError, 40)) + '</div>' : '') + '</td>' +
-    '<td>' + (c.stats ? c.stats.total : 0) + '（问答 ' + (c.stats ? c.stats.reply : 0) + ' · 礼物 ' + (c.stats ? c.stats.gift : 0) + '）</td>' +
-    '<td><button data-bstop="' + esc(c.taskId) + '">停止采集</button></td></tr>').join('');
-  const rows = (sess.sessions || []).map(s =>
-    '<tr><td><b>' + esc(s.name) + '</b><div class="muted" style="font-size:11px">' + esc(s.taskId) + '</div></td>' +
-    '<td class="' + hubStatusCls(s.status) + '">' + esc(HUB_STATUS_CN[s.status] || s.status) + '</td>' +
-    '<td>' + s.players + '</td><td>' + esc(s.mode) + '</td><td>#' + s.seq + ' / ' + s.lastPlayedSeq + '</td>' +
-    '<td>' + s.stats.played + '</td><td>' + s.stats.bullets + '</td><td>' + s.stats.errors + '</td>' +
-    '<td>' + esc(s.current ? cut(s.current.text, 36) : '—') + '</td>' +
-    '<td><button data-hubact="player" data-id="' + esc(s.taskId) + '">播放器</button> ' +
-    '<button data-hubact="pause" data-id="' + esc(s.taskId) + '">暂停</button> ' +
-    '<button data-hubact="resume" data-id="' + esc(s.taskId) + '">恢复</button> ' +
-    '<button data-hubact="close" data-id="' + esc(s.taskId) + '">关播</button></td></tr>').join('');
-  box.innerHTML =
-    '<div class="grid2"><div class="panel box"><h3>链路总览</h3>' +
-      '<div class="kv"><span>在线会话</span><b>' + st.sessions + '</b></div>' +
-      '<div class="kv"><span>接入播放器</span><b>' + st.players + '</b></div>' +
-      '<div class="kv"><span>已下发 / 已播完</span><b>' + st.pushed + ' / ' + st.played + '</b></div>' +
-      '<div class="kv"><span>弹幕 / 错误</span><b>' + st.bullets + ' / ' + st.errors + '</b></div>' +
-      '<div class="tip" style="margin-top:10px">WS 地址：<code>' + esc(P.wsPath || '/ws/live') + '</code> · 服务端指令 ' +
-        Object.keys(P.serverToClient || {}).length + ' 类 / 播放器指令 ' + Object.keys(P.clientToServer || {}).length +
-        ' 类 · 心跳 ' + ((P.timing && P.timing.HEARTBEAT_MS) || 20000) + ' ms</div>' +
-    '</div><div class="panel box"><h3>音频与互动能力</h3>' +
-      '<div class="kv"><span>TTS</span><b>' + (T.configured ? '已配置 · ' + esc(T.provider || '') + (T.model ? ' (' + esc(T.model) + ')' : '') : '未配置（纯文本降级）') + '</b></div>' +
-      '<div class="kv"><span>AI 实时改写 / 翻译</span><b>' + (proto.aiConfigured ? '已接入 · 实时改写 + 10 语种翻译' : '本地模板兜底（未配 AI Key）') + '</b></div>' +
-      '<div class="kv"><span>智能缓存 / 计费字符</span><b>命中 ' + (st.ttsCacheHits || 0) + ' 次 · 计费 ' + (st.ttsBillableChars || 0) + ' 字符 · AI改写 ' + (st.aiRewrites || 0) + ' 次</b></div>' +
-      '<div class="kv"><span>碎音频处理</span><b>' + (proto.hasFfmpeg ? '已检出 ffmpeg（全格式转码）' : '零依赖 WAV + 浏览器自动转码') + '</b></div>' +
-      '<div class="kv"><span>占位符</span><b>' + esc((I.placeholders || []).join(' ')) + '</b></div>' +
-      '<div class="tip" style="margin-top:10px">' + esc(T.hint || '填 ttsProvider + ttsApiKey 后，播报会从文字稿变成真实音频。') + '</div>' +
-      '<div class="quick" style="margin-top:12px"><button id="hProto">查看完整协议</button></div>' +
-    '</div></div>' +
-    '<div class="panel box" style="margin-top:16px"><h3>多平台实时弹幕直连采集（已支持 ' + ((bCat.platforms || []).length || 13) + ' 个直播平台）</h3>' +
-      '<div class="tip">SignWSS 网关：<b>' + ((bCat.config && bCat.config.signConfigured) ? '已配置' : '未配置（可用 B站原生直连 或 13平台浏览器伴侣脚本）') + '</b>' +
-      (bStatus.companionUrl ? ' · <a href="' + esc(bStatus.companionUrl) + '" target="_blank" rel="noopener">下载当前任务 Tampermonkey 伴侣脚本</a>' : '') + '</div>' +
-      '<div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>平台 / 房间</th><th>采集模式</th><th>通道状态</th><th>已采弹幕</th><th>操作</th></tr></thead><tbody>' +
-      (barrageRows || '<tr><td colspan="5" class="empty">还没有启动弹幕直连，点击顶部「弹幕直连采集」粘贴直播间链接即可开始</td></tr>') +
-      '</tbody></table></div></div>' +
-    '<div class="panel box" style="margin-top:16px"><h3>五类互动语与节流</h3>' +
-      '<div class="table-wrap"><table><thead><tr><th>类型</th><th>kind</th><th>最小间隔</th><th>每分钟上限</th></tr></thead><tbody>' + kindRows + '</tbody></table></div></div>' +
-    '<div class="panel box" style="margin-top:16px"><h3>实时会话</h3>' +
-      '<div class="table-wrap"><table><thead><tr><th>任务</th><th>状态</th><th>播放器</th><th>模式</th><th>seq</th><th>已播</th><th>弹幕</th><th>错误</th><th>当前播报</th><th>操作</th></tr></thead><tbody>' +
-      (rows || '<tr><td colspan="10" class="empty">还没有播放器接入。到「播控台」点「打开云播放器」，或直接访问 /player.html?taskId=…</td></tr>') +
-      '</tbody></table></div></div>';
-
-  document.querySelectorAll('[data-bstop]').forEach(b => b.onclick = async () => {
-    try { await api('/api/barrage/stop', 'POST', { taskId: b.dataset.bstop }); toast('已停止弹幕采集'); loadHub(); }
-    catch (e) { toast(e.message); }
-  });
-  document.querySelectorAll('[data-hubact]').forEach(b => b.onclick = async () => {
-    const op = b.dataset.hubact, id = b.dataset.id;
-    if (op === 'player') { window.open('/player.html?taskId=' + encodeURIComponent(id), '_blank', 'noopener'); return; }
-    try { const r = await api('/api/live/hub', 'POST', { taskId: id, op: op }); toast((r && r.reason) || '已执行'); loadHub(); }
-    catch (e) { toast(e.message); }
-  });
-  const pb = $('#hProto');
-  if (pb) pb.onclick = () => openModal('WS 指令流协议',
-    '<div class="tip">连接后第一帧发 <code>ready</code>（token + taskId）。服务端是唯一大脑，播放器只上报进度与事件。</div>' +
-    '<pre style="white-space:pre-wrap;font-size:12px;background:#f7f9fd;padding:12px;border-radius:8px">' + esc(JSON.stringify(P, null, 2)) + '</pre>',
-    [{ label: '关闭', cls: 'primary', run: closeModal }]);
-}
-
 function consoleHTML() {
   const tasks = DB.liveTasks || [];
   if (tasks.length && !tasks.some(t => t.id === LIVE_ID)) LIVE_ID = tasks[0].id;
   const opts = tasks.map(t => '<option value="' + esc(t.id) + '"' + (t.id === LIVE_ID ? ' selected' : '') + '>' + esc(t.name) + '（' + esc(t.status) + '）</option>').join('');
-  return '<div class="page-head"><h1>播控台</h1><p>开播、暂停、下一句、整点报时与冷场插话，都在这一屏</p></div>' +
-    '<div class="toolbar"><select id="cTask" style="min-width:260px">' + (opts || '<option value="">还没有开播任务</option>') + '</select>' +
-    '<button class="btn primary" id="cStart">开播</button><button id="cPause">暂停</button><button id="cResume">恢复</button>' +
-    '<button id="cNext">下一句</button><button id="cSkip">跳过</button><button class="btn danger" id="cStop">关播</button>' +
-    '<button id="cNew">新建任务</button><button id="cPlayer">打开云播放器</button></div>' +
-    '<div id="consoleBody"><div class="panel box"><p class="muted">选择任务后加载播控状态</p></div></div>';
+  return '<div class="page-head"><h1>一体式云播控大屏</h1><p>左看提词与声线、中看 13 平台弹幕直连与插播、右看麦克风实时电平与多播放器 WS 状态</p></div>' +
+    '<div class="toolbar">' +
+      '<select id="cTask" style="min-width:240px">' + (opts || '<option value="">还没有开播任务</option>') + '</select>' +
+      '<button class="btn primary" id="cStart">▶ 开播</button>' +
+      '<button class="btn" id="cPause">⏸ 暂停</button>' +
+      '<button class="btn" id="cResume">▶ 恢复</button>' +
+      '<button class="btn" id="cNext">⏭ 下一句</button>' +
+      '<button class="btn" id="cSkip">跳过</button>' +
+      '<button class="btn danger" id="cStop">⏹ 关播</button>' +
+      '<button class="btn" id="cNew">+ 新建任务</button>' +
+      '<button class="btn primary" id="cPlayer">🎧 打开独立云播放器</button>' +
+      '<button class="btn" id="cRefresh">🔄 刷新</button>' +
+    '</div>' +
+    '<div id="consoleBody"><div class="panel box"><p class="muted">加载中…</p></div></div>';
 }
 
 function bindConsole() {
@@ -636,9 +1073,9 @@ function bindConsole() {
   act('#cStop', 'stopLiveTask');
   act('#cNext', 'gotoSegment', { mode: 'next' });
   act('#cSkip', 'gotoSegment', { mode: 'skip' });
-  const nb = $('#cNew'); if (nb) nb.onclick = newTaskForm;
-  const pl = $('#cPlayer');
-  if (pl) pl.onclick = () => {
+  if ($('#cRefresh')) $('#cRefresh').onclick = loadConsole;
+  if ($('#cNew')) $('#cNew').onclick = newTaskForm;
+  if ($('#cPlayer')) $('#cPlayer').onclick = () => {
     if (!LIVE_ID) return toast('先建一个开播任务');
     window.open('/player.html?taskId=' + encodeURIComponent(LIVE_ID), '_blank', 'noopener');
   };
@@ -648,38 +1085,136 @@ function bindConsole() {
 async function loadConsole() {
   const box = $('#consoleBody');
   if (!box) return;
-  if (!LIVE_ID) { box.innerHTML = '<div class="panel box"><p class="muted">还没有开播任务，点「新建任务」建一个。</p></div>'; return; }
-  let d;
-  try { d = await api('/api/action/taskState', 'POST', { id: LIVE_ID }); }
-  catch (e) { box.innerHTML = '<div class="panel box"><p class="muted">加载失败：' + esc(e.message) + '</p></div>'; return; }
+  if (!LIVE_ID) {
+    box.innerHTML = '<div class="panel box"><p class="muted">还没有开播任务，点击顶部「+ 新建任务」或回到「极速开播向导」一键创建。</p></div>';
+    return;
+  }
+
+  let d, proto, sess, bStatus, bCat;
+  try {
+    const res = await Promise.all([
+      api('/api/action/taskState', 'POST', { id: LIVE_ID }),
+      api('/api/live/protocol').catch(() => ({})),
+      api('/api/live/sessions').catch(() => ({ sessions: [] })),
+      api('/api/barrage/status?taskId=' + encodeURIComponent(LIVE_ID)).catch(() => ({ collectors: [] })),
+      api('/api/barrage/catalog').catch(() => ({ platforms: [], config: {} }))
+    ]);
+    d = res[0]; proto = res[1] || {}; sess = res[2] || {}; bStatus = res[3] || {}; bCat = res[4] || {};
+  } catch (e) {
+    box.innerHTML = '<div class="panel box"><p class="muted">加载失败：' + esc(e.message) + '</p></div>';
+    return;
+  }
+
   const v = d.view, t = d.item || {};
+  const st = proto.hub || {}, P = proto.protocol || {}, T = proto.tts || {};
+  const tt = t.tellTime || {};
+  const voiceName = (id) => { const x = (DB.voiceClones || []).find(y => y.id === id); return x ? x.name : (id || '未指定'); };
   const segs = (v.segments || []).map(s =>
     '<div class="seg' + (s.index === v.cursor ? ' seg-on' : '') + '" data-seg="' + s.index + '">' +
       '<b>' + (s.index + 1) + '. ' + esc(s.name) + '</b>' +
       '<span>' + s.durSec + 's · ' + s.chars + ' 字' + (s.loop ? ' · 循环' : '') + '</span></div>').join('');
-  const voiceName = (id) => { const x = (DB.voiceClones || []).find(y => y.id === id); return x ? x.name : (id || '未指定'); };
-  const logs = (d.logs || []).map(x => '<tr><td>' + badge(x.type) + '</td><td>' + esc(cut(x.text, 60)) + '</td><td>' + esc(String(x.createdAt || '').slice(11, 19)) + '</td></tr>').join('');
-  const tt = t.tellTime || {};
+  const logs = (d.logs || []).slice(0, 12).map(x =>
+    '<tr><td>' + badge(x.type) + '</td><td>' + esc(cut(x.text, 44)) + '</td><td class="mono">' + esc(String(x.createdAt || '').slice(11, 19)) + '</td></tr>').join('');
+
+  const collectors = bStatus.collectors || [];
+  const activeCol = bStatus.active || collectors[0] || null;
+  const sessRows = (sess.sessions || []).map(s =>
+    '<tr><td><b>' + esc(cut(s.name, 14)) + '</b><div class="muted" style="font-size:11px">' + s.players + ' 播放器 · #' + s.seq + '</div></td>' +
+    '<td class="' + hubStatusCls(s.status) + '">' + esc(HUB_STATUS_CN[s.status] || s.status) + '</td>' +
+    '<td>' + s.stats.played + ' / ' + s.stats.bullets + '</td>' +
+    '<td><button class="btn mini" data-hubact="pause" data-id="' + esc(s.taskId) + '">暂停</button> ' +
+    '<button class="btn mini" data-hubact="resume" data-id="' + esc(s.taskId) + '">恢复</button></td></tr>').join('');
+
   box.innerHTML =
-    '<div class="grid2"><div class="panel box"><h3>正在播</h3>' +
-      '<div class="live-now"><div class="live-badge ' + (v.status === '直播中' ? 'on' : '') + '">' + esc(v.status) + '</div>' +
-      '<div class="live-seg-name">' + esc(v.segName || '—') + '</div></div>' +
-      '<div class="bar-track"><i style="width:' + v.segProgress + '%"></i></div>' +
-      '<div class="muted" style="margin-top:8px">本段还剩 ' + v.remainSec + ' 秒 · 已播 ' + Math.floor(v.elapsedSec / 60) + ' 分 ' + (v.elapsedSec % 60) + ' 秒 / 全长 ' + Math.floor(v.totalSec / 60) + ' 分</div>' +
-      '<div class="result" style="margin-top:12px">' + esc(v.segText || '（没有内容）') + '</div>' +
-      '<div class="muted" style="margin-top:12px">当前音色：' + esc(v.voice.role) + ' · ' + esc(voiceName(v.voice.voiceId)) + (v.voice.nextSwitchInMs && t.voice && t.voice.partners && t.voice.partners.length ? '（' + Math.ceil(v.voice.nextSwitchInMs / 60000) + ' 分钟后轮换）' : '') + '</div>' +
-    '</div>' +
-    '<div class="panel box"><h3>播控参数</h3>' +
-      '<div class="kv"><span>下次报时</span><b>' + esc(v.nextTellText || '已关闭') + '</b></div>' +
-      '<div class="kv"><span>报时方式</span><b>' + esc(tt.style || '完整') + (Number(tt.intervalMinutes) ? ' · 每 ' + tt.intervalMinutes + ' 分钟' : '') + '</b></div>' +
-      '<div class="kv"><span>免打扰</span><b>' + esc((tt.quietStart || '23:00') + ' – ' + (tt.quietEnd || '08:00')) + '</b></div>' +
-      '<div class="kv"><span>冷场插话</span><b>' + (t.insert && t.insert.enabled ? '开启 · ' + (t.insert.idleSeconds || 90) + ' 秒无互动触发' : '关闭') + '</b></div>' +
-      '<div class="kv"><span>平台</span><b>' + esc(t.platform || '') + ' · ' + esc(t.language || '') + (t.dialect && t.dialect !== '普通话' ? ' / ' + esc(t.dialect) : '') + '</b></div>' +
-      '<div class="quick" style="margin-top:12px"><button id="cPreview">预览一条报时</button><button id="cEdit">改播控参数</button></div>' +
-    '</div></div>' +
-    '<div class="grid2" style="margin-top:16px"><div class="panel box"><h3>话术分段（点一下直接切）</h3><div class="segs">' + (segs || '<p class="muted">没有分段</p>') + '</div></div>' +
-    '<div class="panel box"><h3>本场播报</h3><div class="table-wrap"><table><thead><tr><th>类型</th><th>内容</th><th>时间</th></tr></thead><tbody>' +
-    (logs || '<tr><td colspan="3" class="empty">还没有播报</td></tr>') + '</tbody></table></div></div></div>';
+    '<div class="cockpit-grid">' +
+      /* 左栏：提词高对比播放器 + 话术段落 + 播控参数 */
+      '<div>' +
+        '<div class="teleprompter-card">' +
+          '<h3><span>🎙️ 正在口播 · ' + esc(v.segName || '准备就绪') + '</span>' +
+          '<span class="tp-live-pill' + (v.status === '直播中' ? ' on' : '') + '"><i></i>' + esc(v.status) + '</span></h3>' +
+          '<div class="bar-track" style="background:rgba(255,255,255,.14)"><i style="width:' + v.segProgress + '%"></i></div>' +
+          '<div class="tp-line">' + esc(v.segText || '（当前段没有文本内容）') + '</div>' +
+          '<div class="tp-meta">' +
+            '<span>剩余 ' + v.remainSec + 's · 已播 ' + Math.floor(v.elapsedSec / 60) + '分' + (v.elapsedSec % 60) + '秒</span>' +
+            '<span>音色：' + esc(v.voice.role) + ' · ' + esc(voiceName(v.voice.voiceId)) + '</span>' +
+          '</div>' +
+        '</div>' +
+        '<div class="panel box" style="margin-top:16px">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">' +
+            '<h3 style="margin:0">话术分段（点击即切）</h3>' +
+            '<div style="display:flex;gap:6px"><button class="btn mini" id="cPreview">报时预览</button><button class="btn mini" id="cEdit">改参数</button></div>' +
+          '</div>' +
+          '<div class="segs">' + (segs || '<p class="muted">没有分段</p>') + '</div>' +
+          '<div class="tip" style="margin-top:10px">平台：<b>' + esc(t.platform || '') + '</b> · ' + esc(t.language || '中文') + (t.dialect && t.dialect !== '普通话' ? '/' + esc(t.dialect) : '') + ' · 下次报时：' + esc(v.nextTellText || '关闭') + '</div>' +
+        '</div>' +
+      '</div>' +
+
+      /* 中栏：13平台弹幕直连 + 紧急插播 + 播报流水 */
+      '<div>' +
+        '<div class="panel box">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px">' +
+            '<h3 style="margin:0">📡 13 平台实时弹幕直连</h3>' +
+            '<button class="btn mini" id="cSignCfg">SignWSS 网关</button>' +
+          '</div>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+            '<input id="cBarUrl" style="flex:1;min-width:160px;padding:7px 10px;border:1px solid var(--line);border-radius:8px" placeholder="粘贴抖音/B站/快手/视频号链接或口令" value="' + esc((activeCol && activeCol.shareUrl) || t.liveUrl || '') + '">' +
+            '<button class="btn primary mini" id="cBarStart">启动直连</button>' +
+            (activeCol && activeCol.status !== 'stopped' ? '<button class="btn danger mini" id="cBarStop">停止</button>' : '') +
+          '</div>' +
+          '<div class="tip" style="margin-top:8px">' +
+            (activeCol
+              ? ('通道：<b>' + esc(activeCol.platformName || activeCol.platform) + '</b> (' + esc(activeCol.mode) + ') · ' + badge(activeCol.status) + ' · 已采 <b>' + ((activeCol.stats && activeCol.stats.total) || 0) + '</b> 条（问答 ' + ((activeCol.stats && activeCol.stats.reply) || 0) + ' / 礼物 ' + ((activeCol.stats && activeCol.stats.gift) || 0) + '）')
+              : '未启动直连 · SignWSS：' + ((bCat.config && bCat.config.signConfigured) ? '已配' : '未配（可用 B站直连 或 伴侣脚本）')) +
+            (bStatus.companionUrl ? ' · <a href="' + esc(bStatus.companionUrl) + '" target="_blank" rel="noopener">下载伴侣脚本</a>' : '') +
+          '</div>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">' +
+            '<button class="btn mini" id="cSimBullet">模拟弹幕互动</button>' +
+            '<button class="btn mini" id="cBarMore">更多采集模式 / CLI</button>' +
+          '</div>' +
+        '</div>' +
+
+        '<div class="panel box" style="margin-top:16px">' +
+          '<h3>📢 紧急手动插播（下句优先插话）</h3>' +
+          '<div style="display:flex;gap:8px">' +
+            '<input id="cPushInput" style="flex:1;padding:8px 10px;border:1px solid var(--line);border-radius:8px" placeholder="输入插播内容，如：1号链接库存补了20单！">' +
+            '<button class="btn primary" id="cPushSend">立即插播</button>' +
+          '</div>' +
+          '<label style="display:inline-flex;align-items:center;gap:6px;margin-top:8px;font-size:12px;color:var(--sub)"><input type="checkbox" id="cPushTrans"> 按当前任务语种自动翻译后插播</label>' +
+        '</div>' +
+
+        '<div class="panel box" style="margin-top:16px">' +
+          '<h3>本场播报实时流水</h3>' +
+          '<div class="table-wrap"><table style="min-width:0"><thead><tr><th>类型</th><th>内容</th><th>时间</th></tr></thead><tbody>' +
+          (logs || '<tr><td colspan="3" class="empty">还没有播报记录</td></tr>') + '</tbody></table></div>' +
+        '</div>' +
+      '</div>' +
+
+      /* 右栏：麦克风实时电平 + 在线 WS 播放器链路 */
+      '<div>' +
+        '<div class="panel box">' +
+          '<h3 style="margin-bottom:10px">声学安全监看（真人避让）</h3>' +
+          renderVuBoxHtml('cockpit') +
+          '<div class="tip" style="margin-top:8px">打开麦克风监听即可看到实时绿色电平跳动；超过黄线阈值时自动压低云端/本地 AI 声音。</div>' +
+        '</div>' +
+
+        '<div class="panel box" style="margin-top:16px">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">' +
+            '<h3 style="margin:0">WS 云播控链路 & 能力</h3>' +
+            '<button class="btn mini" id="hProto">协议明细</button>' +
+          '</div>' +
+          '<div class="kv"><span>在线会话 / 播放器</span><b>' + (st.sessions || 0) + ' / ' + (st.players || 0) + '</b></div>' +
+          '<div class="kv"><span>已下发 / 已播完</span><b>' + (st.pushed || 0) + ' / ' + (st.played || 0) + '</b></div>' +
+          '<div class="kv"><span>TTS 音频引擎</span><b>' + (T.configured ? esc(T.provider || '已配置') : '文本兜底（未配 Key）') + '</b></div>' +
+          '<div class="kv"><span>智能缓存 / 计费字符</span><b>命中 ' + (st.ttsCacheHits || 0) + ' · ' + (st.ttsBillableChars || 0) + ' 字符</b></div>' +
+          '<div class="kv"><span>AI 实时改写 / 翻译</span><b>' + (proto.aiConfigured ? '已接入（' + (st.aiRewrites || 0) + '次）' : '本地模板兜底') + '</b></div>' +
+          '<div class="table-wrap" style="margin-top:12px"><table style="min-width:0"><thead><tr><th>会话</th><th>状态</th><th>已播/弹幕</th><th>控播</th></tr></thead><tbody>' +
+          (sessRows || '<tr><td colspan="4" class="empty">点击顶部「打开独立云播放器」接入 WS 流</td></tr>') +
+          '</tbody></table></div>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+
+  bindVuMeter('cockpit');
 
   document.querySelectorAll('[data-seg]').forEach(el => el.onclick = async () => {
     try {
@@ -687,6 +1222,68 @@ async function loadConsole() {
       toast(r.msg || '已切换'); await reload(); loadConsole();
     } catch (e) { toast(e.message); }
   });
+  document.querySelectorAll('[data-hubact]').forEach(b => b.onclick = async () => {
+    try { const r = await api('/api/live/hub', 'POST', { taskId: b.dataset.id, op: b.dataset.hubact }); toast((r && r.reason) || '已执行'); loadConsole(); }
+    catch (e) { toast(e.message); }
+  });
+
+  if ($('#cBarStart')) $('#cBarStart').onclick = async () => {
+    const shareUrl = ($('#cBarUrl') && $('#cBarUrl').value.trim()) || '';
+    try {
+      const r = await api('/api/barrage/start', 'POST', { taskId: LIVE_ID, shareUrl, mode: 'auto' });
+      toast('直连通道已启动：' + (r.platformName || r.platform) + ' (' + r.mode + ')');
+      loadConsole();
+    } catch (e) { toast(e.message); }
+  };
+  if ($('#cBarStop')) $('#cBarStop').onclick = async () => {
+    try { await api('/api/barrage/stop', 'POST', { taskId: LIVE_ID }); toast('已停止弹幕采集'); loadConsole(); }
+    catch (e) { toast(e.message); }
+  };
+  if ($('#cBarMore')) $('#cBarMore').onclick = () => openBarrageConnectModal(LIVE_ID);
+  if ($('#cSignCfg')) $('#cSignCfg').onclick = async () => {
+    let cur = {};
+    try { const cat = await api('/api/barrage/catalog'); cur = (cat && cat.config) || {}; } catch (e) {}
+    openForm('抖音 SignWSS 签名网关配置', [
+      F('barrageSignApiUrl', 'SignWSS 签名接口地址'),
+      F('barrageSignApiKey', '签名接口密钥（留空或******不改）', 'password'),
+      F('barrageAutoReply', '弹幕采集后自动 AI 语音回复', 'select', ['true', 'false'])
+    ], {
+      barrageSignApiUrl: cur.barrageSignApiUrl || '',
+      barrageSignApiKey: cur.barrageSignApiKey || '',
+      barrageAutoReply: cur.barrageAutoReply === false ? 'false' : 'true'
+    }, async v => {
+      await api('/api/barrage/config', 'POST', {
+        barrageSignApiUrl: v.barrageSignApiUrl,
+        barrageSignApiKey: v.barrageSignApiKey,
+        barrageAutoReply: v.barrageAutoReply !== 'false'
+      });
+      toast('弹幕签名配置已保存');
+      loadConsole();
+    });
+  };
+  if ($('#cSimBullet')) $('#cSimBullet').onclick = () => openForm('模拟直播间事件', [
+    F('kind', '事件类型', 'select', ['welcome', 'follow', 'thumb', 'reply', 'clock']),
+    F('nickname', '昵称'), F('content', '弹幕内容'), F('genMs', '生成耗时(ms)', 'number')
+  ], { kind: 'reply', nickname: '小美', content: '这个多少钱？', genMs: 0 }, async v => {
+    const r = await api('/api/live/bullet', 'POST', Object.assign({ taskId: LIVE_ID }, v));
+    toast((r && r.reason) || '已上报'); loadConsole();
+  });
+  if ($('#cPushSend')) $('#cPushSend').onclick = async () => {
+    const text = ($('#cPushInput') && $('#cPushInput').value.trim()) || '';
+    if (!text) return toast('请输入插播内容');
+    try {
+      await api('/api/live/hub', 'POST', { taskId: LIVE_ID, op: 'push', text, translate: !!($('#cPushTrans') && $('#cPushTrans').checked) });
+      $('#cPushInput').value = '';
+      toast('已加入最高优先级插播队列');
+      loadConsole();
+    } catch (e) { toast(e.message); }
+  };
+
+  if ($('#hProto')) $('#hProto').onclick = () => openModal('WS 指令流协议',
+    '<div class="tip">连接后第一帧发 <code>ready</code>（token + taskId）。服务端是唯一大脑，播放器只上报进度与事件。</div>' +
+    '<pre style="white-space:pre-wrap;font-size:12px;background:#f7f9fd;padding:12px;border-radius:8px">' + esc(JSON.stringify(P, null, 2)) + '</pre>',
+    [{ label: '关闭', cls: 'primary', run: closeModal }]);
+
   const pv = $('#cPreview');
   if (pv) pv.onclick = async () => {
     try {
@@ -706,6 +1303,38 @@ async function loadConsole() {
     await api('/api/action/saveLiveTask', 'POST', Object.assign({ id: LIVE_ID }, val));
     toast('已保存'); await reload(); loadConsole();
   });
+}
+
+function openBarrageConnectModal(taskId) {
+  if (!taskId) return toast('先建一个开播任务');
+  openModal('多平台实时弹幕直连采集（13 平台支持）',
+    '<div class="tip">支持直接粘贴抖音/B站/快手/视频号/淘宝/拼多多/京东/小红书手机分享口令或直播间链接。B站支持服务端原生 WSS 直连，抖音可配 SignWSS 网关或使用浏览器弹幕伴侣脚本。</div>' +
+    '<div class="field"><label>分享口令 / 直播间链接 / 房间号</label><input id="bcUrl" placeholder="例如：https://live.bilibili.com/21452505 或 抖音分享口令"></div>' +
+    '<div class="field" style="margin-top:10px"><label>采集模式</label><select id="bcMode"><option value="auto">自动识别（推荐）</option><option value="native-ws">B站原生二进制 WSS</option><option value="sign-wss">抖音 SignWSS 协议直连</option><option value="companion">13 平台浏览器伴侣脚本 / 本地桥接</option></select></div>' +
+    '<div id="bcResult" class="tip" style="display:none;margin-top:10px"></div>',
+    [
+      { label: '解析链接', run: async () => {
+        try {
+          const r = await api('/api/barrage/parse-url', 'POST', { url: $('#bcUrl').value.trim() });
+          const box = $('#bcResult'); box.style.display = 'block';
+          box.innerHTML = '已识别：<b>' + esc(r.platformName) + '</b> · 房间号 <code>' + esc(r.roomId) + '</code> · 推荐模式 <code>' + esc(r.recommendedMode) + '</code>';
+        } catch (e) { toast(e.message); }
+      }},
+      { label: '启动直连 / 生成伴侣脚本', cls: 'primary', run: async () => {
+        try {
+          const r = await api('/api/barrage/start', 'POST', {
+            taskId, shareUrl: $('#bcUrl').value.trim(), mode: $('#bcMode').value
+          });
+          const box = $('#bcResult'); box.style.display = 'block';
+          box.innerHTML = '<div>状态：<b>' + esc(r.status) + '</b>（模式 <code>' + esc(r.mode) + '</code>' + (r.lastError ? ' · ' + esc(r.lastError) : '') + '）</div>' +
+            '<div style="margin-top:8px"><a class="btn primary" href="' + esc(r.companionUrl) + '" target="_blank" rel="noopener">下载 Tampermonkey 伴侣脚本</a></div>' +
+            '<div style="margin-top:8px;font-size:11px">本地桥接命令：<code>' + esc(r.cliCommand || '') + '</code></div>';
+          toast('已启动弹幕采集通道');
+          loadConsole();
+        } catch (e) { toast(e.message); }
+      }},
+      { label: '关闭', run: closeModal }
+    ]);
 }
 
 function newTaskForm() {
@@ -1149,7 +1778,7 @@ function listHTML(m) {
 function bindPage(m) {
   if (m.custom === 'dashboard') return bindDashboard();
   if (m.custom === 'console') return bindConsole();
-  if (m.custom === 'hub') return bindHub();
+  if (m.custom === 'voice') return bindVoice();
   if (m.custom === 'clients') return bindClients();
   if (m.custom === 'system') return bindSystem();
   if (m.custom === 'douyin') return bindDouyin();
@@ -1608,7 +2237,8 @@ window.addEventListener('message', async function (e) {
 });
 
 window.addEventListener('hashchange', () => {
-  const t = (location.hash || '').replace(/^#\/?/, '').split('?')[0];
+  const raw = (location.hash || '').replace(/^#\/?/, '').split('?')[0];
+  const t = raw === 'hub' ? 'console' : raw;
   if (t && byId(t) && t !== CURRENT) { CURRENT = t; SEARCH = ''; render(); }
 });
 
@@ -1620,7 +2250,8 @@ window.addEventListener('hashchange', () => {
     const me = await api('/api/me');
     CTX = me; USER = me.user;
     await reload();
-    const target = (location.hash || '').replace(/^#\/?/, '');
+    const rawTarget = (location.hash || '').replace(/^#\/?/, '').split('?')[0];
+    const target = rawTarget === 'hub' ? 'console' : rawTarget;
     CURRENT = (target && byId(target)) ? target : (isPlatform() ? 'tenants' : 'dashboard');
     render();
     $('#loginRoot').innerHTML = ''; $('#appRoot').style.display = '';

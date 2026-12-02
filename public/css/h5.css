@@ -1550,3 +1550,19 @@ body.mode-full .floating-exit-full {
 
 /* ---- 5 个子 tab 时缩小字号，避免挤压 ---- */
 .segmented .seg-btn{padding-left:6px;padding-right:6px;font-size:12px}
+
+/* ---- H5 实时麦克风 VU 电平与音色试听声波 ---- */
+.h5-vu-row{display:flex;align-items:center;gap:8px;margin-top:6px}
+.h5-vu-bars{flex:1;display:grid;grid-template-columns:repeat(14,1fr);gap:2px;height:10px;padding:2px;background:rgba(0,0,0,.45);border-radius:6px}
+.h5-vu-bars i{display:block;border-radius:2px;background:rgba(148,163,210,.22);transition:background .07s}
+.h5-vu-bars i.on{background:#10b981}
+.h5-vu-bars i.warn{background:#f59e0b}
+.h5-vu-bars i.hot{background:#f43f5e}
+.h5-wave{display:flex;align-items:center;gap:2.5px;height:18px;flex:1}
+.h5-wave i{display:block;width:2.5px;height:5px;border-radius:99px;background:rgba(148,163,210,.38)}
+.h5-wave i:nth-child(2n){height:10px}
+.h5-wave i:nth-child(3n){height:14px}
+.h5-wave.playing i{background:#60a5fa;animation:h5WavePulse .72s ease-in-out infinite alternate}
+.h5-wave.playing i:nth-child(2n){animation-delay:.12s}
+.h5-wave.playing i:nth-child(3n){animation-delay:.25s}
+@keyframes h5WavePulse{from{height:4px;opacity:.55}to{height:17px;opacity:1}}

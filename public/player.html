@@ -105,8 +105,22 @@
             <option value="0">说话时完全静音</option>
             <option value="0.2">说话时压低到 20%</option>
           </select>
-          <div style="flex:1;min-width:90px;height:6px;background:#e4eaf5;border-radius:99px;overflow:hidden">
-            <div id="duckMeter" style="height:100%;width:0%;background:#1a7f4b;transition:width .08s"></div>
+          <div style="flex:1;min-width:140px">
+            <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--sub);margin-bottom:4px">
+              <span>实时电平</span>
+              <span id="duckDbLabel" style="font-family:monospace">-- dB</span>
+            </div>
+            <div id="duckMeterWrap" style="position:relative;display:grid;grid-template-columns:repeat(16,1fr);gap:2px;height:14px;padding:2px;background:#0f172a;border-radius:6px">
+              <i class="vu-seg" style="background:#23304c;border-radius:2px"></i><i class="vu-seg" style="background:#23304c;border-radius:2px"></i>
+              <i class="vu-seg" style="background:#23304c;border-radius:2px"></i><i class="vu-seg" style="background:#23304c;border-radius:2px"></i>
+              <i class="vu-seg" style="background:#23304c;border-radius:2px"></i><i class="vu-seg" style="background:#23304c;border-radius:2px"></i>
+              <i class="vu-seg" style="background:#23304c;border-radius:2px"></i><i class="vu-seg" style="background:#23304c;border-radius:2px"></i>
+              <i class="vu-seg" style="background:#23304c;border-radius:2px"></i><i class="vu-seg" style="background:#23304c;border-radius:2px"></i>
+              <i class="vu-seg" style="background:#23304c;border-radius:2px"></i><i class="vu-seg" style="background:#23304c;border-radius:2px"></i>
+              <i class="vu-seg" style="background:#23304c;border-radius:2px"></i><i class="vu-seg" style="background:#23304c;border-radius:2px"></i>
+              <i class="vu-seg" style="background:#23304c;border-radius:2px"></i><i class="vu-seg" style="background:#23304c;border-radius:2px"></i>
+              <div id="duckThreshLine" style="position:absolute;top:0;bottom:0;width:2px;left:48%;background:#fbbf24"></div>
+            </div>
           </div>
         </div>
 
@@ -445,20 +459,30 @@
   };
 
   if (window.LiveDucking) {
+    var segEls = document.querySelectorAll('#duckMeterWrap .vu-seg');
+    var paintPlayerVu = function (pct, db, enabled, threshDb) {
+      var lit = enabled ? Math.round((pct / 100) * segEls.length) : 0;
+      for (var i = 0; i < segEls.length; i++) {
+        segEls[i].style.background = i < lit ? (i >= 13 ? '#f43f5e' : (i >= 10 ? '#f59e0b' : '#10b981')) : '#23304c';
+      }
+      if ($('duckDbLabel')) $('duckDbLabel').textContent = enabled ? (db + ' dB') : '-- dB';
+      if ($('duckThreshLine') && threshDb != null) {
+        $('duckThreshLine').style.left = Math.max(0, Math.min(100, Math.round(((threshDb + 60) / 54) * 100))) + '%';
+      }
+    };
     var duckCtrl = window.LiveDucking.createController({
       audioEl: audio,
       thresholdDb: -34,
       duckVolume: 0.08,
       onLevel: function (info) {
-        var pct = Math.max(0, Math.min(100, Math.round(((info.db + 70) / 55) * 100)));
-        $('duckMeter').style.width = pct + '%';
-        $('duckMeter').style.background = info.ducked ? '#d94b4b' : '#1a7f4b';
+        var pct = info.pct != null ? info.pct : Math.max(0, Math.min(100, Math.round(((info.db + 60) / 54) * 100)));
+        paintPlayerVu(pct, info.db, info.active, info.thresholdDb);
       },
       onState: function (st) {
         if (!st.enabled) {
           $('btnDuck').textContent = '🎙️ 开启真人插话避让';
           $('duckState').textContent = '真人避让：未开启';
-          $('duckMeter').style.width = '0%';
+          paintPlayerVu(0, -96, false, st.thresholdDb);
         } else if (st.ducked) {
           $('btnDuck').textContent = '🎙️ 关闭真人避让';
           $('duckState').textContent = '🎙️ 检测到真人说话 · AI 已压低';
@@ -483,6 +507,7 @@
     $('duckThresh').oninput = function () {
       $('duckThreshVal').textContent = this.value + ' dB';
       duckCtrl.setThresholdDb(Number(this.value));
+      paintPlayerVu(0, -96, duckCtrl.isEnabled(), Number(this.value));
     };
     $('duckVol').onchange = function () {
       duckCtrl.setDuckVolume(Number(this.value));
