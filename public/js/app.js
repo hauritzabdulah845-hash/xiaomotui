@@ -581,9 +581,11 @@ async function loadConsole() {
     F('language', '语言', 'select', ['中文', '英文', '日语', '韩语', '俄语', '法语', '德语']),
     F('dialect', '方言', 'select', ['普通话', '广东', '四川', '河南', '湖南', '湖北', '江西', '山东', '山西', '陕西', '甘肃', '贵州', '云南', '宁夏', '天津', '闽南', '上海']),
     F('mode', '模式', 'select', ['全自动', '仅提词']),
+    F('audioMode', '播报模式', 'select', ['半自由模式', '关闭模式', '全自由模式', '全拟人模式', '碎片化音频模式', '碎音频二创模式', '助播模式', '唠星人模式']),
     F('liveUrl', '直播间地址'), F('roomId', '房间号'),
     F('tellTime', '报时（JSON，可留空）', 'text')
-  ], { platform: t.platform, language: t.language, dialect: t.dialect, mode: t.mode, liveUrl: t.liveUrl, roomId: t.roomId }, async (val) => {
+  ], { platform: t.platform, language: t.language, dialect: t.dialect, mode: t.mode, audioMode: (t.audio && t.audio.mode) || '半自由模式', liveUrl: t.liveUrl, roomId: t.roomId }, async (val) => {
+    val.audio = { mode: val.audioMode }; delete val.audioMode;
     await api('/api/action/saveLiveTask', 'POST', Object.assign({ id: LIVE_ID }, val));
     toast('已保存'); await reload(); loadConsole();
   });
@@ -596,8 +598,10 @@ function newTaskForm() {
     F('liveUrl', '直播间地址（可留空）'), F('roomId', '房间号'),
     F('language', '语言', 'select', ['中文', '英文', '日语', '韩语', '俄语', '法语', '德语']),
     F('dialect', '方言', 'select', ['普通话', '广东', '四川', '河南', '湖南', '湖北', '江西', '山东', '山西', '陕西', '甘肃', '贵州', '云南', '宁夏', '天津', '闽南', '上海']),
+    F('audioMode', '播报模式', 'select', ['半自由模式', '关闭模式', '全自由模式', '全拟人模式', '碎片化音频模式', '碎音频二创模式', '助播模式', '唠星人模式']),
     F('streamText', '话术文案（用【小标题】分段，没有小标题就按句号切）', 'textarea', [], true)
-  ], { platform: '抖音', language: '中文', dialect: '普通话' }, async (v) => {
+  ], { platform: '抖音', language: '中文', dialect: '普通话', audioMode: '半自由模式' }, async (v) => {
+    v.audio = { mode: v.audioMode }; delete v.audioMode;
     const d = await api('/api/action/saveLiveTask', 'POST', v);
     LIVE_ID = d.item.id;
     toast('已创建，共 ' + d.segments + ' 段 / ' + Math.round(d.totalSec / 60) + ' 分钟');
@@ -909,7 +913,7 @@ function systemHTML() {
     '<div class="panel box"><h3>数据管理</h3><div class="quick">' +
     '<button id="btnExport">导出全部数据</button><button id="btnImport">导入数据</button><button id="btnReset">重置演示数据</button>' +
     '</div><div class="tip">数据保存在服务端 SQLite（data/omnigrowth.db），按租户隔离。建议定期导出备份。导入会覆盖本企业全部业务数据，不会影响其他企业。</div>' +
-    '<h3 style="margin-top:20px">服务状态</h3><div class="tip">版本 2.3.0 · 多租户直播语音版（共 22 个模块 / 40 个有效动作 / 1 条 WS 指令流）。已接云播控与浏览器播放器；GEO 与矩阵发布线已下线；上线前的证书、口令、字段加密状态请到「安全与上线检查」查看。</div></div>' +
+    '<h3 style="margin-top:20px">服务状态</h3><div class="tip">版本 2.4.3 · 多租户直播语音版（共 22 个模块 / 44 个有效动作 / 1 条 WS 指令流）。已接云播控与浏览器播放器；GEO 与矩阵发布线已下线；上线前的证书、口令、字段加密状态请到「安全与上线检查」查看。</div></div>' +
     '<div class="panel box" style="grid-column:1/-1"><h3>语音合成与音色复刻（TTS）</h3>' +
     '<div class="tip" style="margin-bottom:12px">填好服务商与 Key 后：播报会从「文字稿」变成真实音频，音色克隆也会从演示模式切换为真实复刻。同一个 Key 同时用于合成与复刻。</div>' +
     '<div class="form-grid">' +
@@ -917,11 +921,14 @@ function systemHTML() {
       [['','未配置（纯文本降级）'],['aliyun','阿里 DashScope · CosyVoice'],['volc','火山引擎 · 语音合成'],['openai','OpenAI 兼容接口'],['custom','自建 TTS 服务']]
         .map(function(o){ return '<option value="'+o[0]+'"'+((s.ttsProvider||'')===o[0]?' selected':'')+'>'+o[1]+'</option>'; }).join('') +
     '</select></div>' +
-    '<div class="field"><label>模型 / AppID</label><input id="ttsModel" value="' + esc(s.ttsModel || '') + '" placeholder="cosyvoice-v2 / volc appid"></div>' +
+    '<div class="field"><label>模型</label><input id="ttsModel" value="' + esc(s.ttsModel || '') + '" placeholder="cosyvoice-v2 / tts-1"></div>' +
+    '<div class="field"><label>火山 AppID（volc 专用）</label><input id="ttsAppId" value="' + esc(s.ttsAppId || '') + '" placeholder="火山应用 ID，不是模型名"></div>' +
+    '<div class="field"><label>火山 Cluster（volc 专用）</label><input id="ttsCluster" value="' + esc(s.ttsCluster || '') + '" placeholder="volcano_tts"></div>' +
     '<div class="field"><label>接口地址（可选）</label><input id="ttsBaseUrl" value="' + esc(s.ttsBaseUrl || '') + '" placeholder="留空用官方默认"></div>' +
     '<div class="field"><label>API Key</label><input id="ttsApiKey" type="password" value="' + esc(s.ttsApiKey ? '******' : '') + '" placeholder="留空则不修改"></div>' +
     '<div class="field"><label>默认音色</label><input id="ttsVoice" value="' + esc(s.ttsVoice || '') + '" placeholder="longxiaochun / alloy"></div>' +
     '<div class="field"><label>复刻目标模型</label><input id="voiceCloneTargetModel" value="' + esc(s.voiceCloneTargetModel || 'cosyvoice-v2') + '" placeholder="cosyvoice-v2"></div>' +
+    '<div class="field"><label>火山复刻槽位 ID（可选）</label><input id="voiceCloneSpeakerId" value="' + esc(s.voiceCloneSpeakerId || '') + '" placeholder="预付费 S_xxx；留空走后付费自定义代号"></div>' +
     '</div><div style="margin-top:16px"><button class="btn primary" id="saveTts">保存语音配置</button><button class="btn" id="testTts" style="margin-left:8px">测试合成</button></div>' +
     '<div class="tip" id="ttsStatus">当前：' + (s.ttsProvider ? ('已选择 ' + esc(s.ttsProvider) + '，保存后生效') : '未配置 —— 播控与话术照常可用，但不会出声（浏览器朗读兜底）') + '</div></div>' +
     '<div class="panel box" style="grid-column:1/-1"><h3>AI 引擎</h3>' +
@@ -958,10 +965,13 @@ function bindSystem() {
       await api('/api/saveSettings','POST',{
         ttsProvider: $('#ttsProvider').value,
         ttsModel: $('#ttsModel').value.trim(),
+        ttsAppId: ($('#ttsAppId') ? $('#ttsAppId').value.trim() : ''),
+        ttsCluster: ($('#ttsCluster') ? $('#ttsCluster').value.trim() : ''),
         ttsBaseUrl: $('#ttsBaseUrl').value.trim(),
         ttsApiKey: $('#ttsApiKey').value,
         ttsVoice: $('#ttsVoice').value.trim(),
-        voiceCloneTargetModel: $('#voiceCloneTargetModel').value.trim() || 'cosyvoice-v2'
+        voiceCloneTargetModel: $('#voiceCloneTargetModel').value.trim() || 'cosyvoice-v2',
+        voiceCloneSpeakerId: ($('#voiceCloneSpeakerId') ? $('#voiceCloneSpeakerId').value.trim() : '')
       });
       toast('语音配置已保存'); await reload();
     } catch (e) { toast(e.message); }

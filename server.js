@@ -1,5 +1,5 @@
 /**
- * 智讯云播 Zhixun LiveCloud — 多租户业务服务（v2.4.1 音色复刻版）
+ * 智讯云播 Zhixun LiveCloud — 多租户业务服务（v2.4.3 播控与安全修复版）
  * 启动：node server.js  （或双击 start.bat）
  * 数据：data/omnigrowth.db（SQLite，WAL），按租户隔离
  * 说明：仍为零第三方依赖，仅用 Node 内置模块。
@@ -49,7 +49,7 @@ const OFFLINE_ACTIONS = new Set([
   'generateOpinion', 'regenerateOpinion', 'cancelOpinion', 'generateImage',
   'executePublish', 'executeAcq', 'executeMatrix', 'distillKeywords', 'explodeVideo',
   'generateVideo', 'collectTenders', 'collectMap', 'exportSelected', 'importRows',
-  'sendEmail', 'publishSite', 'qrLink', 'pauseTask', 'generateMaterialCopy',
+  'sendEmail', 'publishSite', 'qrLink', 'pauseTask', 'resumeTask', 'generateMaterialCopy',
   'syncIndustryResource', 'exportQA', 'importQA', 'spawnAcq', 'executeClip',
   'generateHotArticle', 'submitStateMedia', 'verifyIdentity',
 ]);
@@ -148,8 +148,9 @@ function seed() {
       aiProvider: 'local', aiBaseUrl: '', aiModel: '', aiApiKey: '',
       // TTS / 真实音色复刻（留空 = 演示模式，播报降级为浏览器朗读）
       ttsProvider: '', ttsBaseUrl: '', ttsApiKey: '', ttsModel: '',
+      ttsAppId: '', ttsCluster: '',
       ttsVoice: '', ttsFormat: 'mp3', ttsTimeoutMs: 12000, ttsRetries: 2,
-      voiceCloneTargetModel: 'cosyvoice-v2',
+      voiceCloneTargetModel: 'cosyvoice-v2', voiceCloneSpeakerId: '',
     },
     companies: [
       { id: uid(), name: '成都云帆科技有限公司', industry: '教育培训', profile: '专注企业数字化营销培训，服务中小微企业超过 500 家。', tags: '数字化营销,企业培训', status: '已生成', createdAt: now() },
@@ -484,12 +485,14 @@ async function synthesizeFor(text, opts) {
 
   const r = await tts.synthesize({
     text, voice, speed: o.speed, format: ext, config: settings,
+    noCache: !!o.noCache,
     dataDir: DATA_DIR, // 与 /api/live/audio 的 TTS_CACHE_DIR 同源；不传会按 cwd 写，换目录启动就 404
   });
   if (!r.ok || !r.file) return null;
   return {
     ok: true, url: '/api/live/audio/' + encodeURIComponent(path.basename(String(r.file))),
     provider: r.provider || '', file: path.basename(String(r.file)),
+    durationMs: Number(r.durationMs) || 0, durationReal: !!r.durationReal, bytes: Number(r.bytes) || 0,
   };
 }
 
@@ -541,6 +544,51 @@ const liveHub = hubLib.createHub({
       });
       return r && r.reply ? String(r.reply).slice(0, 160) : '';
     } catch (e) { return ''; }
+  },
+  /**
+   * 播报模式差异化（此前 free/semi/humanized 与 off 走同一路径，模式只是名字）：
+   * - semi 半自由：参考话术逐句加过渡语改写（本地确定性改写）
+   * - humanized 全拟人：加语气词与停顿
+   * - free 全自由：按商品素材现生成口播段轮播（无商品时退回中段重排改写）
+   * off 关闭模式不调用（原样朗读）。
+   */
+  transformText: (mode, text, session) => {
+    const played = (session && session.stats && session.stats.played) || 0;
+    const seed = (session && session.taskId || '') + ':' + played;
+    if (mode === 'semi') {
+      const paras = live.segmentSemantic(text).map((t) => ({ text: t }));
+      if (paras.length > 1) return live.rewrite(paras, 'sentence', seed).map((p) => p.text).join('');
+      // 单句段落：第一遍原样，循环重播时轮换加过渡语，避免逐字复读
+      return played > 0 ? live.pick(seed + 'lead', live.LEADS) + '，' + text : text;
+    }
+    if (mode === 'humanized') return live.humanize(text, seed);
+    if (mode === 'free') {
+      try {
+        return withTenant(session.tenantId, () => {
+          const t = session.task || {};
+          const prod = (DB.products || []).find((x) => x.id === t.productId && x.status !== '下架')
+            || (DB.products || []).find((x) => x.status === '在售');
+          if (prod) {
+            const stream = buildProductStream(prod);
+            const idx = ((session.stats && session.stats.played) || 0) % stream.length;
+            return stream[idx].text;
+          }
+          const paras = live.segmentSemantic(text).map((x) => ({ text: x }));
+          return live.rewrite(paras, 'random', seed).map((p) => p.text).join('');
+        });
+      } catch (e) { return text; }
+    }
+    return text;
+  },
+  /** 余额快照（hub 在变化时推 upsuanli 帧） */
+  balanceFor: (tenantId) => {
+    try {
+      const data = store.loadData(tenantId) || {};
+      const led = Array.isArray(data.ledgers) ? data.ledgers : [];
+      const bal = (type) => led.filter((l) => l.type === type)
+        .reduce((s, l) => s + (l.direction === '收入' ? 1 : -1) * Number(l.amount || 0), 0);
+      return { 算力: bal('算力'), 点数: bal('点数'), 余额: bal('余额'), 直播时长: bal('直播时长') };
+    } catch (e) { return null; }
   },
 });
 
@@ -668,6 +716,11 @@ const voicePoller = process.env.VOICE_POLLER === '0' ? null : startVoiceClonePol
 const liveTicker = process.env.LIVE_TICKER === '0' ? null : require('./lib/live-ticker').startLiveTicker({
   store, DB, eng, saveDB,
   intervalMs: Number(process.env.LIVE_TICK_MS) || 5000,
+  // 播放器已连 hub 的任务由 hub 推进+落流水，ticker 跳过，避免双写播报流水
+  skipTask: (task) => {
+    const s = liveHub.sessions.get(task.id);
+    return !!(s && s.players && s.players.size > 0);
+  },
   onError: (e, t) => console.error('[live-ticker]', t ? t.name + '：' : '', e.message),
 });
 
@@ -830,7 +883,9 @@ function completeAcq(task) {
 function itemStatusDone(item) { if (item) { item.status = '已完成'; item.finishedAt = now(); } }
 function recoverPending() {
   store.forEachTenant(() => {
-    (DB.voiceClones || []).forEach(v => { if (v.status === '训练中') { v.status = '训练完成'; v.finishedAt = now(); } });
+    // 只补偿演示/内置音色：真实复刻的「训练中」必须留给轮询器查服务商状态，
+    // 重启时无条件标「训练完成」会让未就绪的 providerVoiceId 被当成可用音色去合成。
+    (DB.voiceClones || []).forEach(v => { if (v.status === '训练中' && v.mode !== 'real') { v.status = '训练完成'; v.finishedAt = now(); } });
     (DB.acqTasks || []).forEach(t => { if (t.status === '执行中') completeAcq(t); });
     (DB.videoGenTasks || []).forEach(v => { if (v.status === '合成中') { v.status = '已完成'; v.finishedAt = now(); } });
     (DB.identity || []).forEach(v => { if (v.status === '审核中') v.status = '已认证'; });
@@ -1354,6 +1409,7 @@ async function handleAction(action, p, req) {
         name: item.name,
         url: sampleUrlPath,
         publicBaseUrl: publicBaseUrl(req),
+        sampleFile, dataDir: DATA_DIR,
         sampleSeconds: item.sampleSeconds,
         denoise: p.denoise !== false,
         targetModel: settings.voiceCloneTargetModel || '',
@@ -1365,7 +1421,8 @@ async function handleAction(action, p, req) {
       item.requestId = r.requestId || '';
       if (r.ok) {
         item.providerVoiceId = r.voiceId || '';
-        item.status = r.mode === 'demo' ? '训练完成' : (r.status || '训练中');
+        // 演示模式没有真实音色：状态标「演示就绪」与真实「训练完成」区分，避免展示层误判
+        item.status = r.mode === 'demo' ? '演示就绪' : (r.status || '训练中');
         item.statusMessage = r.reason || (r.mode === 'real' ? '已提交云端复刻，通常 1–3 分钟完成' : '');
         if (item.status === '训练完成') item.trainedAt = now();
       } else {
@@ -1830,6 +1887,7 @@ async function handleAction(action, p, req) {
       Object.assign(t, r.task);
       pushPlayLog(t, { type: '状态', name: '暂停', text: '暂停播放' });
       saveDB();
+      liveHub.pause(t.id); // 同步暂停 WS 播放器（无会话时无操作）
       return { item: t, view: taskView(t), msg: '已暂停' };
     }
 
@@ -1839,6 +1897,7 @@ async function handleAction(action, p, req) {
       Object.assign(t, r.task);
       pushPlayLog(t, { type: '状态', name: '恢复', text: '恢复播放' });
       saveDB();
+      liveHub.resume(t.id);
       return { item: t, view: taskView(t), msg: '已恢复' };
     }
 
@@ -1873,6 +1932,7 @@ async function handleAction(action, p, req) {
       });
       if (DB.liveSessions.length > 2000) DB.liveSessions.length = 2000;
       pushPlayLog(t, { type: '状态', name: '关播', text: '关播，本场 ' + Math.round(usedMs / 60000) + ' 分钟' });
+      liveHub.close(t.id); // 同步关掉 WS 会话，播放器收到 closet 停播
       logTask('AI直播', '关播', t.name + '（' + Math.round(usedMs / 60000) + ' 分钟）');
       saveDB();
       return { item: t, view: taskView(t), msg: '已关播，' + (chargeMsg || '本场未产生消耗'), balance: balanceOf('直播时长') };
@@ -1898,6 +1958,8 @@ async function handleAction(action, p, req) {
       const st2 = eng.computeState(t, t0);
       if (st2.current) pushPlayLog(t, { type: '话术', name: st2.current.name, text: st2.current.text, chars: st2.current.chars }, v.voiceId);
       saveDB();
+      // 有播放器连着 hub 时，同步发 nextaudio 让它跳过当前条（此前该帧从不发送）
+      if (mode === 'skip' || mode === 'next') liveHub.skipCurrent(t.id);
       return { item: t, view: taskView(t), msg: (r.events[0] && r.events[0].text) || '已切换' };
     }
 
@@ -1977,7 +2039,14 @@ async function handleAction(action, p, req) {
       if (!room) throw new Error('直播间不存在');
       const cmd = p.command || '开播';
       if (cmd === '开播') { room.status = '直播中'; room.startedAt = now(); }
-      else if (cmd === '停播') { room.status = '已停播'; room.stoppedAt = now(); }
+      else if (cmd === '停播') {
+        room.status = '已停播'; room.stoppedAt = now();
+        // 真停播：关掉该直播间关联任务的 hub 会话（按 seatId / roomId 匹配），
+        // 播放器会收到 closet 帧停播；无关联会话时仅更新房间状态记录。
+        (DB.liveTasks || [])
+          .filter((t) => t.seatId === room.id || (room.roomId && t.roomId === room.roomId))
+          .forEach((t) => { try { liveHub.close(t.id); } catch (e) { /* 无会话忽略 */ } });
+      }
       else if (cmd === '重进') { room.status = '直播中'; room.rejoinedAt = now(); }
       else if (cmd === '定时播报') { room.status = '定时等待'; room.planTime = p.time || ''; }
       else throw new Error('未知直播指令');
@@ -1988,9 +2057,32 @@ async function handleAction(action, p, req) {
     case 'generateSyntheticAudio': {
       const script = (DB.scripts || []).find(x => x.id === p.id);
       const text = script ? script.content : (p.content || '');
+      if (!String(text).trim()) throw new Error('没有可合成的话术内容');
       const chars = String(text).length;
-      const item = { id: uid(), title: p.title || (script ? script.scene + '-合成音频' : '合成音频'), script: script ? script.scene : '', chars, duration: Math.max(1, Math.ceil(chars / 300)) + '分' + (chars % 300) + '秒', status: '合成完成', createdAt: now() };
-      DB.syntheticLedgers.unshift(item); logTask('AI直播', '音频合成', item.title + '，' + chars + ' 字');
+      const title = p.title || (script ? script.scene + '-合成音频' : '合成音频');
+      // 真合成：走与播控同一条 TTS 链路（synthesizeFor）。未配 TTS 时如实标「未配置TTS」，
+      // 不再按字数估时长冒充「合成完成」。
+      const ctx0 = store.context() || {};
+      const a = await synthesizeFor(String(text), { tenantId: ctx0.dataTenant || ctx0.tenantId, voice: p.voiceId || '' });
+      let item;
+      if (a && a.ok) {
+        const sec = Math.max(1, Math.round((Number(a.durationMs) || 0) / 1000));
+        item = {
+          id: uid(), title, script: script ? script.scene : '', chars,
+          duration: Math.floor(sec / 60) + '分' + (sec % 60) + '秒',
+          durationMs: Number(a.durationMs) || 0, durationReal: !!a.durationReal,
+          url: a.url, file: a.file, provider: a.provider || '', bytes: Number(a.bytes) || 0,
+          status: '合成完成', createdAt: now(),
+        };
+      } else {
+        item = {
+          id: uid(), title, script: script ? script.scene : '', chars,
+          duration: '', durationMs: 0, durationReal: false, url: '', file: '', provider: '',
+          status: '未配置TTS', note: '未配置 TTS 服务商，无法合成音频；到「系统与管理 → 语音合成与音色复刻」填 ttsProvider + ttsApiKey 后重试',
+          createdAt: now(),
+        };
+      }
+      DB.syntheticLedgers.unshift(item); logTask('AI直播', '音频合成', item.title + '，' + chars + ' 字，' + item.status);
       saveDB(); return { item };
     }
     case 'issueSeatCard': {

@@ -200,9 +200,9 @@ test('四家实现的 query / list / delete 映射齐全（openai 仍只做合�
   assert.strictEqual(voiceClone.realCapable({ ttsProvider: 'openai', ttsApiKey: 'k' }), false);
 });
 
-test('volcCloneUrl: 根域名与完整 TTS 地址都收敛到同一个复刻端点', () => {
+test('volcCloneUrl: 根域名与完整 TTS 地址都收敛到 V3 复刻端点', () => {
   const f = voiceClone._internal.volcCloneUrl;
-  const expect = 'https://openspeech.bytedance.com/api/v1/mega_tts/voice_clone';
+  const expect = 'https://openspeech.bytedance.com/api/v3/tts/voice_clone';
   assert.strictEqual(f({ baseUrl: 'https://openspeech.bytedance.com', provider: 'volc' }), expect);
   assert.strictEqual(f({ baseUrl: 'https://openspeech.bytedance.com/api/v1/tts', provider: 'volc' }), expect);
   assert.strictEqual(f({ baseUrl: '', provider: 'volc' }), expect);
@@ -219,23 +219,28 @@ test('normalizeStatus: 各家状态字符串归一到三态', () => {
   assert.strictEqual(n(undefined), S.PENDING);
 });
 
-test('queryClone: volc 不再返回 null，能查到训练完成', async () => {
+test('queryClone: volc 走 V3 get_voice，status 2/4 归一为训练完成', async () => {
   const orig = global.fetch;
   const calls = [];
+  let st = 2;
   global.fetch = async (url, opt) => {
     calls.push({ url, opt });
-    return { ok: true, json: async () => ({ output: { status: 'OK' }, request_id: 'req-v' }) };
+    return { ok: true, json: async () => ({ code: 0, status: st, speaker_id: 'zx_abc' }) };
   };
+  const cfg = { ttsProvider: 'volc', ttsApiKey: 'k', ttsBaseUrl: 'http://127.0.0.1:9099/api/v1/tts' };
   try {
-    const r = await voiceClone.queryClone('vc-1', {
-      ttsProvider: 'volc', ttsApiKey: 'k', ttsBaseUrl: 'http://127.0.0.1:9099/api/v1/tts',
-    });
+    const r = await voiceClone.queryClone('zx_abc', cfg);
     assert.ok(r, 'volc 必须返回状态对象，不能是 null');
     assert.strictEqual(r.status, voiceClone.STATUS.READY);
-    assert.strictEqual(r.requestId, 'req-v');
-    assert.strictEqual(calls[0].url, 'http://127.0.0.1:9099/api/v1/mega_tts/voice_clone');
-    assert.strictEqual(JSON.parse(calls[0].opt.body).action, 'query_voice');
-    assert.ok(calls[0].opt.headers.Authorization.startsWith('Bearer;'));
+    assert.strictEqual(calls[0].url, 'http://127.0.0.1:9099/api/v3/tts/get_voice');
+    const sent = JSON.parse(calls[0].opt.body);
+    assert.strictEqual(sent.speaker_id, 'custom_speaker_id');
+    assert.strictEqual(sent.custom_speaker_id, 'zx_abc');
+    assert.strictEqual(calls[0].opt.headers['X-Api-Key'], 'k');
+    st = 1;
+    assert.strictEqual((await voiceClone.queryClone('zx_abc', cfg)).status, voiceClone.STATUS.PENDING);
+    st = 0;
+    assert.strictEqual((await voiceClone.queryClone('zx_abc', cfg)).status, voiceClone.STATUS.FAILED);
   } finally { global.fetch = orig; }
 });
 
@@ -254,7 +259,7 @@ test('queryClone: custom 走 ttsBaseUrl 原址，三种状态都能归一', asyn
   } finally { global.fetch = orig; }
 });
 
-test('listClones / deleteClone: volc 与 custom 不再恒为空 / 恒失败', async () => {
+test('listClones / deleteClone: custom 走 action 协议；volc V3 无列表/删除接口如实返回', async () => {
   const orig = global.fetch;
   global.fetch = async (url, opt) => {
     const action = JSON.parse(opt.body).action;
@@ -264,25 +269,30 @@ test('listClones / deleteClone: volc 与 custom 不再恒为空 / 恒失败', as
     return { ok: true, json: async () => ({ ok: true }) };
   };
   try {
-    for (const cfg of [
-      { ttsProvider: 'volc', ttsApiKey: 'k', ttsBaseUrl: 'http://127.0.0.1:9099' },
-      { ttsProvider: 'custom', ttsBaseUrl: 'http://127.0.0.1:9099/clone' },
-    ]) {
-      const list = await voiceClone.listClones(cfg);
-      assert.strictEqual(list.length, 1);
-      assert.strictEqual(list[0].voiceId, 'v-1');
-      assert.strictEqual(list[0].status, voiceClone.STATUS.READY);
-      assert.strictEqual((await voiceClone.deleteClone('v-1', cfg)).ok, true);
-    }
+    const custom = { ttsProvider: 'custom', ttsBaseUrl: 'http://127.0.0.1:9099/clone' };
+    const list = await voiceClone.listClones(custom);
+    assert.strictEqual(list.length, 1);
+    assert.strictEqual(list[0].voiceId, 'v-1');
+    assert.strictEqual(list[0].status, voiceClone.STATUS.READY);
+    assert.strictEqual((await voiceClone.deleteClone('v-1', custom)).ok, true);
+
+    const volc = { ttsProvider: 'volc', ttsApiKey: 'k', ttsBaseUrl: 'http://127.0.0.1:9099' };
+    assert.deepStrictEqual(await voiceClone.listClones(volc), []);
+    const del = await voiceClone.deleteClone('zx_abc', volc);
+    assert.strictEqual(del.ok, false);
+    assert.ok(String(del.reason).includes('控制台'));
   } finally { global.fetch = orig; }
 });
 
-test('buildClone: volc 填完整 TTS 地址时复刻端点仍正确（不 404）', async () => {
+test('buildClone: volc 走 V3 voice_clone（样本字节 base64 + 自定义代号）', async () => {
   const orig = global.fetch;
-  let hit = '';
-  global.fetch = async (url) => {
-    hit = url;
-    return { ok: true, json: async () => ({ voice_id: 'vc-xyz', reqid: 'r1' }) };
+  const hits = [];
+  global.fetch = async (url, opt) => {
+    hits.push({ url, opt });
+    if (String(url).includes('/api/voice/sample/')) {
+      return { ok: true, arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer };
+    }
+    return { ok: true, json: async () => ({ code: 0, speaker_id: 'zx_x' }) };
   };
   try {
     const r = await voiceClone.buildClone({
@@ -290,7 +300,13 @@ test('buildClone: volc 填完整 TTS 地址时复刻端点仍正确（不 404）
       settings: { ttsProvider: 'volc', ttsApiKey: 'k', ttsBaseUrl: 'https://openspeech.bytedance.com/api/v1/tts' },
     });
     assert.strictEqual(r.ok, true, r.reason);
-    assert.strictEqual(r.voiceId, 'vc-xyz');
-    assert.strictEqual(hit, 'https://openspeech.bytedance.com/api/v1/mega_tts/voice_clone');
+    assert.ok(r.voiceId.startsWith('zx_'), '后付费自定义代号应以 zx_ 开头：' + r.voiceId);
+    const create = hits.find((h) => String(h.url).includes('voice_clone'));
+    assert.strictEqual(create.url, 'https://openspeech.bytedance.com/api/v3/tts/voice_clone');
+    const sent = JSON.parse(create.opt.body);
+    assert.strictEqual(sent.speaker_id, 'custom_speaker_id');
+    assert.strictEqual(sent.custom_speaker_id, r.voiceId);
+    assert.strictEqual(sent.audio.data, Buffer.from([1, 2, 3, 4]).toString('base64'));
+    assert.strictEqual(create.opt.headers['X-Api-Key'], 'k');
   } finally { global.fetch = orig; }
 });
