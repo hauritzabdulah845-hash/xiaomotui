@@ -463,12 +463,32 @@ function tenantSettings(tenantId) {
 /**
  * 真实 TTS：音频落在 data/tts-cache，播放器通过 /api/live/audio/<file> 拉取。
  * 没配 key 时返回 null → hub 降级成 text-only（浏览器本地语音朗读），播控不中断。
+ *
+ * 双通道（平台统一充）：
+ *   1. 商家自配服务商 → 走商家自己的账户合成，不扣任何账（source: 'tenant'）；
+ *   2. 商家未配、平台配了 → 走平台账户合成，按文本字数扣「合成字数」账（source: 'platform'）；
+ *      缓存命中的复播不扣费（没调厂商）；字数不足时不合成，降级本地朗读，播控不中断。
  */
 async function synthesizeFor(text, opts) {
   const o = opts || {};
+  const tid = o.tenantId || PLATFORM_TENANT;
+  // hub 的定时器不在请求上下文里，扣费/查音色必须显式切到播报租户的库，
+  // 否则 balanceOf/charge 会读错租户（或无上下文直接失败）
+  const cur = store.context();
+  const who = cur && cur.dataTenant === tid ? { userId: cur.userId, username: cur.username, role: cur.role } : undefined;
+  return withTenant(tid, () => synthesizeForInner(text, o, tid), who);
+}
+
+async function synthesizeForInner(text, o, tid) {
   let settings = {};
-  try { settings = tenantSettings(o.tenantId || PLATFORM_TENANT); } catch (e) { return null; }
-  if (!tts.configured(settings)) return null;
+  try { settings = tenantSettings(tid); } catch (e) { return null; }
+  let source = 'tenant';
+  if (!tts.configured(settings)) {
+    if (tid === PLATFORM_TENANT) return null;
+    try { settings = tenantSettings(PLATFORM_TENANT); } catch (e) { return null; }
+    if (!tts.configured(settings)) return null;
+    source = 'platform';
+  }
   const ext = String(settings.ttsFormat || 'mp3').replace(/^\./, '') || 'mp3';
 
   /**
@@ -477,23 +497,46 @@ async function synthesizeFor(text, opts) {
    * 找不到（内置音色 / 演示模式）就回落到传进来的原值。
    */
   let voice = o.voice;
+  let tenantClonedVoice = false;
   if (voice) {
     const vc = (DB.voiceClones || []).find((x) => x.id === voice || x.providerVoiceId === voice);
-    if (vc && vc.providerVoiceId) voice = vc.providerVoiceId;
+    if (vc && vc.providerVoiceId) { voice = vc.providerVoiceId; tenantClonedVoice = vc.mode === 'real'; }
     else if (vc && vc.mode === 'demo') voice = vc.id; // 演示音色：交给服务商默认音色兜底
   }
+  // 平台通道下，商家在自有账户克隆的音色在平台账户不存在 → 回落平台默认音色，避免合成必失败
+  if (source === 'platform' && tenantClonedVoice) voice = settings.ttsVoice || '';
 
-  const r = await tts.synthesize({
+  const call = (extra) => tts.synthesize(Object.assign({
     text, voice, speed: o.speed, format: ext, config: settings,
     noCache: !!o.noCache,
     dataDir: DATA_DIR, // 与 /api/live/audio 的 TTS_CACHE_DIR 同源；不传会按 cwd 写，换目录启动就 404
-  });
-  if (!r.ok || !r.file) return null;
-  return {
+  }, extra || {}));
+  const wrap = (r) => ({
     ok: true, url: '/api/live/audio/' + encodeURIComponent(path.basename(String(r.file))),
     provider: r.provider || '', file: path.basename(String(r.file)),
     durationMs: Number(r.durationMs) || 0, durationReal: !!r.durationReal, bytes: Number(r.bytes) || 0,
-  };
+    source, cached: !!r.cached,
+  });
+
+  if (source === 'platform') {
+    const chars = String(text == null ? '' : text).trim().length;
+    if (!o.noCache) {
+      const hit = await call({ cacheOnly: true });
+      if (hit.ok && hit.file) return wrap(hit); // 复播命中缓存：没调厂商，不扣字数
+    }
+    if (chars > 0 && balanceOf('合成字数') < chars) return null; // 字数不足：不合成，降级本地朗读
+    const r = await call();
+    if (!r.ok || !r.file) return null;
+    if (!r.cached && chars > 0) {
+      try { charge('合成字数', chars, '平台语音合成'); saveDB(); }
+      catch (e) { audit('平台语音合成', '字数扣费失败', chars + ' 字已合成未扣：' + e.message); }
+    }
+    return wrap(r);
+  }
+
+  const r = await call();
+  if (!r.ok || !r.file) return null;
+  return wrap(r);
 }
 
 const liveHub = hubLib.createHub({
@@ -2078,7 +2121,7 @@ async function handleAction(action, p, req) {
         item = {
           id: uid(), title, script: script ? script.scene : '', chars,
           duration: '', durationMs: 0, durationReal: false, url: '', file: '', provider: '',
-          status: '未配置TTS', note: '未配置 TTS 服务商，无法合成音频；到「系统与管理 → 语音合成与音色复刻」填 ttsProvider + ttsApiKey 后重试',
+          status: '未配置TTS', note: '无法合成音频：自有与平台语音合成均未配置，或平台合成字数余额不足；可到「系统与管理 → 语音合成与音色复刻」配置自有服务商，或兑换合成字数卡密后重试',
           createdAt: now(),
         };
       }
@@ -2526,8 +2569,10 @@ function clientMeta() {
       pwdChangedAt: me ? (me.pwdChangedAt || '') : '',
       pwdAgeDays: me ? pol.passwordAgeDays(me.pwdChangedAt, Date.now()) : null
     },
-    balances: { 算力: balanceOf('算力'), 点数: balanceOf('点数'), 余额: balanceOf('余额'), 直播时长: balanceOf('直播时长') },
+    balances: { 算力: balanceOf('算力'), 点数: balanceOf('点数'), 余额: balanceOf('余额'), 直播时长: balanceOf('直播时长'), 合成字数: balanceOf('合成字数') },
     aiConfigured: ai.configured(),
+    // 平台统一充：平台配了 TTS 时，未自配的商家自动走平台合成（按字数扣费）
+    platformTts: (() => { try { return tts.configured(tenantSettings(PLATFORM_TENANT)); } catch (e) { return false; } })(),
     isPlatform: ctx.tenantId === PLATFORM_TENANT
   };
 }
