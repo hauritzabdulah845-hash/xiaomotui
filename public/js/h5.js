@@ -118,6 +118,19 @@
     $('#sheetFoot').innerHTML = '';
   }
 
+  /* 自定义确认抽屉（替代原生 confirm） */
+  function confirmSheet(text, okLabel) {
+    return new Promise((resolve) => {
+      openSheet('请确认', '<p style="margin:4px 0;line-height:1.7">' + esc(text) + '</p>',
+        '<button class="m-btn block" id="cfCancel">取消</button>' +
+        '<button class="m-btn primary block" id="cfOk" style="background:linear-gradient(135deg,#f43f5e,#e11d48)">' + esc(okLabel || '确认') + '</button>',
+        (body, foot) => {
+          foot.querySelector('#cfCancel').onclick = () => { closeSheet(); resolve(false); };
+          foot.querySelector('#cfOk').onclick = () => { closeSheet(); resolve(true); };
+        });
+    });
+  }
+
   /*
    * 原生壳返回键约定（docs/原生壳接入说明.md §2.3）：
    * 壳调用 window.ZX_SHELL_CALLBACK('{"type":"back"}')，
@@ -1948,7 +1961,7 @@
 
     $$('[data-del-voice]', box).forEach((b) => {
       b.onclick = async () => {
-        if (!confirm('确定删除这个音色？远端音色也会一并删除。')) return;
+        if (!(await confirmSheet('确定删除这个音色？远端音色也会一并删除。', '删除'))) return;
         try {
           await api('/api/action/deleteVoice', 'POST', { id: b.dataset.delVoice });
           toast('已删除');

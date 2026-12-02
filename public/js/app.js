@@ -6,25 +6,41 @@ const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '
 const cut = (v, n) => { const s = String(v == null ? '' : v); return s.length > n ? s.slice(0, n) + '…' : s; };
 
 let DB = {}, USER = null, TOKEN = '', CURRENT = 'dashboard', SEARCH = '', CTX = null;
+let LIST_PAGE = {}, LIST_SORT = {};   // 列表分页/排序状态（按模块）
+const PAGE_SIZE = 15;
 let MUST_CHANGE = false;      // 初始口令未修改：为 true 时只允许改密
 const isPlatform = () => !!(CTX && CTX.isPlatform);
 const myRole = () => (CTX && CTX.user ? CTX.user.role : '');
 const canAdmin = () => ['平台超管','超级管理员','企业管理员'].includes(myRole());
 
-async function api(url, method, data) {
-  const r = await fetch(url, {
-    method: method || 'GET',
-    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + TOKEN },
-    body: data ? JSON.stringify(data) : undefined
-  });
-  const j = await r.json().catch(() => ({ code: 500, msg: '返回格式错误' }));
-  if (j.code === 401 && TOKEN) { TOKEN = ''; localStorage.removeItem('og_token'); renderLogin(); throw new Error(j.msg || '登录已失效'); }
-  // 4031 = 初始口令未改：后端只放行改密接口，前端直接切到强制改密页
-  if (j.code === 4031) { MUST_CHANGE = true; renderForceChange(); throw new Error(j.msg || '请先修改初始密码'); }
-  if (j.code && j.code !== 200) throw new Error(j.msg || '请求失败');
-  return j.data !== undefined ? j.data : j;
+let INFLIGHT = 0;
+function loadbar(delta) {
+  INFLIGHT = Math.max(0, INFLIGHT + delta);
+  const el = document.getElementById('loadbar'); if (!el) return;
+  if (INFLIGHT > 0) { el.className = 'on'; }
+  else { el.className = 'done'; setTimeout(() => { if (!INFLIGHT) el.className = ''; }, 300); }
 }
-async function reload() { DB = await api('/api/bootstrap'); CTX = DB.__ctx || null; if (CTX && CTX.user) USER = Object.assign({}, USER, CTX.user); render(); }
+async function api(url, method, data) {
+  loadbar(1);
+  try {
+    const r = await fetch(url, {
+      method: method || 'GET',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + TOKEN },
+      body: data ? JSON.stringify(data) : undefined
+    });
+    const j = await r.json().catch(() => ({ code: 500, msg: '返回格式错误' }));
+    if (j.code === 401 && TOKEN) { TOKEN = ''; localStorage.removeItem('og_token'); renderLogin(); throw new Error(j.msg || '登录已失效'); }
+    // 4031 = 初始口令未改：后端只放行改密接口，前端直接切到强制改密页
+    if (j.code === 4031) { MUST_CHANGE = true; renderForceChange(); throw new Error(j.msg || '请先修改初始密码'); }
+    if (j.code && j.code !== 200) throw new Error(j.msg || '请求失败');
+    return j.data !== undefined ? j.data : j;
+  } finally { loadbar(-1); }
+}
+async function reload() {
+  const y = window.scrollY;
+  DB = await api('/api/bootstrap'); CTX = DB.__ctx || null; if (CTX && CTX.user) USER = Object.assign({}, USER, CTX.user);
+  render(); window.scrollTo(0, y);
+}
 function toast(msg) {
   const old = $('.toast'); if (old) old.remove();
   const d = document.createElement('div'); d.className = 'toast'; d.textContent = msg;
@@ -225,7 +241,7 @@ function renderLogin() {
           '<div class="field"><label>联系人</label><input id="rn" placeholder="您的称呼"></div>' +
           '<div class="field"><label>手机号</label><input id="rp" placeholder="选填，便于平台联系"></div>' +
           '<div class="field"><label>登录账号 <i>*</i></label><input id="ru" placeholder="4-20 位字母、数字或下划线"></div>' +
-          '<div class="field"><label>密码 <i>*</i></label><input id="rw" type="password" placeholder="至少 6 位"></div>' +
+          '<div class="field"><label>密码 <i>*</i></label><input id="rw" type="password" placeholder="至少 10 位，含大小写字母/数字/符号中至少三类"></div>' +
           '<button class="btn primary" id="regBtn">开通试用（14 天）</button>') +
       '<div class="tip">' + (tab === 'login' ? '忘记密码请联系企业管理员或平台客服。' : '开通即得 1000 算力，14 天内可试用全部功能。') + '</div>' +
       '<div style="margin-top:14px;padding-top:12px;border-top:1px dashed var(--line);text-align:center">' +
@@ -233,13 +249,16 @@ function renderLogin() {
       '</div>' +
       '</div></div>';
     document.querySelectorAll('.login-tabs button').forEach(b => b.onclick = () => { tab = b.dataset.tab; draw(); });
-    if (tab === 'login') $('#loginBtn').onclick = async () => {
+    const submitOnEnter = (btnId) => {
+      document.querySelectorAll('.login-card input').forEach(inp => inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); const b = $(btnId); if (b) b.click(); } });
+    };
+    if (tab === 'login') { submitOnEnter('#loginBtn'); $('#loginBtn').onclick = async () => {
       try {
         const d = await api('/api/login', 'POST', { username: $('#lu').value.trim(), password: $('#lp').value });
         await enter(d);
       } catch (e) { toast(e.message); }
-    };
-    else $('#regBtn').onclick = async () => {
+    }; }
+    else { submitOnEnter('#regBtn'); $('#regBtn').onclick = async () => {
       try {
         const d = await api('/api/register', 'POST', {
           companyName: $('#rc').value.trim(), contactName: $('#rn').value.trim(),
@@ -248,7 +267,7 @@ function renderLogin() {
         toast('开通成功，欢迎使用');
         await enter(d);
       } catch (e) { toast(e.message); }
-    };
+    }; }
   };
   draw();
 }
@@ -333,7 +352,7 @@ function renderNav() {
   }).join('');
   document.querySelectorAll('.nav-item').forEach(el => el.onclick = () => navigate(el.dataset.id));
 }
-function navigate(id) { CURRENT = id; SEARCH = ''; if (location.hash !== '#/' + id) location.hash = '/' + id; renderNav(); render(); }
+function navigate(id) { CURRENT = id; SEARCH = ''; LIST_PAGE[id] = 1; if (location.hash !== '#/' + id) location.hash = '/' + id; renderNav(); render(); window.scrollTo(0, 0); }
 function render() {
   const m = byId(CURRENT) || visibleModules()[0] || MODULES[0];
   renderNav();
@@ -368,7 +387,7 @@ function render() {
 $('#noticeBtn').onclick = showNotices;
 
 async function doLogout() {
-  if (!confirm('确认退出登录？')) return;
+  if (!(await confirmDlg('确认退出登录？', '退出', false))) return;
   try { await api('/api/logout', 'POST', {}); } catch (e) { }
   localStorage.removeItem('og_token');
   localStorage.removeItem('og_orig');
@@ -396,7 +415,7 @@ function dashboardHTML() {
   const days = []; for (let i = 6; i >= 0; i--) { const d = new Date(Date.now() - i * 86400000); days.push(d.toISOString().slice(0, 10)); }
   const series = days.map(d => (DB.livePlayLogs || []).filter(x => String(x.createdAt || '').slice(0, 10) === d).length);
   const max = Math.max(1, ...series);
-  const bars = days.map((d, i) => '<div class="bar" style="height:' + Math.max(6, series[i] / max * 120) + 'px" title="' + d + '：' + series[i] + ' 条"><span>' + d.slice(5) + '</span></div>').join('');
+  const bars = days.map((d, i) => '<div class="bar" style="height:' + Math.max(6, series[i] / max * 120) + 'px" title="' + d + '：' + series[i] + ' 条">' + (series[i] > 0 ? '<b>' + series[i] + '</b>' : '') + '<span>' + d.slice(5) + '</span></div>').join('');
   const recent = (DB.livePlayLogs || []).slice(0, 6).map(x =>
     '<tr><td>' + esc(cut(x.task || '', 18)) + '</td><td>' + badge(x.type) + '</td><td>' + esc(cut(x.text, 50)) + '</td></tr>').join('');
   return '<div class="page-head"><h1>直播语音中控</h1><p>' + esc((DB.settings || {}).slogan || '一人控多场：话术、音色、报时、插话都在这里') + '</p></div>' +
@@ -724,7 +743,7 @@ function bindDouyin() {
     try { await api('/api/douyin/refresh', 'POST', { id: b.dataset.refresh }); toast('令牌已刷新'); await reload(); } catch(e){ toast(e.message); }
   });
   document.querySelectorAll('[data-dydel]').forEach(b => b.onclick = async () => {
-    if (!confirm('确认删除该授权账号？')) return;
+    if (!(await confirmDlg('确认删除该授权账号？', '删除'))) return;
     await api('/api/socialAccounts/' + b.dataset.dydel, 'DELETE'); toast('已删除'); await reload();
   });
 }
@@ -769,7 +788,7 @@ function bindReply() {
     openForm('编辑规则', RULE_FIELDS(), r, async v => { await api('/api/autoReplies/' + r.id, 'PUT', v); toast('已保存'); await reload(); });
   });
   document.querySelectorAll('[data-toggle-rule]').forEach(b => b.onclick = async () => { const r = (DB.autoReplies||[]).find(x=>x.id===b.dataset.toggleRule); await api('/api/autoReplies/' + r.id, 'PUT', { enabled: r.enabled === '启用' ? '停用' : '启用' }); await reload(); });
-  document.querySelectorAll('[data-del-rule]').forEach(b => b.onclick = async () => { if (!confirm('确认删除该规则？')) return; await api('/api/autoReplies/' + b.dataset.delRule, 'DELETE'); toast('已删除'); await reload(); });
+  document.querySelectorAll('[data-del-rule]').forEach(b => b.onclick = async () => { if (!(await confirmDlg('确认删除该规则？', '删除'))) return; await api('/api/autoReplies/' + b.dataset.delRule, 'DELETE'); toast('已删除'); await reload(); });
   $('#replyTest').onclick = async () => {
     try {
       const d = await api('/api/action/testAutoReply', 'POST', { content: $('#replyTestInput').value });
@@ -1013,7 +1032,7 @@ function bindSystem() {
     inp.onchange = () => { const f = inp.files[0]; if (!f) return; const r = new FileReader(); r.onload = async () => { try { await api('/api/action/importAll','POST',{ data: JSON.parse(r.result) }); toast('导入成功'); await reload(); } catch(e){ toast(e.message); } }; r.readAsText(f); };
     inp.click();
   };
-  $('#btnReset').onclick = async () => { if (!confirm('确认重置为演示数据？当前企业数据将被覆盖。')) return; await api('/api/action/resetDemo','POST',{}); toast('已重置'); await reload(); };
+  $('#btnReset').onclick = async () => { if (!(await confirmDlg('确认重置为演示数据？当前企业数据将被覆盖。', '重置'))) return; await api('/api/action/resetDemo','POST',{}); toast('已重置'); await reload(); };
 
   const saveTts = $('#saveTts');
   if (saveTts) saveTts.onclick = async () => {
@@ -1073,10 +1092,26 @@ function showNotices() {
 function listHTML(m) {
   const rows = DB[m.coll] || [];
   const kw = SEARCH.toLowerCase();
-  const filtered = kw ? rows.filter(r => JSON.stringify(r).toLowerCase().includes(kw)) : rows;
+  let filtered = kw ? rows.filter(r => JSON.stringify(r).toLowerCase().includes(kw)) : rows.slice();
+  const sort = LIST_SORT[m.id];
+  if (sort) {
+    filtered.sort((a, b) => {
+      const x = a[sort.k], y = b[sort.k];
+      const c = (typeof x === 'number' && typeof y === 'number') ? x - y : String(x == null ? '' : x).localeCompare(String(y == null ? '' : y), 'zh');
+      return sort.dir === 'desc' ? -c : c;
+    });
+  }
+  const total = filtered.length;
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  let page = Math.min(LIST_PAGE[m.id] || 1, pages);
+  LIST_PAGE[m.id] = page;
+  const pageRows = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   const acts = (m.actions||[]).map((a,i) => '<button class="btn' + (m.noGenericAdd && i === 0 ? ' primary' : '') + '" data-act="' + i + '">' + esc(a.label) + '</button>').join('');
-  const cols = m.cols.map(c => '<th>' + esc(c.l) + '</th>').join('');
-  const body = filtered.map(r => {
+  const cols = m.cols.map(c => {
+    const arrow = sort && sort.k === c.k ? (sort.dir === 'desc' ? ' ↓' : ' ↑') : '';
+    return '<th class="sortable" data-sort="' + esc(c.k) + '" title="点击排序">' + esc(c.l) + arrow + '</th>';
+  }).join('');
+  const body = pageRows.map(r => {
     const cells = m.cols.map(c => {
       const v = r[c.k]; const s = String(v == null ? '' : v);
       const isStatus = /状态|意向|类型|方向|平台/.test(c.l);
@@ -1087,11 +1122,16 @@ function listHTML(m) {
       (m.rowActions||[]).map((a,i) => '<button class="btn mini ' + (a.danger ? 'danger' : 'primary') + '" data-rowact="' + i + '" data-id="' + r.id + '"' + (a.when && !a.when(r) ? ' disabled' : '') + '>' + esc(a.label) + '</button>').join('');
     return '<tr>' + cells + '<td>' + rowActs + '</td></tr>';
   }).join('');
+  const pager = pages > 1
+    ? '<div class="pager"><span>共 ' + total + ' 条 · 第 ' + page + '/' + pages + ' 页</span>' +
+      '<button class="btn mini" data-page="prev"' + (page <= 1 ? ' disabled' : '') + '>上一页</button>' +
+      '<button class="btn mini" data-page="next"' + (page >= pages ? ' disabled' : '') + '>下一页</button></div>'
+    : (total > 0 ? '<div class="pager"><span>共 ' + total + ' 条</span></div>' : '');
   return '<div class="page-head"><h1>' + esc(m.name) + '</h1><p>' + esc(m.desc) + '</p></div>' +
     '<div class="toolbar"><input class="search" id="listSearch" placeholder="搜索…" value="' + esc(SEARCH) + '">' +
     acts + (m.noGenericAdd ? '' : '<button class="btn primary" id="btnAdd">新增</button>') + '</div>' +
     '<div class="panel table-wrap"><table><thead><tr>' + cols + '<th>操作</th></tr></thead><tbody>' +
-    (body || '<tr><td colspan="' + (m.cols.length+1) + '" class="empty">暂无数据，点击上方「' + esc(m.noGenericAdd && m.actions && m.actions[0] ? m.actions[0].label : '新增') + '」开始</td></tr>') + '</tbody></table></div>';
+    (body || '<tr><td colspan="' + (m.cols.length+1) + '" class="empty">' + (kw ? '没有匹配「' + esc(SEARCH) + '」的记录' : '暂无数据<br><button class="btn primary mini" id="emptyCta" style="margin-top:10px">' + esc(m.noGenericAdd && m.actions && m.actions[0] ? m.actions[0].label : '新增') + '</button>') + '</td></tr>') + '</tbody></table></div>' + pager;
 }
 
 function bindPage(m) {
@@ -1107,14 +1147,24 @@ function bindPage(m) {
   if (m.custom === 'billing') return bindBilling();
   if (m.custom === 'security') return bindSecurity();
   const s = $('#listSearch');
-  if (s) s.oninput = () => { SEARCH = s.value; const pos = s.selectionStart; render(); const ns = $('#listSearch'); if (ns) { ns.focus(); ns.setSelectionRange(pos,pos); } };
+  if (s) s.oninput = () => { SEARCH = s.value; LIST_PAGE[m.id] = 1; const pos = s.selectionStart; render(); const ns = $('#listSearch'); if (ns) { ns.focus(); ns.setSelectionRange(pos,pos); } };
+  document.querySelectorAll('[data-sort]').forEach(th => th.onclick = () => {
+    const k = th.dataset.sort; const cur = LIST_SORT[m.id];
+    LIST_SORT[m.id] = (cur && cur.k === k && cur.dir === 'asc') ? { k, dir: 'desc' } : { k, dir: 'asc' };
+    LIST_PAGE[m.id] = 1; render();
+  });
+  document.querySelectorAll('[data-page]').forEach(b => b.onclick = () => {
+    LIST_PAGE[m.id] = Math.max(1, (LIST_PAGE[m.id] || 1) + (b.dataset.page === 'next' ? 1 : -1));
+    render();
+  });
   const add = $('#btnAdd'); if (add) add.onclick = () => openForm('新增 · ' + m.name, m.fields, {}, async v => { await api('/api/' + m.coll, 'POST', v); toast('已新增'); await reload(); });
+  const ec = $('#emptyCta'); if (ec) ec.onclick = () => { if (m.noGenericAdd && m.actions && m.actions[0]) openAction(m, m.actions[0]); else if (add) add.click(); };
   document.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => {
     const item = (DB[m.coll]||[]).find(x => x.id === b.dataset.edit);
     openForm('编辑 · ' + m.name, m.fields, item, async v => { await api('/api/' + m.coll + '/' + item.id, 'PUT', v); toast('已保存'); await reload(); });
   });
   document.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
-    if (!confirm('确认删除这条记录？')) return;
+    if (!(await confirmDlg('确认删除这条记录？删除后不可恢复。', '删除'))) return;
     await api('/api/' + m.coll + '/' + b.dataset.del, 'DELETE'); toast('已删除'); await reload();
   });
   document.querySelectorAll('[data-act]').forEach(b => b.onclick = () => openAction(m, m.actions[Number(b.dataset.act)]));
@@ -1216,20 +1266,20 @@ async function loadTenants() {
     document.querySelectorAll('[data-enter]').forEach(b => b.onclick = () => enterTenant(b.dataset.enter, b.dataset.name));
     document.querySelectorAll('[data-toggle]').forEach(b => b.onclick = async () => {
       const status = b.dataset.status === '正常' ? '停用' : '正常';
-      if (status === '停用' && !confirm('停用后该企业所有账号将无法登录，确认？')) return;
+      if (status === '停用' && !(await confirmDlg('停用后该企业所有账号将无法登录，确认停用？', '停用'))) return;
       await api('/api/platform/tenants/' + b.dataset.toggle, 'PATCH', { status });
       toast('已' + status); await loadTenants();
     });
-    document.querySelectorAll('[data-renew]').forEach(b => b.onclick = async () => {
-      const days = Number(prompt('延长多少天？（输入 30 表示续期一个月）', '30') || 0);
-      if (!days) return;
+    document.querySelectorAll('[data-renew]').forEach(b => b.onclick = () => openForm('续期 · ' + (b.dataset.name || ''), [F('days', '延长天数（30 = 一个月）', 'number')], { days: 30 }, async (v) => {
+      const days = Number(v.days || 0);
+      if (!days || days <= 0) throw new Error('请输入大于 0 的天数');
       const t = (PLATFORM.tenants || []).find(x => x.id === b.dataset.renew) || {};
       const base = t.trialEndsAt ? new Date(t.trialEndsAt) : new Date();
       const from = base.getTime() > Date.now() ? base : new Date();
       const end = new Date(from.getTime() + days * 86400000).toISOString();
       await api('/api/platform/tenants/' + b.dataset.renew, 'PATCH', { plan: '标准', status: '正常', trialEndsAt: end });
       toast('已续期 ' + days + ' 天'); await loadTenants();
-    });
+    }));
     document.querySelectorAll('[data-pwd]').forEach(b => b.onclick = () => openForm('重置管理员密码 · ' + b.dataset.name,
       [F('password', '新密码（至少 6 位）', 'password', [], true)], {}, async v => {
         if (!v.password || v.password.length < 6) throw new Error('密码至少 6 位');
@@ -1237,7 +1287,7 @@ async function loadTenants() {
         toast(r.msg || '已重置'); await loadTenants();
       }));
     document.querySelectorAll('[data-del-tenant]').forEach(b => b.onclick = async () => {
-      if (!confirm('删除后该企业所有数据将不可恢复，确认删除「' + b.dataset.name + '」？')) return;
+      if (!(await confirmDlg('删除后该企业所有数据将不可恢复，确认删除「' + b.dataset.name + '」？', '删除'))) return;
       await api('/api/platform/tenants/' + b.dataset.delTenant, 'DELETE');
       toast('已删除'); await loadTenants();
     });
