@@ -225,12 +225,22 @@ const byId = (id) => MODULES.find(m => m.id === id);
 const visibleModules = () => MODULES.filter(m => (isPlatform() ? !!m.platformOnly : !m.platformOnly));
 
 /* ---------------- 登录 ---------------- */
+/* 品牌标识：声波条 + 品牌渐变圆角方（侧边栏与登录页共用） */
+const LOGO_SVG = '<svg width="100%" height="100%" viewBox="0 0 34 34" aria-hidden="true"><defs><linearGradient id="lgGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3457d5"/><stop offset="1" stop-color="#7b46d8"/></linearGradient></defs><rect width="34" height="34" rx="9" fill="url(#lgGrad)"/><path d="M10 13.5v7M14.5 10v14M19 14.5v5M23.5 12v10" stroke="#fff" stroke-width="2.4" stroke-linecap="round" fill="none"/></svg>';
+/* 空状态插画：播报屏 + 声波（弱化色，不抢内容） */
+const EMPTY_SVG = '<svg width="72" height="52" viewBox="0 0 72 52" aria-hidden="true"><rect x="4" y="4" width="64" height="44" rx="8" fill="none" stroke="#b9c6e4" stroke-width="2"/><path d="M28 21v10M34 17v18M40 22v8M46 19v14" stroke="#8fa5dd" stroke-width="3" stroke-linecap="round"/></svg>';
+
 function renderLogin() {
   $('#appRoot').style.display = 'none';
   let tab = 'login';
   const draw = () => {
-    $('#loginRoot').innerHTML = '<div class="login-page"><div class="login-card">' +
-      '<h1>智讯云播</h1><p>智讯网络科技 · 直播语音中控</p>' +
+    $('#loginRoot').innerHTML = '<div class="login-page"><div class="login-shell">' +
+      '<div class="login-brand">' +
+        '<div class="brand-mark">' + LOGO_SVG + '</div>' +
+        '<h2>智讯云播</h2><p class="brand-slogan">一人控多场 · AI 直播语音中控</p>' +
+        '<ul class="brand-points"><li>8 种播报模式，话术自动轮播</li><li>声音克隆，用自己的声音开播</li><li>话术合规自检，开播前先过审</li></ul>' +
+      '</div>' +
+      '<div class="login-card">' +
       '<div class="login-tabs"><button data-tab="login" class="' + (tab === 'login' ? 'on' : '') + '">登录</button>' +
       '<button data-tab="reg" class="' + (tab === 'reg' ? 'on' : '') + '">免费开通</button></div>' +
       (tab === 'login'
@@ -247,7 +257,7 @@ function renderLogin() {
       '<div style="margin-top:14px;padding-top:12px;border-top:1px dashed var(--line);text-align:center">' +
         '<a href="/app.html" style="font-size:13px;font-weight:600;color:var(--brand)">📱 进入移动端 APP (H5) 预览台 →</a>' +
       '</div>' +
-      '</div></div>';
+      '</div></div></div>';
     document.querySelectorAll('.login-tabs button').forEach(b => b.onclick = () => { tab = b.dataset.tab; draw(); });
     const submitOnEnter = (btnId) => {
       document.querySelectorAll('.login-card input').forEach(inp => inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); const b = $(btnId); if (b) b.click(); } });
@@ -413,29 +423,80 @@ async function doLogout() {
 $('#logoutBtn').onclick = doLogout;
 
 /* ---------------- 仪表盘 ---------------- */
+/* 开播准备向导：四步按真实数据自动打勾，全完成或手动关闭后不再出现 */
+function setupSteps() {
+  const s = DB.settings || {};
+  const ttsOk = !!s.ttsProvider && (s.ttsProvider === 'custom' ? !!s.ttsBaseUrl : s.ttsApiKey === '******');
+  return [
+    { done: ttsOk, label: '配置语音合成', hint: '配好后音质完整，还能克隆自己的声音', go: 'system', btn: '去配置' },
+    { done: (DB.scripts || []).length > 0, label: '准备第一份话术', hint: 'AI 生成或粘贴现成稿子', go: 'scripts', btn: '去准备' },
+    { done: (DB.liveTasks || []).length > 0, label: '建开播任务', hint: '话术 + 音色 + 播报模式，一分钟建好', go: 'tasks', btn: '去创建' },
+    { done: (DB.liveSessions || []).length > 0 || (DB.livePlayLogs || []).length > 0, label: '完成首次开播', hint: '到播控台点开播，听听效果', go: 'console', btn: '去开播' },
+  ];
+}
+function setupChecklistHTML() {
+  let hidden = false;
+  try { hidden = localStorage.getItem('og_setup_hide') === '1'; } catch (e) {}
+  if (hidden) return '';
+  const steps = setupSteps();
+  const doneCount = steps.filter(x => x.done).length;
+  if (doneCount === steps.length) return '';
+  const rows = steps.map((x, i) =>
+    '<div class="setup-step' + (x.done ? ' done' : '') + '">' +
+      '<span class="setup-mark">' + (x.done ? '✓' : (i + 1)) + '</span>' +
+      '<span class="setup-text"><b>' + esc(x.label) + '</b><small>' + esc(x.hint) + '</small></span>' +
+      (x.done ? '<span class="setup-ok">已完成</span>' : '<button class="btn mini primary" data-go="' + x.go + '">' + esc(x.btn) + '</button>') +
+    '</div>').join('');
+  return '<div class="panel box setup-card"><div class="setup-head"><h3>开播准备</h3>' +
+    '<span class="setup-prog">已完成 ' + doneCount + '/' + steps.length + '</span>' +
+    '<span class="setup-bar"><i style="width:' + Math.round(doneCount / steps.length * 100) + '%"></i></span>' +
+    '<button class="setup-hide" id="setupHide" title="不再提示">不再提示</button></div>' + rows + '</div>';
+}
 function dashboardHTML() {
   const n = (k) => (DB[k] || []).length;
   const bal = (t) => (DB.ledgers || []).filter(x => x.type === t)
     .reduce((s, x) => s + (x.direction === '收入' ? 1 : -1) * Number(x.amount || 0), 0);
   const tasks = DB.liveTasks || [];
   const live = tasks.filter(t => t.status === '直播中');
+  const hoursBal = bal('直播时长'), powerBal = bal('算力');
+  const today = new Date().toISOString().slice(0, 10);
+  const todayPlays = (DB.livePlayLogs || []).filter(x => String(x.createdAt || '').slice(0, 10) === today).length;
+  const todayHours = (DB.liveSessions || []).filter(x => String(x.endedAt || x.createdAt || '').slice(0, 10) === today)
+    .reduce((s, x) => s + Number(x.hours || 0), 0);
   const cards = [
     ['直播位', n('liveSeats'), '可用的开播席位'],
     ['直播中', live.length, '正在跑的任务'],
-    ['直播时长', bal('直播时长').toFixed(1), '小时（余额）'],
-    ['音色库', n('voiceClones'), '主播 / 助播'],
-    ['话术', n('scripts'), '可复用的稿子'],
-    ['播报记录', n('livePlayLogs'), '话术 / 报时 / 插话']
+    ['时长余额', hoursBal.toFixed(1), '小时'],
+    ['算力余额', powerBal, '写稿 / 合成可用'],
+    ['今日播报', todayPlays, '条（话术/报时/插话）'],
+    ['今日时长', todayHours.toFixed(1), '小时（已结算场次）']
   ];
+  const liveStrip = live.length
+    ? '<div class="live-strip"><span class="live-dot"></span><b>正在直播 ' + live.length + ' 场</b>' +
+      live.map(t => '<span class="live-task">' + esc(t.name) + (t.progress && t.progress.startedAt ? ' · 已播 ' + Math.max(1, Math.round((Date.now() - t.progress.startedAt) / 60000)) + ' 分钟' : '') + '</span>').join('') +
+      '<span style="flex:1"></span><button class="btn primary mini" data-go="console">进入播控台</button></div>'
+    : '';
+  const lowBal = (hoursBal < 1 || powerBal < 50)
+    ? '<div class="lowbal-bar">⚠️ ' + (hoursBal < 1 ? '直播时长余额不足 1 小时' : '') + (hoursBal < 1 && powerBal < 50 ? '，' : '') + (powerBal < 50 ? '算力余额不足 50' : '') +
+      '，开播前先充值避免中断。<span style="flex:1"></span><button class="btn mini" data-go="cards">去兑换卡密</button></div>'
+    : '';
   const days = []; for (let i = 6; i >= 0; i--) { const d = new Date(Date.now() - i * 86400000); days.push(d.toISOString().slice(0, 10)); }
   const series = days.map(d => (DB.livePlayLogs || []).filter(x => String(x.createdAt || '').slice(0, 10) === d).length);
-  const max = Math.max(1, ...series);
-  const bars = days.map((d, i) => '<div class="bar" style="height:' + Math.max(6, series[i] / max * 120) + 'px" title="' + d + '：' + series[i] + ' 条">' + (series[i] > 0 ? '<b>' + series[i] + '</b>' : '') + '<span>' + d.slice(5) + '</span></div>').join('');
+  const hoursSeries = days.map(d => (DB.liveSessions || []).filter(x => String(x.endedAt || x.createdAt || '').slice(0, 10) === d)
+    .reduce((s, x) => s + Number(x.hours || 0), 0));
+  const max = Math.max(1, ...series), maxH = Math.max(0.1, ...hoursSeries);
+  const bars = days.map((d, i) =>
+    '<div class="bar-group" title="' + d + '：' + series[i] + ' 条 · ' + hoursSeries[i].toFixed(1) + ' 小时">' +
+      '<div class="bar" style="height:' + Math.max(6, series[i] / max * 120) + 'px">' + (series[i] > 0 ? '<b>' + series[i] + '</b>' : '') + '</div>' +
+      '<div class="bar hours" style="height:' + Math.max(6, hoursSeries[i] / maxH * 120) + 'px"></div>' +
+      '<span>' + d.slice(5) + '</span></div>').join('');
   const recent = (DB.livePlayLogs || []).slice(0, 6).map(x =>
     '<tr><td>' + esc(cut(x.task || '', 18)) + '</td><td>' + badge(x.type) + '</td><td>' + esc(cut(x.text, 50)) + '</td></tr>').join('');
   return '<div class="page-head"><h1>直播语音中控</h1><p>' + esc((DB.settings || {}).slogan || '一人控多场：话术、音色、报时、插话都在这里') + '</p></div>' +
+    setupChecklistHTML() + liveStrip + lowBal +
     '<div class="stats">' + cards.map(c => '<div class="stat"><span>' + c[0] + '</span><b>' + c[1] + '</b><small>' + c[2] + '</small></div>').join('') + '</div>' +
-    '<div class="grid2"><div class="panel box"><h3>近 7 天播报量</h3><div class="bars">' + bars + '</div></div>' +
+    '<div class="grid2"><div class="panel box"><h3>近 7 天播报量与直播时长</h3><div class="bars">' + bars + '</div>' +
+    '<div class="chart-legend"><span><i class="lg-plays"></i>播报条数</span><span><i class="lg-hours"></i>直播时长（小时）</span></div></div>' +
     '<div class="panel box"><h3>快捷入口</h3><div class="quick">' +
     ['console', 'tasks', 'scripts', 'voice', 'cards', 'finance'].map(id => '<button data-go="' + id + '">' + esc(byId(id).name) + '</button>').join('') +
     '</div><h3 style="margin-top:24px">最近播报</h3><div class="table-wrap"><table><thead><tr><th>任务</th><th>类型</th><th>内容</th></tr></thead><tbody>' +
@@ -443,6 +504,8 @@ function dashboardHTML() {
 }
 function bindDashboard() {
   document.querySelectorAll('[data-go]').forEach(b => b.onclick = () => navigate(b.dataset.go));
+  const hide = $('#setupHide');
+  if (hide) hide.onclick = () => { try { localStorage.setItem('og_setup_hide', '1'); } catch (e) {} render(); };
 }
 
 /* ---------------- 播控台 ---------------- */
@@ -1150,7 +1213,7 @@ function listHTML(m) {
     '<div class="toolbar"><input class="search" id="listSearch" placeholder="搜索…" value="' + esc(SEARCH) + '">' +
     acts + (m.noGenericAdd ? '' : '<button class="btn primary" id="btnAdd">新增</button>') + '</div>' +
     '<div class="panel table-wrap"><table><thead><tr>' + cols + '<th>操作</th></tr></thead><tbody>' +
-    (body || '<tr><td colspan="' + (m.cols.length+1) + '" class="empty">' + (kw ? '没有匹配「' + esc(SEARCH) + '」的记录' : '暂无数据<br><button class="btn primary mini" id="emptyCta" style="margin-top:10px">' + esc(m.noGenericAdd && m.actions && m.actions[0] ? m.actions[0].label : '新增') + '</button>') + '</td></tr>') + '</tbody></table></div>' + pager;
+    (body || '<tr><td colspan="' + (m.cols.length+1) + '" class="empty">' + (kw ? '没有匹配「' + esc(SEARCH) + '」的记录' : EMPTY_SVG + '<br>暂无数据<br><button class="btn primary mini" id="emptyCta" style="margin-top:10px">' + esc(m.noGenericAdd && m.actions && m.actions[0] ? m.actions[0].label : '新增') + '</button>') + '</td></tr>') + '</tbody></table></div>' + pager;
 }
 
 function bindPage(m) {

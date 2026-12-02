@@ -1581,3 +1581,20 @@ body.real-device .floating-exit-full {
 
 /* ---- 5 个子 tab 时缩小字号，避免挤压 ---- */
 .segmented .seg-btn{padding-left:6px;padding-right:6px;font-size:12px}
+
+/* ---------- 开播准备清单（与 PC 同口径） ---------- */
+.setup-card { padding: 12px 14px; }
+.setup-head { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+.setup-head b { font-size: 14px; }
+.setup-prog { font-size: 11.5px; color: var(--ink-3); }
+.setup-bar { flex: 1; height: 6px; background: rgba(148, 163, 210, 0.18); border-radius: 99px; overflow: hidden; }
+.setup-bar i { display: block; height: 100%; background: var(--grad-brand); border-radius: 99px; }
+.setup-hide { background: none; border: 0; color: var(--ink-3); font-size: 11.5px; cursor: pointer; padding: 2px 4px; }
+.setup-step { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); }
+.setup-mark { width: 24px; height: 24px; border-radius: 50%; background: rgba(148, 163, 210, 0.14); border: 1px solid var(--line-strong); color: var(--ink-2); display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; flex-shrink: 0; }
+.setup-step.done .setup-mark { background: var(--ok); border-color: var(--ok); color: #fff; }
+.setup-text { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.setup-text b { font-size: 13px; }
+.setup-text small { color: var(--ink-3); font-size: 11px; }
+.setup-step.done .setup-text b { color: var(--ink-3); }
+.setup-ok { font-size: 11.5px; color: var(--ok); }

@@ -769,6 +769,39 @@
      Tab 1：工作台（Home — 资产概览 / 8宫格金刚区 / 快捷开播 / 直播位 / 超管租户）
      ========================================================================== */
 
+  /* 开播准备清单（与 PC 仪表盘同口径）：四步按真实数据打勾，全完成或手动关闭后不再出现 */
+  function setupCardHTML() {
+    let hidden = false;
+    try { hidden = localStorage.getItem('h5_setup_hide') === '1'; } catch (e) {}
+    if (hidden) return '';
+    const s = STATE.db.settings || {};
+    const ttsOk = !!s.ttsProvider && (s.ttsProvider === 'custom' ? !!s.ttsBaseUrl : s.ttsApiKey === '******');
+    const steps = [
+      { done: ttsOk, label: '配置语音合成', hint: '在 PC 管理端「系统与管理」里填', act: 'pc', btn: 'PC 端配置' },
+      { done: (STATE.db.scripts || []).length > 0, label: '准备第一份话术', hint: 'AI 生成或粘贴现成稿子', act: 'studio', btn: '去准备' },
+      { done: (STATE.db.liveTasks || []).length > 0, label: '建开播任务', hint: '话术 + 音色 + 播报模式', act: 'live', btn: '去创建' },
+      { done: (STATE.db.liveSessions || []).length > 0 || (STATE.db.livePlayLogs || []).length > 0, label: '完成首次开播', hint: '到中控台点开播听听效果', act: 'live', btn: '去开播' },
+    ];
+    const doneCount = steps.filter((x) => x.done).length;
+    if (doneCount === steps.length) return '';
+    const rows = steps.map((x, i) => `
+      <div class="setup-step${x.done ? ' done' : ''}">
+        <span class="setup-mark">${x.done ? '✓' : (i + 1)}</span>
+        <span class="setup-text"><b>${esc(x.label)}</b><small>${esc(x.hint)}</small></span>
+        ${x.done ? '<span class="setup-ok">已完成</span>' : `<button class="m-btn sm primary" data-setup="${x.act}">${esc(x.btn)}</button>`}
+      </div>`).join('');
+    return `
+      <div class="card setup-card">
+        <div class="setup-head">
+          <b>开播准备</b>
+          <span class="setup-prog">已完成 ${doneCount}/${steps.length}</span>
+          <span class="setup-bar"><i style="width:${Math.round(doneCount / steps.length * 100)}%"></i></span>
+          <button class="setup-hide" id="setupHideBtn">不再提示</button>
+        </div>
+        ${rows}
+      </div>`;
+  }
+
   function renderHomeTab() {
     const vp = $('#viewport');
     const ctx = STATE.ctx || {};
@@ -804,6 +837,8 @@
       ` : ''}
 
       ${ctx.isPlatform ? buildPlatformBannerHTML() : ''}
+
+      ${setupCardHTML()}
 
       <!-- 核心资产大卡 -->
       <div class="hero-card">
@@ -932,6 +967,14 @@
     $('#btnNotices').onclick = openNoticesSheet;
     $('#heroRedeemBtn').onclick = openRedeemSheet;
     $('#heroGoLiveBtn').onclick = () => switchTab('live');
+    $$('[data-setup]', vp).forEach((b) => {
+      b.onclick = () => {
+        if (b.dataset.setup === 'pc') toast('请在 PC 管理端「系统与管理 → 语音合成与音色复刻」里配置');
+        else switchTab(b.dataset.setup);
+      };
+    });
+    const sh = $('#setupHideBtn');
+    if (sh) sh.onclick = () => { try { localStorage.setItem('h5_setup_hide', '1'); } catch (e) {} renderHomeTab(); };
     $('#homeNewTaskLink').onclick = () => openTaskEditorSheet(null);
     $('#homeSeatCardBtn').onclick = openSeatCardsSheet;
 
