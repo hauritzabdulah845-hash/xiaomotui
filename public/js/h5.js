@@ -664,18 +664,18 @@
         ${authMode === 'login' ? `
           <div class="form-field">
             <label>登录账号</label>
-            <input class="form-input" id="h5User" value="demo" placeholder="请输入企业账号">
+            <input class="form-input" id="h5User" value="" placeholder="请输入企业账号（新用户点上方「免费开通」）">
           </div>
           <div class="form-field">
             <label>登录密码</label>
-            <input class="form-input" id="h5Pass" type="password" value="123456" placeholder="请输入密码">
+            <input class="form-input" id="h5Pass" type="password" value="" placeholder="请输入密码">
           </div>
           <button class="m-btn primary block" id="h5LoginBtn" style="margin-top:6px;padding:12px">立即进入 APP</button>
 
           <div class="demo-quick-box">
-            <span>⚡ 演示快捷切换（点击即填并登录）：</span>
+            <span>⚡ 快捷入口（首次使用推荐点右上角「免费开通」，即送试用礼包）：</span>
             <div style="display:flex;gap:8px">
-              <button class="m-btn sm" style="flex:1" data-quick="demo">企业主播端 (demo)</button>
+              <button class="m-btn sm primary" style="flex:1" id="h5GoRegQuick">✨ 30秒免费注册体验</button>
               <button class="m-btn sm" style="flex:1" data-quick="admin">平台超管端 (admin)</button>
             </div>
           </div>
@@ -717,14 +717,21 @@
           STATE.mustChange = !!d.mustChangePassword;
           toast('登录成功，欢迎回来');
           await reloadDB();
-        } catch (e) { toast(e.message); }
+        } catch (e) {
+          toast(u === 'admin' && e.message.includes('错误') ? '平台超管已修改默认密码，请手动输入登录' : e.message);
+        }
       };
       $('#h5LoginBtn').onclick = () => doSub($('#h5User').value.trim(), $('#h5Pass').value);
+      ['#h5User', '#h5Pass'].forEach((s) => {
+        const el = $(s);
+        if (el) el.onkeydown = (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); $('#h5LoginBtn').click(); } };
+      });
+      if ($('#h5GoRegQuick')) $('#h5GoRegQuick').onclick = () => { authMode = 'reg'; renderAuthScreen(); };
       $$('[data-quick]', root).forEach((b) => {
         b.onclick = () => doSub(b.dataset.quick, '123456');
       });
     } else {
-      $('#h5RegBtn').onclick = async () => {
+      const doH5Reg = async () => {
         try {
           const d = await api('/api/register', 'POST', {
             companyName: $('#regCompany').value.trim(),
@@ -740,6 +747,11 @@
           await reloadDB();
         } catch (e) { toast(e.message); }
       };
+      $('#h5RegBtn').onclick = doH5Reg;
+      ['#regCompany', '#regUser', '#regPhone', '#regPass'].forEach((s) => {
+        const el = $(s);
+        if (el) el.onkeydown = (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); doH5Reg(); } };
+      });
     }
   }
 
@@ -2531,15 +2543,26 @@
                 const t = activeTask();
                 if (!t) { toast('请先创建开播任务'); return; }
                 try {
-                  const segs = String(r.content || '').split(/\n{2,}【|【/).map((x) => x.trim()).filter(Boolean);
-                  const stream = (segs.length ? segs : [r.content]).slice(0, 8).map((text, i) => ({
-                    key: 'p' + (i + 1), name: '第 ' + (i + 1) + ' 段', text, minutes: 3,
-                  }));
+                  const v0 = r.versions && r.versions[0];
+                  let stream = [];
+                  if (v0 && Array.isArray(v0.paras) && v0.paras.length) {
+                    stream = v0.paras.map((p, i) => ({
+                      key: p.key || ('p' + (i + 1)),
+                      name: String(p.name || ('第 ' + (i + 1) + ' 段')).replace(/^第\d+段\s*[·:：\-]\s*/, ''),
+                      text: p.text,
+                      minutes: Number(p.minutes) || 3,
+                    }));
+                  } else {
+                    const segs = String(r.content || '').split(/\n{2,}【|【/).map((x) => x.trim()).filter(Boolean);
+                    stream = (segs.length ? segs : [r.content]).slice(0, 8).map((text, i) => ({
+                      key: 'p' + (i + 1), name: '第 ' + (i + 1) + ' 段', text, minutes: 3,
+                    }));
+                  }
                   await api('/api/action/saveLiveTask', 'POST', {
                     id: t.id, name: t.name, platform: t.platform, stream, productId: pr.id,
                   });
                   closeSheet();
-                  toast('已应用到「' + t.name + '」');
+                  toast('已应用第 1 版干净口播稿到「' + t.name + '」');
                   await reloadDB();
                 } catch (e) { toast(e.message); }
               };

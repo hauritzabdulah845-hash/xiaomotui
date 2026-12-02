@@ -219,23 +219,33 @@ function renderLogin() {
       '</div>' +
       '</div></div>';
     document.querySelectorAll('.login-tabs button').forEach(b => b.onclick = () => { tab = b.dataset.tab; draw(); });
-    if (tab === 'login') $('#loginBtn').onclick = async () => {
-      try {
-        const d = await api('/api/login', 'POST', { username: $('#lu').value.trim(), password: $('#lp').value });
-        await enter(d);
-      } catch (e) { toast(e.message); }
+    const bindEnter = (sel, fn) => {
+      sel.forEach(id => { const el = $(id); if (el) el.onkeydown = (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); fn(); } }; });
     };
-    else $('#regBtn').onclick = async () => {
-      try {
-        const d = await api('/api/register', 'POST', {
-          companyName: $('#rc').value.trim(), contactName: $('#rn').value.trim(),
-          phone: $('#rp').value.trim(), username: $('#ru').value.trim(), password: $('#rw').value,
-          brandCode
-        });
-        toast('开通成功，欢迎使用');
-        await enter(d);
-      } catch (e) { toast(e.message); }
-    };
+    if (tab === 'login') {
+      const doLogin = async () => {
+        try {
+          const d = await api('/api/login', 'POST', { username: $('#lu').value.trim(), password: $('#lp').value });
+          await enter(d);
+        } catch (e) { toast(e.message); }
+      };
+      $('#loginBtn').onclick = doLogin;
+      bindEnter(['#lu', '#lp'], doLogin);
+    } else {
+      const doReg = async () => {
+        try {
+          const d = await api('/api/register', 'POST', {
+            companyName: $('#rc').value.trim(), contactName: $('#rn').value.trim(),
+            phone: $('#rp').value.trim(), username: $('#ru').value.trim(), password: $('#rw').value,
+            brandCode
+          });
+          toast('开通成功，已赠送新手试用礼包');
+          await enter(d);
+        } catch (e) { toast(e.message); }
+      };
+      $('#regBtn').onclick = doReg;
+      bindEnter(['#rc', '#rn', '#rp', '#ru', '#rw'], doReg);
+    }
   };
   draw();
   if (!BRAND) loadPublicBrand().then(() => { if (!TOKEN) draw(); });
@@ -253,7 +263,8 @@ async function enter(d) {
     renderForceChange();
     return;
   }
-  const target = (location.hash || '').replace(/^#\/?/, '');
+  const rawTarget = (location.hash || '').replace(/^#\/?/, '').split('?')[0];
+  const target = rawTarget === 'hub' ? 'console' : rawTarget;
   CURRENT = (target && byId(target)) ? target : (isPlatform() ? 'tenants' : 'dashboard');
   if (location.hash !== '#/' + CURRENT) location.hash = '/' + CURRENT;
   render();
@@ -782,7 +793,7 @@ let WIZ = {
   price: '',
   scene: '带货直播',
   platform: '抖音',
-  audioMode: 0,
+  audioMode: 5,
   language: '中文',
   dialect: '普通话',
   streamText: '',
@@ -791,6 +802,16 @@ let WIZ = {
   parsedRoom: null,
   seatId: ''
 };
+let WIZ_JUST_LAUNCHED = false;
+
+function buildQuickStarterScript(prodName, selling, price) {
+  const nm = prodName || '夏季冰丝防晒衣';
+  const sell = selling || 'UPF50+防晒，凉感透气，源头直发';
+  const pr = price || '79元';
+  return '【开场暖场】欢迎来到直播间，新朋友点个免费关注不迷路！今天重点给家人们安排这款' + nm + '。\n' +
+    '【卖点循环】咱们这款主打' + sell + '，今天直播间专属到手价只要 ' + pr + '，支持七天无理由，拍下优先发货！\n' +
+    '【逼单促单】库存限时特惠中，想要的朋友直接点击左下角 1 号购物车链接下单即可，有尺码或规格问题直接在公屏打出来！';
+}
 
 function dashboardHTML() {
   const n = (k) => (DB[k] || []).length;
@@ -803,13 +824,18 @@ function dashboardHTML() {
   const live = tasks.filter(t => t.status === '直播中');
   if (!WIZ.voiceId && voices.length) WIZ.voiceId = voices[0].id;
   if (!WIZ.seatId && seats.length) WIZ.seatId = seats[0].id;
-  if (!WIZ.productId && prods.length) WIZ.productId = prods[0].id;
+  if (!WIZ.productId && prods.length) {
+    WIZ.productId = prods[0].id;
+    if (!WIZ.productName) WIZ.productName = prods[0].name || '';
+    if (!WIZ.sellingPoints && prods[0].sellingPoints) WIZ.sellingPoints = prods[0].sellingPoints.join('，');
+    if (!WIZ.price && prods[0].price != null) WIZ.price = String(prods[0].price) + (prods[0].unit ? ('元/' + prods[0].unit) : '元');
+  }
 
   const selVoice = voices.find(v => v.id === WIZ.voiceId);
   const stepTabs = [
     { num: 1, title: '① 选定 / 5秒复刻音色', sub: selVoice ? ('已选：' + selVoice.name) : '录 5–15 秒或选默认音色', done: !!selVoice },
-    { num: 2, title: '② 选商品生成分段话术', sub: WIZ.streamText ? ('已生成 ' + WIZ.streamText.length + ' 字话术') : '选商品与 8 种播报模式', done: !!WIZ.streamText.trim() },
-    { num: 3, title: '③ 接弹幕直连一键开播', sub: WIZ.parsedRoom ? (WIZ.parsedRoom.platformName + ' · ' + WIZ.parsedRoom.roomId) : '粘贴直播间链接直接启动', done: live.length > 0 }
+    { num: 2, title: '② 选商品生成分段话术', sub: WIZ.streamText ? ('已备好 ' + WIZ.streamText.length + ' 字分段话术') : '选商品与 8 种播报模式', done: !!WIZ.streamText.trim() },
+    { num: 3, title: '③ 接弹幕直连一键开播', sub: WIZ.parsedRoom ? (WIZ.parsedRoom.platformName + ' · ' + WIZ.parsedRoom.roomId) : '选机位或贴链接直接开播', done: live.length > 0 }
   ].map(s => '<div class="wiz-step' + (WIZ.step === s.num ? ' active' : (s.done ? ' done' : '')) + '" data-wstep="' + s.num + '">' +
     '<div class="wiz-num">' + (s.done && WIZ.step !== s.num ? '✓' : s.num) + '</div>' +
     '<div class="wiz-step-meta"><b>' + esc(s.title) + '</b><small>' + esc(s.sub) + '</small></div></div>').join('');
@@ -818,16 +844,22 @@ function dashboardHTML() {
   if (WIZ.step === 1) {
     const previewList = voices.slice(0, 4);
     stepBody =
-      '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">' +
-        '<div><b>选择本次直播的主播音色</b> <span class="muted">点击卡片即可试听声线与方言效果</span></div>' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px">' +
+        '<div><b>选择本次直播的主播音色</b> <span class="muted">直接点「试听」体验声音；未配云端 TTS Key 时自动用浏览器语音免费试听</span></div>' +
         '<div style="display:flex;gap:8px"><button class="btn primary mini" id="wizRecVoice" type="button">🎙️ 录制 5–15 秒声音复刻</button><button class="btn mini" data-go="voice" type="button">进入完整音色库</button></div>' +
       '</div>' +
       '<div class="voice-grid">' + (previewList.map((v, i) => voiceCardHTML(v, i, WIZ.voiceId, true)).join('') || '<div class="empty">暂无音色，点右上角「录制 5–15 秒声音复刻」立即新建</div>') + '</div>';
   } else if (WIZ.step === 2) {
     const prodOpts = '<option value="">— 手动填写商品卖点 —</option>' + prods.map(p => '<option value="' + esc(p.id) + '"' + (WIZ.productId === p.id ? ' selected' : '') + '>' + esc(p.name) + '（¥' + esc(p.price) + '）</option>').join('');
     const modeOpts = [
-      [0,'0 · 关闭增强（按话术顺序循环）'], [1,'1 · 碎片化主辅音频混播'], [2,'2 · 助播接话模式'],
-      [3,'3 · 纯碎片随机连播'], [4,'4 · 全自由随机播'], [5,'5 · 一句一插播模式'], [6,'6 · 商品多段精讲'], [7,'7 · 二创去重混音']
+      [5,'5 · 全拟人模式（推荐：自然停顿+自动答弹幕）'],
+      [1,'1 · 半自由模式（按话术逐段播+弹幕插话）'],
+      [0,'0 · 全自由模式（AI 自由讲解商品与答疑）'],
+      [4,'4 · 碎片化音频（AI 与上传主辅实录混播）'],
+      [3,'3 · 助播模式（真人主讲，AI 仅欢迎/报时/答疑）'],
+      [2,'2 · 关闭模式（严格按原稿朗读，不改写）'],
+      [6,'6 · 唠星人模式（不播商品稿，纯公屏高频互动）'],
+      [7,'7 · 碎音频二创（历史音频切片随机去重重组）']
     ].map(m => '<option value="' + m[0] + '"' + (Number(WIZ.audioMode) === m[0] ? ' selected' : '') + '>' + esc(m[1]) + '</option>').join('');
     const curProd = prods.find(p => p.id === WIZ.productId);
     stepBody =
@@ -835,7 +867,7 @@ function dashboardHTML() {
         '<div class="field"><label>关联商品素材（可选）</label><select id="wProdId">' + prodOpts + '</select></div>' +
         '<div class="field"><label>主推商品名 / 直播主题</label><input id="wProdName" value="' + esc(WIZ.productName || (curProd ? curProd.name : '夏季冰丝防晒衣')) + '"></div>' +
         '<div class="field"><label>核心卖点（用逗号分隔）</label><input id="wSell" value="' + esc(WIZ.sellingPoints || (curProd && curProd.sellingPoints ? curProd.sellingPoints.join('，') : 'UPF50+防晒，凉感透气，今天直降')) + '"></div>' +
-        '<div class="field"><label>直播间到手价</label><input id="wPrice" value="' + esc(WIZ.price || (curProd ? curProd.price : '79元')) + '"></div>' +
+        '<div class="field"><label>直播间到手价</label><input id="wPrice" value="' + esc(WIZ.price || (curProd ? (curProd.price + '元') : '79元')) + '"></div>' +
         '<div class="field"><label>直播场景</label><select id="wScene"><option' + (WIZ.scene==='带货直播'?' selected':'') + '>带货直播</option><option' + (WIZ.scene==='团购直播'?' selected':'') + '>团购直播</option><option' + (WIZ.scene==='普通直播'?' selected':'') + '>普通直播</option><option' + (WIZ.scene==='私域引流'?' selected':'') + '>私域引流</option></select></div>' +
         '<div class="field"><label>8 种播报模式</label><select id="wMode">' + modeOpts + '</select></div>' +
         '<div class="field"><label>播报语种</label><select id="wLang">' + ['中文','英语','日语','韩语','泰语','越南语','马来语','印尼语','西班牙语'].map(l => '<option' + (WIZ.language===l?' selected':'') + '>' + l + '</option>').join('') + '</select></div>' +
@@ -843,24 +875,35 @@ function dashboardHTML() {
       '</div>' +
       '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px">' +
         '<button class="btn primary" id="wGenScript" type="button">✨ 一键生成分段话术（含合规自检）</button>' +
-        '<button class="btn" id="wSampleScript" type="button">填入示范话术</button>' +
+        '<button class="btn" id="wSampleScript" type="button">快速填入 3 段示范稿</button>' +
+        '<span class="muted">直接点「下一步」时，若口播稿为空将自动为您补好一段开播稿</span>' +
       '</div>' +
       (WIZ.riskNotice ? '<div class="tip" style="margin-top:8px">' + esc(WIZ.riskNotice) + '</div>' : '') +
-      '<div class="field full" style="margin-top:12px"><label>口播话术预览与微调（支持【开场】【循环】【逼单】自动分段）</label>' +
-      '<textarea id="wScriptText" style="min-height:140px">' + esc(WIZ.streamText) + '</textarea></div>';
+      '<div class="field full" style="margin-top:12px"><label>口播话术预览与微调（【小标题】自动分段，含「循环/卖点」段将循环播报）</label>' +
+      '<textarea id="wScriptText" style="min-height:140px" placeholder="点击上方「一键生成分段话术」或直接粘贴文案…">' + esc(WIZ.streamText) + '</textarea></div>';
   } else {
     const seatOpts = seats.map(s => '<option value="' + esc(s.id) + '"' + (WIZ.seatId === s.id ? ' selected' : '') + '>' + esc(s.name) + '（' + esc(s.status) + ' · 余 ' + (s.hours || 0) + 'h）</option>').join('');
+    const modeLabel = { 5: '全拟人模式', 1: '半自由模式', 0: '全自由模式', 4: '碎片化音频', 3: '助播模式', 2: '关闭模式', 6: '唠星人模式', 7: '碎音频二创' }[WIZ.audioMode] || '全拟人模式';
+    const segCount = (WIZ.streamText.match(/【[^】]+】/g) || []).length || (WIZ.streamText.trim() ? 1 : 3);
     stepBody =
+      '<div class="panel box" style="background:#f8faff;margin-bottom:14px">' +
+        '<div style="font-size:12px;color:var(--sub);margin-bottom:6px">开播配置确认清单：</div>' +
+        '<div style="display:flex;gap:14px;flex-wrap:wrap;font-size:13px">' +
+          '<span>🎙️ 主播音色：<b>' + esc(selVoice ? selVoice.name : '默认音色') + '</b></span>' +
+          '<span>🎛️ 模式/语种：<b>' + esc(modeLabel) + ' · ' + esc(WIZ.language) + '/' + esc(WIZ.dialect) + '</b></span>' +
+          '<span>📝 口播分段：<b>约 ' + segCount + ' 段</b></span>' +
+        '</div>' +
+      '</div>' +
       '<div class="form-grid">' +
-        '<div class="field"><label>开播直播位</label><select id="wSeatId">' + (seatOpts || '<option value="">自动使用默认直播位</option>') + '</select></div>' +
+        '<div class="field"><label>开播直播位</label><select id="wSeatId">' + (seatOpts || '<option value="">自动使用试用额度</option>') + '</select></div>' +
         '<div class="field"><label>目标平台</label><select id="wPlat">' + ['抖音','快手','视频号','淘宝直播','拼多多','京东','小红书','B站'].map(p => '<option' + (WIZ.platform===p?' selected':'') + '>' + p + '</option>').join('') + '</select></div>' +
-        '<div class="field full"><label>直播间分享链接 / 口令（选填，填后开播同时启动 13 平台实时弹幕直连）</label>' +
-          '<div style="display:flex;gap:8px"><input id="wShareUrl" style="flex:1" placeholder="例如：https://live.bilibili.com/21452505 或 抖音分享口令" value="' + esc(WIZ.shareUrl) + '">' +
+        '<div class="field full"><label>直播间链接 / 分享口令（选填，不填也可先开播出声试跑）</label>' +
+          '<div style="display:flex;gap:8px"><input id="wShareUrl" style="flex:1" placeholder="例如：https://live.bilibili.com/21452505 或 抖音/快手直播链接" value="' + esc(WIZ.shareUrl) + '">' +
           '<button class="btn" id="wParseUrl" type="button">解析房间</button></div>' +
           (WIZ.parsedRoom ? '<div class="tip ok-t" style="margin-top:6px">✅ 已识别：' + esc(WIZ.parsedRoom.platformName) + ' · 房间号 ' + esc(WIZ.parsedRoom.roomId) + '（推荐模式：' + esc(WIZ.parsedRoom.recommendedMode) + '）</div>' : '') +
         '</div>' +
       '</div>' +
-      '<div class="tip">确认后点击下方「🚀 一键创建任务并立即开播」，将自动进入一体式「云播控台」大屏，可在同屏查看麦克风实时电平、13 平台弹幕互动与独立播放器。</div>';
+      '<div class="tip">点击下方「🚀 创建任务并立即开播」后，将自动跳转「一体式云播控大屏」，再点一下「🎧 打开独立云播放器」即可听到语音播报。</div>';
   }
 
   const wizardHtml =
@@ -930,7 +973,14 @@ function bindDashboard() {
   }
 
   if ($('#wPrev')) $('#wPrev').onclick = () => { saveWizStepInputs(); WIZ.step = Math.max(1, WIZ.step - 1); render(); };
-  if ($('#wNext')) $('#wNext').onclick = () => { saveWizStepInputs(); WIZ.step = Math.min(3, WIZ.step + 1); render(); };
+  if ($('#wNext')) $('#wNext').onclick = () => {
+    saveWizStepInputs();
+    if (WIZ.step === 2 && !WIZ.streamText.trim()) {
+      WIZ.streamText = buildQuickStarterScript(WIZ.productName, WIZ.sellingPoints, WIZ.price);
+    }
+    WIZ.step = Math.min(3, WIZ.step + 1);
+    render();
+  };
   if ($('#wizRecVoice')) $('#wizRecVoice').onclick = () => openQuickVoiceRecorder((item) => { WIZ.voiceId = item.id; render(); });
 
   document.querySelectorAll('[data-vaud]').forEach(b => b.onclick = () => playVoiceAudition(b.dataset.vaud, VOICE_PREVIEW_TEXT, b.dataset.wave || ''));
@@ -949,8 +999,7 @@ function bindDashboard() {
   };
   if ($('#wSampleScript')) $('#wSampleScript').onclick = () => {
     saveWizStepInputs();
-    const nm = WIZ.productName || '热销好物';
-    WIZ.streamText = '【开场】欢迎来到直播间，新朋友先点关注！今天重点介绍' + nm + '。\n【循环卖点】' + (WIZ.sellingPoints || '品质优选，实用百搭') + '，现在拍下享直播间专属价 ' + (WIZ.price || '优惠价') + '。\n【逼单】库存有限，需要的朋友直接看左下角链接下单！';
+    WIZ.streamText = buildQuickStarterScript(WIZ.productName, WIZ.sellingPoints, WIZ.price);
     render();
   };
   if ($('#wGenScript')) $('#wGenScript').onclick = async () => {
@@ -964,9 +1013,14 @@ function bindDashboard() {
         selling: WIZ.sellingPoints,
         price: WIZ.price,
       });
-      WIZ.streamText = r.content || '';
+      const v0 = r.versions && r.versions[0];
+      if (v0 && Array.isArray(v0.paras) && v0.paras.length) {
+        WIZ.streamText = v0.paras.map((p, i) => '【' + String(p.name || ('第' + (i + 1) + '段')).slice(0, 10) + '】' + p.text).join('\n');
+      } else {
+        WIZ.streamText = r.content || '';
+      }
       WIZ.riskNotice = r.notice || '';
-      toast('已生成结构化分段话术');
+      toast('已生成结构化分段话术（已提取第 1 版干净口播稿）');
       await reload();
       WIZ.step = 2;
       render();
@@ -987,8 +1041,7 @@ function bindDashboard() {
   if ($('#wLaunch')) $('#wLaunch').onclick = async () => {
     saveWizStepInputs();
     if (!WIZ.streamText.trim()) {
-      const nm = WIZ.productName || '默认商品';
-      WIZ.streamText = '【开场】欢迎大家来到直播间！今天主推' + nm + '。\n【循环卖点】' + (WIZ.sellingPoints || '性价比极高，直播间下单即发') + '。';
+      WIZ.streamText = buildQuickStarterScript(WIZ.productName, WIZ.sellingPoints, WIZ.price);
     }
     const btn = $('#wLaunch'); btn.disabled = true; btn.textContent = '正在开播…';
     try {
@@ -998,10 +1051,12 @@ function bindDashboard() {
         platform: WIZ.platform,
         seatId: WIZ.seatId || '',
         productId: WIZ.productId || '',
+        liveUrl: WIZ.shareUrl || '',
+        roomId: (WIZ.parsedRoom && WIZ.parsedRoom.roomId) || '',
         language: WIZ.language,
         dialect: WIZ.dialect,
         voice: { anchor: WIZ.voiceId || '', partners: [] },
-        audio: { mode: Number(WIZ.audioMode) || 0 },
+        audio: { mode: Number(WIZ.audioMode) },
         streamText: WIZ.streamText,
       });
       const tid = saved.item.id;
@@ -1010,6 +1065,7 @@ function bindDashboard() {
         await api('/api/barrage/start', 'POST', { taskId: tid, shareUrl: WIZ.shareUrl, mode: 'auto' }).catch(() => {});
       }
       LIVE_ID = tid;
+      WIZ_JUST_LAUNCHED = true;
       toast('🎉 开播成功！已进入一体式云播控台');
       await reload();
       navigate('console');
@@ -1086,7 +1142,15 @@ async function loadConsole() {
   const box = $('#consoleBody');
   if (!box) return;
   if (!LIVE_ID) {
-    box.innerHTML = '<div class="panel box"><p class="muted">还没有开播任务，点击顶部「+ 新建任务」或回到「极速开播向导」一键创建。</p></div>';
+    box.innerHTML = '<div class="panel box" style="text-align:center;padding:34px 20px">' +
+      '<h3>还没有开播任务</h3>' +
+      '<p class="muted" style="margin:6px 0 16px">新手只需 30 秒：选音色 → 一键生成商品话术 → 直接开播。</p>' +
+      '<div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap">' +
+        '<button class="btn primary" id="cGoWiz">⚡ 打开三步极速开播向导</button>' +
+        '<button class="btn" id="cEmptyNew">+ 手动新建任务</button>' +
+      '</div></div>';
+    if ($('#cGoWiz')) $('#cGoWiz').onclick = () => navigate('dashboard');
+    if ($('#cEmptyNew')) $('#cEmptyNew').onclick = newTaskForm;
     return;
   }
 
@@ -1125,7 +1189,19 @@ async function loadConsole() {
     '<td><button class="btn mini" data-hubact="pause" data-id="' + esc(s.taskId) + '">暂停</button> ' +
     '<button class="btn mini" data-hubact="resume" data-id="' + esc(s.taskId) + '">恢复</button></td></tr>').join('');
 
+  const launchGuideHtml = WIZ_JUST_LAUNCHED
+    ? '<div class="panel box" id="wizGuideBanner" style="margin-bottom:16px;background:linear-gradient(90deg,#ecfdf5,#eef3ff);border:1px solid #86efac;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">' +
+        '<div><b>🎉 直播已启动！下一步只需两步：</b>' +
+        '<span class="muted"> ① 点右侧「立即打开独立云播放器」出声（可用 VB-CABLE 虚拟声卡或外放收音）；② 如需抓抖音/快手等公屏弹幕，点中栏「Chrome 扩展包」拖进浏览器即可。</span></div>' +
+        '<div style="display:flex;gap:8px;flex-shrink:0">' +
+          '<button class="btn primary mini" id="cGuidePlayer">🎧 立即打开云播放器出声</button>' +
+          '<button class="btn mini" id="cGuideClose">知道了</button>' +
+        '</div>' +
+      '</div>'
+    : '';
+
   box.innerHTML =
+    launchGuideHtml +
     '<div class="cockpit-grid">' +
       /* 左栏：提词高对比播放器 + 话术段落 + 播控参数 */
       '<div>' +
@@ -1218,6 +1294,8 @@ async function loadConsole() {
     '</div>';
 
   bindVuMeter('cockpit');
+  if ($('#cGuidePlayer')) $('#cGuidePlayer').onclick = () => window.open('/player.html?taskId=' + encodeURIComponent(LIVE_ID), '_blank', 'noopener');
+  if ($('#cGuideClose')) $('#cGuideClose').onclick = () => { WIZ_JUST_LAUNCHED = false; const g = $('#wizGuideBanner'); if (g) g.remove(); };
 
   document.querySelectorAll('[data-seg]').forEach(el => el.onclick = async () => {
     try {

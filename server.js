@@ -882,9 +882,30 @@ function blankTenantData(companyName, adminUser, brand) {
   if (b.slogan) base.settings.slogan = b.slogan;
   base.users = adminUser ? [adminUser] : [];
   base.ledgers = brandLib.trialLedgersFor(b, uid, now());
+  const trialHours = Math.max(1, Math.round((b.trial && b.trial.liveHours) || 2));
+  const trialChars = (b.trial && b.trial.ttsChars) || 20000;
+
+  if (companyName !== '平台控制台') {
+    base.voiceClones = [
+      { id: uid(), name: '晓雅（甜美女主播）', role: '主播', gender: '女声', language: '中文', dialect: '普通话', engine: '系统内置', scope: '私密', duration: '系统内置', status: '训练完成', createdAt: now() },
+      { id: uid(), name: '云帆（沉稳男助播）', role: '助播', gender: '男声', language: '中文', dialect: '普通话', engine: '系统内置', scope: '私密', duration: '系统内置', status: '训练完成', createdAt: now() }
+    ];
+    base.liveSeats = [
+      { id: uid(), name: '1号直播机位（试用）', platform: '抖音', accountName: '待绑定直播间', status: '空闲', hours: trialHours, expiry: new Date(Date.now() + ((b.trial && b.trial.days) || 3) * 86400000).toISOString().slice(0, 10), createdAt: now() }
+    ];
+    base.products = [
+      { id: uid(), name: '夏季冰丝防晒衣（示例商品）', price: 79, unit: '件', status: '在售', sellingPoints: ['UPF50+全波段防晒', '凉感透气不闷汗', '支持7天无理由退换'], notes: '点击可修改为您的真实商品', createdAt: now() }
+    ];
+    base.autoReplies = [
+      { id: uid(), type: '关键词', keyword: '多少钱|价格|优惠', reply: '亲，今天直播间专属优惠价，点左下角小黄车看规格和立减券哦~', enabled: '启用', matchType: '包含', priority: 10, minIntervalSeconds: 12, createdAt: now() },
+      { id: uid(), type: '关键词', keyword: '怎么拍|链接|在哪买', reply: '点屏幕下方购物车 1 号链接就能直接拍，现在下单优先安排发货~', enabled: '启用', matchType: '包含', priority: 8, minIntervalSeconds: 12, createdAt: now() },
+      { id: uid(), type: '关键词', keyword: '发货|快递|几天到', reply: '今天拍下的订单 48 小时内按顺序发出，支持七天无理由退换~', enabled: '启用', matchType: '包含', priority: 6, minIntervalSeconds: 15, createdAt: now() }
+    ];
+  }
+
   base.notices = [{
     id: uid(), title: '欢迎使用 ' + companyName,
-    content: '账号已开通，已为您自动发放新用户试用配额（直播时长 ' + ((b.trial && b.trial.liveHours) || 2) + ' 小时 + 合成字数 ' + ((b.trial && b.trial.ttsChars) || 20000) + ' 字）。建议先到「企业画像库」完善商品信息，即可一键开播。',
+    content: '账号已开通！已赠送 ' + trialHours + ' 小时直播时长 + ' + trialChars + ' 合成字数，并预置 2 组主播音色、1 个试用直播位和示例商品。直接点击首页「三步极速开播向导」，30 秒即可开启第一场直播。',
     read: false, createdAt: now()
   }];
   return base;
