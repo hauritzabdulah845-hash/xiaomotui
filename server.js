@@ -1495,7 +1495,11 @@ async function handleAction(action, p, req) {
       saveDB(); return { item: task };
     }
     case 'recharge': {
-      DB.ledgers.unshift({ id: uid(), type: p.type || '算力', direction: '收入', amount: Number(p.amount) || 100, reason: p.reason || '账户充值', createdAt: now() });
+      // 管理员限定（见 ADMIN_ONLY_ACTIONS）：无支付网关时这是管理员手工入账通道，普通用户不可自充
+      const amount = Number(p.amount);
+      if (!Number.isFinite(amount) || amount <= 0) throw new Error('充值金额必须大于 0');
+      const type = String(p.type || '算力').trim() || '算力';
+      DB.ledgers.unshift({ id: uid(), type, direction: '收入', amount, reason: p.reason || '账户充值', createdAt: now() });
       saveDB(); return { ok: true };
     }
     case 'readAllNotices': { DB.notices.forEach(n => n.read = true); saveDB(); return { ok: true }; }
@@ -1507,7 +1511,14 @@ async function handleAction(action, p, req) {
       DB.users = keepUsers;
       saveDB(); return { ok: true };
     }
-    case 'exportAll': { return { data: JSON.parse(JSON.stringify(DB)) }; }
+    case 'exportAll': {
+      // 管理员限定（见 ADMIN_ONLY_ACTIONS）；导出前脱敏：不带密码哈希与密钥明文（与 bootstrap 同口径）
+      const safe = JSON.parse(JSON.stringify(DB));
+      safe.settings = maskSettings(safe.settings);
+      (safe.socialAccounts || []).forEach(a => { if (a.accessToken) a.accessToken = '******'; if (a.refreshToken) a.refreshToken = '******'; });
+      (safe.users || []).forEach(x => { delete x.password; });
+      return { data: safe };
+    }
     case 'importAll': {
       if (!p.data || typeof p.data !== 'object') throw new Error('数据格式错误');
       const keepUsers = DB.users;
@@ -2009,10 +2020,14 @@ async function handleAction(action, p, req) {
       const amount = Number(p.amount) || 0;
       if (amount <= 0) throw new Error('兑换数量必须大于 0');
       const from = p.from || '算力', to = p.to || '余额';
-      DB.ledgers.unshift({ id: uid(), type: from, direction: '支出', amount, reason: '兑换为' + to, createdAt: now() });
-      DB.ledgers.unshift({ id: uid(), type: to, direction: '收入', amount, reason: '由' + from + '兑换', createdAt: now() });
-      DB.balanceExchange.unshift({ id: uid(), from, to, amount, rate: Number(p.rate) || 1, createdAt: now() });
-      saveDB(); return { ok: true };
+      const rate = Number(p.rate) || 1;
+      if (!(rate > 0)) throw new Error('兑换比例必须大于 0');
+      // 先校验余额再落账，避免透支成负数；入账按 rate 折算，与 balanceExchange 记录一致
+      charge(from, amount, '兑换为' + to);
+      const credited = amount * rate;
+      DB.ledgers.unshift({ id: uid(), type: to, direction: '收入', amount: credited, reason: '由' + from + '兑换', createdAt: now() });
+      DB.balanceExchange.unshift({ id: uid(), from, to, amount, rate, createdAt: now() });
+      saveDB(); return { ok: true, credited };
     }
     case 'verifyIdentity': {
       const rec = (DB.identity || [])[0] || {};
@@ -2232,7 +2247,7 @@ async function handleAction(action, p, req) {
     case 'purchaseVoiceSlot': {
       const n = Math.max(1, Number(p.slots) || 1);
       const cost = n * 50;
-      DB.ledgers.unshift({ id: uid(), type: '算力', direction: '支出', amount: cost, reason: '购买 ' + n + ' 个声音槽位', createdAt: now() });
+      charge('算力', cost, '购买 ' + n + ' 个声音槽位');
       DB.settings.voiceSlots = Number(DB.settings.voiceSlots || 0) + n;
       logTask('声音克隆', '购买槽位', n + ' 个，消耗 ' + cost + ' 算力');
       saveDB(); return { slots: DB.settings.voiceSlots, cost };
@@ -2345,14 +2360,15 @@ const ipOf = (req) => {
 };
 const ADMIN_ROLES = ['平台超管', '超级管理员', '企业管理员'];
 const isAdmin = (role) => ADMIN_ROLES.includes(String(role || ''));
-const ADMIN_ONLY_ACTIONS = new Set(['createUser', 'toggleUser', 'resetUserPassword', 'resetDemo', 'importAll', 'generateCardKeys']);
+const ADMIN_ONLY_ACTIONS = new Set(['createUser', 'toggleUser', 'resetUserPassword', 'resetDemo', 'importAll', 'exportAll', 'generateCardKeys', 'recharge']);
 const ADMIN_ONLY_COLLS = new Set(['users']);
 
 function maskSettings(s) {
   const o = Object.assign({}, s || {});
-  if (o.douyinClientSecret) o.douyinClientSecret = '******';
-  if (o.aiApiKey) o.aiApiKey = '******';
-  if (o.ttsApiKey) o.ttsApiKey = '******';
+  // 与 lib/secretbox.js 的 SECRET_FIELDS.settings 保持一致：落盘加密的字段，出接口一律掩码
+  for (const k of ['douyinClientSecret', 'aiApiKey', 'ttsApiKey', 'smtpPassword', 'webhookSecret']) {
+    if (o[k]) o[k] = '******';
+  }
   return o;
 }
 
@@ -2794,6 +2810,8 @@ const server = http.createServer(async (req, res) => {
           if (patch.douyinClientSecret === '******') delete patch.douyinClientSecret;
           if (patch.aiApiKey === '******') delete patch.aiApiKey;
           if (patch.ttsApiKey === '******') delete patch.ttsApiKey;
+          if (patch.smtpPassword === '******') delete patch.smtpPassword;
+          if (patch.webhookSecret === '******') delete patch.webhookSecret;
           const r = mergeSettings(patch); saveDB();
           store.audit(ctx, '系统', '修改配置', '', mergeSummary(r).slice(0, 300) || Object.keys(data).join(','), ctx.ip);
           return json(res, 200, { code: 200, data: maskSettings(DB.settings), ignored: r.ignored });
