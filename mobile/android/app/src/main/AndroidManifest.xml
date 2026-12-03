@@ -42,5 +42,9 @@
             android:name=".LiveService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+
+        <service
+            android:name=".FloatingControlService"
+            android:exported="false" />
     </application>
 </manifest>

@@ -100,6 +100,9 @@
     duckCtrl: null,
     duckEnabled: false,
     duckDucked: false,
+    bgmMixer: null,
+    bgmRunning: false,
+    pendingReplies: [],
     fragments: [],
   };
 
@@ -492,6 +495,19 @@
       case 'sendAudio':
         wsSend({ type: 'pull' });
         break;
+      case 'soundfx':
+        if (window.LiveAudioTools && window.LiveAudioTools.playSoundEffect) {
+          window.LiveAudioTools.playSoundEffect(o.fxId || 'ding', o.volume != null ? o.volume : 0.72);
+        }
+        addFeed('音效', o.label || o.fxId || 'ding', 'reply');
+        break;
+      case 'pendingReply':
+        if (o.item) {
+          LIVE_WS.pendingReplies = [o.item].concat(LIVE_WS.pendingReplies.filter((x) => x.id !== o.item.id)).slice(0, 8);
+          addFeed('待确认', (o.item.nickname || '观众') + ' 问：' + (o.item.content || ''), 'bullet');
+          refreshLiveDomOnly();
+        }
+        break;
       case 'error':
         addFeed('异常', (o.code || '') + ' ' + (o.msg || ''), '');
         toast(o.msg || '云播控提示异常');
@@ -510,6 +526,7 @@
     LIVE_WS.playing = false;
     LIVE_WS.progressPct = 0;
     LIVE_WS.waitBanner = '';
+    if (LIVE_WS.bgmMixer && LIVE_WS.bgmRunning) LIVE_WS.bgmMixer.setSpeechActive(false);
     wsSend({
       type: 'played',
       seq: f.seq,
@@ -533,6 +550,7 @@
     LIVE_WS.startedAt = Date.now();
     LIVE_WS.estMs = Math.max(2200, Number(f.estMs) || Math.min(14000, String(f.text || '').length * 220));
     LIVE_WS.progressPct = 0;
+    if (LIVE_WS.bgmMixer && LIVE_WS.bgmRunning) LIVE_WS.bgmMixer.setSpeechActive(true);
 
     const isReply = /welcome|follow|thumb|reply|互动|插播|欢迎|关注|点赞|回复/i.test(String(f.kind || f.name || ''));
     addFeed(f.name || f.kind || ('#' + f.seq), f.text || '（音频片段）', isReply ? 'reply' : '');
@@ -1184,6 +1202,19 @@
 
         ${LIVE_WS.waitBanner ? `<div class="wait-align-banner">⏳ ${esc(LIVE_WS.waitBanner)}</div>` : ''}
 
+        ${(() => {
+          const prods = (STATE.db.products || []).filter((x) => x.status !== '下架');
+          if (!prods.length) return '';
+          const actId = t.activeProductId || t.productId || '';
+          const actP = prods.find((x) => x.id === actId) || prods[0];
+          return `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;padding:7px 10px;border-radius:10px;background:rgba(99,102,241,0.12);border:1px solid rgba(99,102,241,0.28)">
+              <span style="font-size:11.5px;color:#e0e7ff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">🛍️ 讲解：<b>${esc(actP ? actP.name : '未关联')}</b></span>
+              <button class="m-btn sm" id="btnSwitchProd" type="button" style="flex-shrink:0">🔄 切下一品</button>
+            </div>
+          `;
+        })()}
+
         <!-- 四键播控矩阵 -->
         <div class="transport-grid">
           ${!isLive && !isPaused
@@ -1210,7 +1241,40 @@
             <div class="h5-vu-bars" id="h5DuckVu">${'<i></i>'.repeat(14)}</div>
           </div>
         </div>
+
+        <div style="margin-top:8px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08)">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px">
+            <span style="font-size:11.5px;color:var(--ink-2)">🎵 氛围底乐(口播自动压低)</span>
+            <button class="m-btn sm ${LIVE_WS.bgmRunning ? 'primary' : ''}" id="btnH5Bgm" type="button">${LIVE_WS.bgmRunning ? '停止底乐' : '▶ 开启底乐'}</button>
+          </div>
+          <div style="display:flex;gap:5px;flex-wrap:wrap">
+            <button class="chip-btn" data-h5fx="ding">🔔 叮咚</button>
+            <button class="chip-btn" data-h5fx="countdown">⏱️ 倒计时</button>
+            <button class="chip-btn" data-h5fx="applause">👏 掌声</button>
+            <button class="chip-btn" data-h5fx="rush">🔥 抢购</button>
+            <button class="chip-btn" data-h5fx="bell">📢 敲黑板</button>
+          </div>
+        </div>
       </div>
+
+      ${LIVE_WS.pendingReplies.length ? `
+        <div class="card" style="border-color:rgba(245,158,11,0.45)">
+          <div class="card-head">
+            <span class="card-title">⏸️ 待确认半自动回复 (${LIVE_WS.pendingReplies.length})</span>
+            <span style="font-size:11px;color:var(--ink-3)">点一下才插播</span>
+          </div>
+          ${LIVE_WS.pendingReplies.map((pr) => `
+            <div style="padding:8px;border-radius:8px;background:rgba(255,255,255,0.04);margin-bottom:6px;font-size:12px">
+              <div><b>${esc(pr.nickname || '观众')}</b>：${esc(pr.content || '')}</div>
+              <div style="color:#93c5fd;margin:4px 0">${esc(pr.text || pr.reply || '')}</div>
+              <div style="display:flex;gap:6px">
+                <button class="m-btn sm primary" data-h5-prapp="${esc(pr.id)}">✅ 播</button>
+                <button class="m-btn sm" data-h5-prskp="${esc(pr.id)}">⏭ 略</button>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      ` : ''}
 
       <!-- 实时弹幕互动与播报流水面板 -->
       <div class="card">
@@ -1292,7 +1356,6 @@
     if (stopBtn) {
       stopBtn.onclick = async () => {
         try {
-          try { await api('/api/live/hub', 'POST', { taskId: t.id, op: 'close' }); } catch (e) { /* ignore */ }
           exitLiveShell();
           stopWsClient();
           const r = await api('/api/action/stopLiveTask', 'POST', { id: t.id });
@@ -1309,14 +1372,14 @@
         try {
           const paused = t.status === '已暂停' || LIVE_WS.paused;
           if (paused) {
-            await api('/api/action/resumeLiveTask', 'POST', { id: t.id });
-            if (LIVE_WS.connected) await api('/api/live/hub', 'POST', { taskId: t.id, op: 'resume' }).catch(() => {});
+            if (t.status === '已暂停') await api('/api/action/resumeLiveTask', 'POST', { id: t.id });
+            else if (LIVE_WS.connected) await api('/api/live/hub', 'POST', { taskId: t.id, op: 'resume' }).catch(() => {});
             t.status = '直播中';
             LIVE_WS.paused = false;
             toast('已恢复播报');
           } else {
-            await api('/api/action/pauseLiveTask', 'POST', { id: t.id });
-            if (LIVE_WS.connected) await api('/api/live/hub', 'POST', { taskId: t.id, op: 'pause' }).catch(() => {});
+            if (t.status === '直播中') await api('/api/action/pauseLiveTask', 'POST', { id: t.id });
+            else if (LIVE_WS.connected) await api('/api/live/hub', 'POST', { taskId: t.id, op: 'pause' }).catch(() => {});
             t.status = '已暂停';
             LIVE_WS.paused = true;
             toast('已暂停播报（暂停期间不计费）');
@@ -1346,6 +1409,14 @@
     if (insBtn) insBtn.onclick = () => openForceInsertSheet(t);
     const barBtn = $('#btnBarrageConnect');
     if (barBtn) barBtn.onclick = () => openBarrageConnectSheet(t);
+    const swBtn = $('#btnSwitchProd');
+    if (swBtn) swBtn.onclick = async () => {
+      try {
+        const r = await api('/api/action/switchTaskProduct', 'POST', { id: t.id });
+        toast(r.msg || '已切换主推商品');
+        await reloadDB();
+      } catch (e) { toast(e.message); }
+    };
 
     const duckBtn = $('#btnToggleDuck');
     if (duckBtn && window.LiveDucking) {
@@ -1398,6 +1469,53 @@
     const modePick = $('#btnQuickModePick');
     if (modePick) modePick.onclick = () => openTaskEditorSheet(t);
 
+    const bgmBtn = $('#btnH5Bgm');
+    if (bgmBtn && window.LiveAudioTools && window.LiveAudioTools.createBgmMixer) {
+      if (!LIVE_WS.bgmMixer) LIVE_WS.bgmMixer = window.LiveAudioTools.createBgmMixer({ volume: 0.24, duckGain: 0.22 });
+      bgmBtn.onclick = async () => {
+        if (LIVE_WS.bgmRunning) {
+          LIVE_WS.bgmMixer.stop();
+          LIVE_WS.bgmRunning = false;
+          toast('已停止氛围底乐');
+        } else {
+          await LIVE_WS.bgmMixer.start('warm');
+          LIVE_WS.bgmRunning = true;
+          LIVE_WS.bgmMixer.setSpeechActive(!!LIVE_WS.playing);
+          toast('已开启双轨底乐（口播自动压低）');
+        }
+        refreshLiveDomOnly();
+      };
+    }
+
+    $$('[data-h5fx]').forEach((b) => {
+      b.onclick = async () => {
+        const fx = b.dataset.h5fx;
+        if (window.LiveAudioTools && window.LiveAudioTools.playSoundEffect) window.LiveAudioTools.playSoundEffect(fx, 0.72);
+        try { await api('/api/action/triggerSoundFx', 'POST', { taskId: t.id, fxId: fx, label: b.textContent.trim() }); } catch (e) { /* local already played */ }
+      };
+    });
+
+    $$('[data-h5-prapp]').forEach((b) => {
+      b.onclick = async () => {
+        try {
+          await api('/api/action/resolvePendingReply', 'POST', { taskId: t.id, replyId: b.dataset.h5Prapp, decision: 'approve' });
+          LIVE_WS.pendingReplies = LIVE_WS.pendingReplies.filter((x) => x.id !== b.dataset.h5Prapp);
+          toast('已批准插入最高优先级口播');
+          refreshLiveDomOnly();
+        } catch (e) { toast(e.message); }
+      };
+    });
+
+    $$('[data-h5-prskp]').forEach((b) => {
+      b.onclick = async () => {
+        try {
+          await api('/api/action/resolvePendingReply', 'POST', { taskId: t.id, replyId: b.dataset.h5Prskp, decision: 'skip' });
+          LIVE_WS.pendingReplies = LIVE_WS.pendingReplies.filter((x) => x.id !== b.dataset.h5Prskp);
+          refreshLiveDomOnly();
+        } catch (e) { toast(e.message); }
+      };
+    });
+
     $$('[data-qsim]').forEach((b) => {
       b.onclick = () => triggerLiveSimulation(b.dataset.qsim);
     });
@@ -1405,13 +1523,10 @@
     $$('[data-jump-seg]').forEach((b) => {
       b.onclick = async () => {
         const idx = Number(b.dataset.jumpSeg) || 0;
-        const seg = (t.stream || [])[idx];
         try {
           await api('/api/action/gotoSegment', 'POST', { id: t.id, mode: 'index', index: idx });
-          if (LIVE_WS.connected && seg && seg.text) {
-            await api('/api/live/hub', 'POST', { taskId: t.id, op: 'push', text: seg.text }).catch(() => {});
-          }
           toast('已指定插播第 ' + (idx + 1) + ' 段');
+          await reloadDB(true);
         } catch (e) { toast(e.message); }
       };
     });
@@ -1743,6 +1858,21 @@
           </div>
         ` : ''}
 
+        <div class="form-row2">
+          <div class="form-field">
+            <label>定时自动开播 (HH:MM)</label>
+            <input class="form-input" id="tkDailyStart" placeholder="留空不自动开播，如 09:00" value="${esc((task && task.schedule && task.schedule.dailyStart) || '')}">
+          </div>
+          <div class="form-field">
+            <label>定时自动关播 (HH:MM)</label>
+            <input class="form-input" id="tkDailyStop" placeholder="如 23:00" value="${esc((task && task.schedule && task.schedule.dailyStop) || '')}">
+          </div>
+        </div>
+        <div class="form-field" style="display:flex;align-items:center;gap:8px">
+          <input type="checkbox" id="tkSemiAuto" style="width:18px;height:18px" ${(task && task.semiAutoReply) ? 'checked' : ''}>
+          <label for="tkSemiAuto" style="margin:0">开启半自动弹幕接管（观众问答先入人工确认条）</label>
+        </div>
+
         <div class="form-field">
           <label>直播口播话术（按【小标题】自动切分时间轴段落）</label>
           <textarea class="form-textarea" id="tkStream" style="min-height:130px">${esc(streamText)}</textarea>
@@ -1812,6 +1942,12 @@
               idleSeconds: Number($('#tkIdle').value) || 90,
               maxPerHour: 15,
             },
+            schedule: {
+              enabled: Boolean(($('#tkDailyStart') && $('#tkDailyStart').value.trim()) || ($('#tkDailyStop') && $('#tkDailyStop').value.trim())),
+              dailyStart: $('#tkDailyStart') ? $('#tkDailyStart').value.trim() : '',
+              dailyStop: $('#tkDailyStop') ? $('#tkDailyStop').value.trim() : '',
+            },
+            semiAutoReply: Boolean($('#tkSemiAuto') && $('#tkSemiAuto').checked),
           };
           try {
             const r = await api('/api/action/saveLiveTask', 'POST', payload);
@@ -1958,7 +2094,26 @@
           <div class="form-field">
             <label>目标平台</label>
             <select class="form-select" id="spPlat">
-              <option>抖音</option><option>视频号</option><option>快手</option><option>小红书</option>
+              <option>抖音</option><option>视频号</option><option>快手</option><option>小红书</option><option>美团</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-row2">
+          <div class="form-field">
+            <label>所属行业</label>
+            <select class="form-select" id="spIndustry">
+              <option>通用电商</option><option>餐饮美食</option><option>美业丽人</option><option>服饰穿搭</option>
+              <option>食品生鲜</option><option>3C数码家电</option><option>酒旅景区</option><option>家居日百</option>
+              <option>教育培训</option><option>汽车车品</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label>主播口吻</label>
+            <select class="form-select" id="spStyle">
+              <option value="passion">激情促单型</option>
+              <option value="expert">专业干货拆解</option>
+              <option value="chatty">闺蜜/朋友种草</option>
+              <option value="store">门店实景/产地直发</option>
             </select>
           </div>
         </div>
@@ -2009,6 +2164,8 @@
             const r = await api('/api/action/generateScriptPro', 'POST', {
               scene: $('#spScene').value,
               platform: $('#spPlat').value,
+              industry: $('#spIndustry').value,
+              style: $('#spStyle').value,
               productId: sel ? sel.value : '',
               product: $('#spProd').value.trim(),
               selling: $('#spSell').value.trim(),
@@ -2016,7 +2173,7 @@
               count: Number($('#spCount').value) || 3,
             });
             closeSheet();
-            toast('已生成 ' + (r.versions ? r.versions.length : 3) + ' 套分段口播稿');
+            toast((r.source === 'ai' ? '✨ 大模型' : '📚 行业引擎') + '已生成 ' + (r.versions ? r.versions.length : 3) + ' 套分段口播稿');
             await reloadDB();
             switchTab('studio', 'scripts');
           } catch (e) { toast(e.message); }
@@ -2059,11 +2216,15 @@
   function openAuditScriptSheet(initialText, scriptItem) {
     const sample = initialText || '家人们今天这款绝对全网最低价，百分百包治百病，稳赚不赔躺赚副业，加我微信私聊领资料！';
     openSheet(
-      scriptItem ? ('📄 话术详情 · ' + (scriptItem.product || scriptItem.scene)) : '🛡️ 直播违禁词与广告法合规自检',
+      scriptItem ? ('📄 话术详情 · ' + (scriptItem.product || scriptItem.scene)) : '🛡️ 直播违禁词与防重工作台',
       `
         <div class="form-field">
-          <label>待检测/查看的口播文案</label>
+          <label>口播文案编辑与合规洗白（可用 ||| 拼接多变体防重）</label>
           <textarea class="form-textarea" id="auText" style="min-height:135px">${esc(sample)}</textarea>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+          <button class="m-btn sm primary" id="auFix" type="button">✨ 一键自动洗白违禁词</button>
+          <button class="m-btn sm" id="auGenVar" type="button">🔄 生成防重变体池(||)</button>
         </div>
         <div id="auResult"></div>
       `,
@@ -2077,6 +2238,26 @@
           } catch (e) { toast(e.message); }
         };
         $('#auRun').onclick = runScan;
+        $('#auFix').onclick = async () => {
+          try {
+            const r = await api('/api/action/fixScriptCompliance', 'POST', {
+              text: $('#auText').value,
+              id: scriptItem ? scriptItem.id : '',
+              save: !!scriptItem,
+            });
+            $('#auText').value = r.text || $('#auText').value;
+            $('#auResult').innerHTML = `<div class="mono-pre">${esc(r.notice)}</div>`;
+            toast(r.fixedCount > 0 ? ('已洗白 ' + r.fixedCount + ' 处') : '未检出违禁词');
+            if (scriptItem) await reloadDB();
+          } catch (e) { toast(e.message); }
+        };
+        $('#auGenVar').onclick = async () => {
+          try {
+            const r = await api('/api/action/generalizeScript', 'POST', { text: $('#auText').value.slice(0, 600), count: 3 });
+            $('#auResult').innerHTML = `<div class="mono-pre">${esc(r.notice)}\n\n${esc(r.pooledText)}</div>`;
+            toast('已生成防重变体池');
+          } catch (e) { toast(e.message); }
+        };
         if (initialText) runScan();
       }
     );
@@ -2483,7 +2664,10 @@
         <div class="hint-card-title">素材驱动，不编参数</div>
         <div class="hint-card-body">话术与弹幕应答优先引用这里的卖点、价格、参数。直播间最怕 AI 瞎报价，命中不到素材时它会主动避开。</div>
       </div>
-      <button class="m-btn primary block" id="btnNewProd" style="margin-bottom:12px">+ 新增商品素材</button>
+      <div style="display:flex;gap:8px;margin-bottom:12px">
+        <button class="m-btn primary" id="btnNewProd" style="flex:1">+ 新增商品素材</button>
+        <button class="m-btn" id="btnParseProdH5" style="flex:1">🔗 链接/口令抓卖点</button>
+      </div>
       ${list.length ? list.map((pr) => `
         <div class="list-card">
           <div class="list-card-top">
@@ -2512,6 +2696,25 @@
     `;
 
     $('#btnNewProd').onclick = () => openProductSheet(null);
+    const parseBtnH5 = $('#btnParseProdH5');
+    if (parseBtnH5) parseBtnH5.onclick = () => {
+      openSheet(
+        '🔗 粘贴电商口令 / 链接抓取卖点',
+        `<div class="form-field"><label>商品口令或团购链接文本</label><textarea class="form-textarea" id="h5ParseRaw" style="min-height:110px" placeholder="粘贴抖音口令、美团/淘宝链接文本，自动提取品名、价格与卖点"></textarea></div>`,
+        `<button class="m-btn block" id="h5ParseCancel">取消</button><button class="m-btn primary block" id="h5ParseGo">✨ 提取并预览</button>`,
+        () => {
+          $('#h5ParseCancel').onclick = closeSheet;
+          $('#h5ParseGo').onclick = async () => {
+            try {
+              const r = await api('/api/action/parseProductLink', 'POST', { raw: $('#h5ParseRaw').value });
+              closeSheet();
+              openProductSheet(r.product || {});
+              toast('已自动提取商品参数，请核对后保存');
+            } catch (e) { toast(e.message); }
+          };
+        }
+      );
+    };
 
     $$('[data-prod-edit]', box).forEach((b) => {
       b.onclick = () => {
@@ -2576,8 +2779,9 @@
 
   function openProductSheet(pr) {
     const p = pr || { sellingPoints: [] };
+    const isEdit = !!(pr && pr.id);
     openSheet(
-      pr ? '✏️ 编辑商品素材' : '🛍️ 新增商品素材',
+      isEdit ? '✏️ 编辑商品素材' : '🛍️ 新增商品素材',
       `
         <div class="form-field">
           <label>商品名称 *</label>
@@ -2637,7 +2841,7 @@
           const points = $('#pdPoints').value.split('\n').map((x) => x.trim()).filter(Boolean);
           try {
             await api('/api/action/saveProduct', 'POST', {
-              id: pr ? pr.id : '',
+              id: isEdit ? pr.id : '',
               name,
               category: $('#pdCat').value.trim() || '通用',
               unit: $('#pdUnit').value.trim() || '份',
@@ -2959,15 +3163,22 @@
           <span class="card-title">📊 场次结算与账单流水</span>
           <button class="card-more" id="btnFullStatement">完整对账单</button>
         </div>
-        ${sessions.length ? sessions.slice(0, 4).map((s) => `
-          <div class="list-card" style="margin-bottom:7px;padding:10px">
-            <div class="list-card-top" style="margin-bottom:2px">
-              <span class="list-card-title" style="font-size:12.5px">${esc(s.task)} (${esc(s.platform || '直播')})</span>
-              <span class="pill ok">-${s.hours} 小时</span>
+        ${sessions.length ? sessions.slice(0, 5).map((s) => {
+          const sm = s.summary || {};
+          return `
+            <div class="list-card" style="margin-bottom:7px;padding:10px">
+              <div class="list-card-top" style="margin-bottom:2px">
+                <span class="list-card-title" style="font-size:12.5px">${esc(s.task)} (${esc(s.platform || '直播')})</span>
+                <span class="pill ok">-${s.hours} 小时</span>
+              </div>
+              <div style="font-size:11px;color:var(--ink-3)">计费 ${s.minutes} 分 · 口播 ${sm.totalPlays != null ? sm.totalPlays : '-'} · 弹幕 ${sm.chatsCount != null ? sm.chatsCount : '-'} · 结算于 ${fmtTime(s.endedAt)}</div>
+              <div style="display:flex;gap:6px;margin-top:6px">
+                <button class="m-btn sm" data-h5-srev="${esc(s.id)}">📊 复盘</button>
+                <button class="m-btn sm primary" data-h5-srep="${esc(s.id)}">🔁 一键复播</button>
+              </div>
             </div>
-            <div style="font-size:11px;color:var(--ink-3)">计费时长：${s.minutes} 分钟 · 结算于 ${fmtTime(s.endedAt)}</div>
-          </div>
-        `).join('') : ''}
+          `;
+        }).join('') : ''}
         ${ledgers.slice(0, 5).map((l) => `
           <div style="display:flex;justify-content:space-between;padding:7px 2px;border-bottom:1px solid var(--line);font-size:12px">
             <div>
@@ -2986,9 +3197,11 @@
         <div class="card-title" style="margin-bottom:10px">⚙️ 套餐充值 · 客户端 · 运维工具</div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
           <button class="m-btn sm primary" id="mineRechargeBtn">💎 在线购买套餐</button>
+          <button class="m-btn sm" id="minePreflightBtn">📋 今日自检 & 模板</button>
           <button class="m-btn sm" id="mineClientsBtn">📥 客户端与声卡接声</button>
           <button class="m-btn sm" id="mineCapsBtn">📱 13平台能力表</button>
           <button class="m-btn sm" id="minePwdBtn">🔒 修改登录密码</button>
+          ${(window.ZX_SHELL && window.ZX_SHELL.ENV && window.ZX_SHELL.ENV.inShell) ? `<button class="m-btn sm" id="mineFloatBtn">🎈 悬浮控场球</button>` : ''}
           ${isAdmin ? `<button class="m-btn sm" id="mineResetDemoBtn">🔄 恢复演示数据</button>` : ''}
         </div>
         <div style="display:flex;gap:8px;margin-top:10px">
@@ -3020,10 +3233,74 @@
 
     $('#btnFullStatement').onclick = openStatementSheet;
     $('#mineRechargeBtn').onclick = openRechargeSheet;
+    if ($('#minePreflightBtn')) $('#minePreflightBtn').onclick = openPreflightTemplateSheet;
+    if ($('#mineFloatBtn')) $('#mineFloatBtn').onclick = async () => {
+      try {
+        const show = confirm('确定开启/更新 Android 悬浮提词控场球？（切到抖音/快手App外挂播控）');
+        if (window.ZX_SHELL && window.ZX_SHELL.toggleFloating) {
+          const ok = window.ZX_SHELL.toggleFloating(show, activeTask() ? activeTask().name : '直播中');
+          toast(ok ? '已请求原生壳开启/更新悬浮控场球' : '当前运行在普通浏览器，悬浮球需 Android 壳环境');
+        }
+      } catch (e) { toast(e.message); }
+    };
     $('#mineClientsBtn').onclick = openClientsSheet;
     $('#mineCapsBtn').onclick = openPlatformCapsSheet;
     $('#minePwdBtn').onclick = openChangePwdSheet;
     $('#mineLogoutBtn').onclick = doLogout;
+
+    $$('[data-h5-srev]', vp).forEach((b) => {
+      b.onclick = async () => {
+        try {
+          const d = await api('/api/action/sessionReview', 'POST', { id: b.dataset.h5Srev });
+          const rev = d.review || {};
+          const m = rev.metrics || {};
+          openSheet(
+            '📊 场次复盘 · ' + (rev.taskName || ''),
+            `
+              <div class="metrics-row" style="grid-template-columns:repeat(4,1fr);margin-bottom:12px">
+                <div class="metric-box" style="padding:8px"><span>时长</span><b>${m.durationMinutes || 0}分</b></div>
+                <div class="metric-box" style="padding:8px"><span>口播</span><b>${m.totalPlays || 0}次</b></div>
+                <div class="metric-box" style="padding:8px"><span>弹幕</span><b>${m.chatsCount || 0}条</b></div>
+                <div class="metric-box" style="padding:8px"><span>未收录</span><b>${m.unmatchedCount || 0}</b></div>
+              </div>
+              <div class="card">
+                <div class="card-title" style="margin-bottom:6px">高频播报段落</div>
+                ${(rev.topSegments || []).length ? (rev.topSegments || []).map((x) => `<div style="font-size:12px;padding:3px 0">${esc(x.name)} · <b>${x.count}次</b></div>`).join('') : '<div style="font-size:12px;color:var(--ink-3)">暂无段落数据</div>'}
+              </div>
+              <div class="card">
+                <div class="card-title" style="margin-bottom:6px">未收录提问词</div>
+                ${(rev.topUnmatched || []).length ? (rev.topUnmatched || []).map((x) => `<div style="font-size:12px;padding:3px 0">${esc(x.text)}（${x.hits}次）</div>`).join('') : '<div style="font-size:12px;color:var(--ink-3)">弹幕全部命中规则</div>'}
+              </div>
+            `,
+            `<button class="m-btn block" id="revClose">关闭</button><button class="m-btn primary block" id="revReplay">🔁 一键复播开播</button>`,
+            () => {
+              $('#revClose').onclick = closeSheet;
+              $('#revReplay').onclick = async () => {
+                try {
+                  const r = await api('/api/action/replaySession', 'POST', { id: b.dataset.h5Srev, autoStart: true });
+                  if (r && r.item) STATE.activeTaskId = r.item.id;
+                  closeSheet();
+                  toast('已复播开播');
+                  await reloadDB();
+                  switchTab('live');
+                } catch (err) { toast(err.message); }
+              };
+            }
+          );
+        } catch (err) { toast(err.message); }
+      };
+    });
+    $$('[data-h5-srep]', vp).forEach((b) => {
+      b.onclick = async () => {
+        try {
+          const r = await api('/api/action/replaySession', 'POST', { id: b.dataset.h5Srep, autoStart: false });
+          if (r && r.item) STATE.activeTaskId = r.item.id;
+          toast(r.msg || '已复制原场次任务');
+          await reloadDB();
+          switchTab('live');
+        } catch (err) { toast(err.message); }
+      };
+    });
 
     const resetBtn = $('#mineResetDemoBtn');
     if (resetBtn) {
@@ -3238,6 +3515,76 @@
         () => { $('#cpClose').onclick = closeSheet; }
       );
     } catch (e) { toast(e.message); }
+  }
+
+  async function openPreflightTemplateSheet() {
+    try {
+      const pf = await api('/api/action/getPreflight', 'POST', {});
+      const tpls = STATE.db.sessionTemplates || [];
+      openSheet(
+        '📋 今日开播前自检 & 场次模板',
+        `
+          <div style="font-size:12px;color:var(--ink-2);margin-bottom:8px">开播前自检（${esc(pf.day)} · <b id="h5PfCount">${pf.doneCount || 0}/${pf.totalCount || 8}</b>）</div>
+          ${(pf.items || []).map((it) => `
+            <label style="display:flex;align-items:center;gap:8px;padding:7px 4px;border-bottom:1px solid var(--line);font-size:12.5px">
+              <input type="checkbox" class="h5PfChk" data-pfid="${esc(it.id)}" ${it.done ? 'checked' : ''} style="width:16px;height:16px">
+              <span>${esc(it.title)}</span>
+            </label>
+          `).join('')}
+          <div style="font-size:12px;color:var(--ink-2);margin:14px 0 6px">🗂️ 场次模板（一键新建并开播）</div>
+          ${tpls.length ? tpls.map((tp) => `
+            <div class="list-card" style="padding:10px;margin-bottom:8px">
+              <div class="list-card-top">
+                <div><b>${esc(tp.name)}</b><div style="font-size:11px;color:var(--ink-3)">${esc(tp.platform || '抖音')}</div></div>
+                <button class="m-btn sm primary" data-h5-tpl="${esc(tp.id)}">🚀 一键套用</button>
+              </div>
+            </div>
+          `).join('') : '<div class="empty-state" style="padding:12px">暂无场次模板（在 PC 云播控台点「存为场次模板」后同步到这里）</div>'}
+        `,
+        `<button class="m-btn primary block" id="pfClose">完成</button>`,
+        () => {
+          $('#pfClose').onclick = closeSheet;
+          $$('.h5PfChk').forEach((chk) => {
+            chk.onchange = async () => {
+              const checks = {};
+              $$('.h5PfChk').forEach((c) => { checks[c.dataset.pfid] = !!c.checked; });
+              const saved = await api('/api/action/savePreflight', 'POST', { day: pf.day, checks });
+              if ($('#h5PfCount')) $('#h5PfCount').textContent = (saved.doneCount || 0) + '/' + (pf.totalCount || 8);
+            };
+          });
+          $$('[data-h5-tpl]').forEach((b) => {
+            b.onclick = async () => {
+              const r = await api('/api/action/applySessionTemplate', 'POST', { templateId: b.dataset.h5Tpl, autoStart: true });
+              if (r && r.item) STATE.activeTaskId = r.item.id;
+              closeSheet();
+              toast(r.msg || '已套用模板并开播');
+              await reloadDB();
+              switchTab('live');
+            };
+          });
+        }
+      );
+    } catch (e) { toast(e.message); }
+  }
+
+  if (window.ZX_SHELL && window.ZX_SHELL.onAction) {
+    window.ZX_SHELL.onAction(async (action) => {
+      const t = activeTask();
+      if (!t) return;
+      if (action === 'next') {
+        if (LIVE_WS.connected && LIVE_WS.current) finishCurrentPlay(LIVE_WS.current, 'skipped');
+        else {
+          await api('/api/action/gotoSegment', 'POST', { id: t.id, mode: 'next' }).catch(() => {});
+          await reloadDB(true);
+        }
+      } else if (action === 'toggle') {
+        await api('/api/action/' + (t.status === '直播中' ? 'pauseLiveTask' : 'resumeLiveTask'), 'POST', { id: t.id }).catch(() => {});
+        await reloadDB(true);
+      } else if (action === 'ding') {
+        if (window.LiveAudioTools && window.LiveAudioTools.playSoundEffect) window.LiveAudioTools.playSoundEffect('ding', 0.72);
+        await api('/api/action/triggerSoundFx', 'POST', { taskId: t.id, fxId: 'ding', label: '悬浮球叮咚' }).catch(() => {});
+      }
+    });
   }
 
   async function openRechargeSheet() {

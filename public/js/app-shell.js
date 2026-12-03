@@ -165,6 +165,11 @@
     return post('liveState', state || {});
   }
 
+  let actionHandler = null;
+  function toggleFloating(on, text) {
+    return post('floatingBall', { on: !!on, text: String(text || '').slice(0, 60) });
+  }
+
   /* ---------------- 对外 API ---------------- */
 
   const api = {
@@ -176,6 +181,8 @@
     startKeepAlive,
     stopKeepAlive,
     reportLive,
+    toggleFloating,
+    onAction(fn) { actionHandler = typeof fn === 'function' ? fn : null; },
     /** 进入直播中：常亮 + 后台保活一起打开 */
     enterLive(payload) {
       const a = acquireWakeLock();
@@ -211,6 +218,10 @@
         return handled ? 'true' : 'false';
       }
       if (o.type === 'resume' && wantAwake) { acquireWakeLock(); return 'true'; }
+      if (o.type === 'floatAction' && typeof actionHandler === 'function') {
+        actionHandler(o.action || '', o);
+        return 'true';
+      }
       return 'false';
     } catch (e) { return 'false'; }
   };

@@ -64,26 +64,21 @@ function badge(v) {
 /* ---------------- 模块定义 ---------------- */
 const F = (k, l, t, o, full) => ({ k, l, t: t || 'text', o: o || [], full: !!full });
 const MODULES = [
-  { id: 'dashboard', name: '极速开播向导', group: '总览', desc: '三步极速开播、音色试听、话术生成与核心数据总览', custom: 'dashboard' },
+  { id: 'dashboard', name: '极速开播向导', group: '总览', desc: '三步极速开播、开播前自检、场次模板与核心数据总览', custom: 'dashboard' },
+  { id: 'matrix', name: '多房间矩阵大盘', group: '总览', desc: '多直播间并发监播、断线预警、批量控场与统一切品/垫音', custom: 'matrix' },
 
   { id: 'console', name: '云播控台', group: 'AI直播', desc: '一体式提词播控、13平台弹幕直连、麦克风电平避让与多端链路监控', custom: 'console' },
 
-  { id: 'tasks', name: '开播任务', group: 'AI直播', coll: 'liveTasks', desc: '一个任务 = 直播位 + 话术 + 音色 + 播控参数',
+  { id: 'tasks', name: '开播任务与策略', group: 'AI直播', coll: 'liveTasks', custom: 'tasks', desc: '8大播控模式、主助播轮换、碎音频池、多品队列、分时段话术与定时自动开播关播',
     cols: [F('name','任务名'),F('platform','平台'),F('mode','模式'),F('language','语言'),F('status','状态')],
-    fields: [F('name','任务名'),F('platform','平台','select',['抖音','快手','视频号','淘宝直播','拼多多','京东','小红书','美团','B站']),F('liveUrl','直播间地址'),F('roomId','房间号'),F('mode','模式','select',['全自动','仅提词']),F('language','语言','select',['中文','英语','日语','韩语','泰语','越南语','马来语','印尼语','西班牙语','俄语','法语','德语']),F('dialect','方言','select',['普通话','广东','四川','河南','湖南','湖北','江西','山东','山西','陕西','甘肃','贵州','云南','宁夏','天津','闽南','上海']),F('status','状态','select',['未开播','直播中','已暂停','已结束']),F('scriptId','关联话术 ID（选填）'),F('customerPrompt','AI 人设/发挥指令（选填）','textarea',[],true)],
-    actions: [
-      { label:'新建开播任务', action:'saveLiveTask', fields:[
-        F('name','任务名'),F('platform','平台','select',['抖音','快手','视频号','淘宝直播','拼多多','京东','小红书','美团','B站']),
-        F('liveUrl','直播间地址（可留空，先建后填）'),F('roomId','房间号'),
-        F('mode','模式','select',['全自动','仅提词']),
-        F('language','语言','select',['中文','英语','日语','韩语','泰语','越南语','马来语','印尼语','西班牙语','俄语','法语','德语']),
-        F('dialect','方言','select',['普通话','广东','四川','河南','湖南','湖北','江西','山东','山西','陕西','甘肃','贵州','云南','宁夏','天津','闽南','上海']),
-        F('customerPrompt','AI 人设/发挥指令（选填）','textarea',[],true),
-        F('streamText','话术文案（按【小标题】自动分段）','textarea',[],true)
-      ] },
-      { label:'从话术库建任务', action:'saveLiveTask', fields:[F('name','任务名'),F('scriptId','话术 ID（在「智能话术」里复制）'),F('platform','平台','select',['抖音','快手','视频号','淘宝直播','拼多多','京东','小红书','美团','B站'])] }
-    ],
-    rowActions: [{ label:'开播', action:'startLiveTask', params:{ id:'id' } },{ label:'关播', action:'stopLiveTask', params:{ id:'id' } }] },
+    fields: [F('name','任务名'),F('platform','平台','select',['抖音','快手','视频号','淘宝直播','拼多多','京东','小红书','美团','B站'])],
+    actions: [] },
+
+  { id: 'products', name: '商品素材库', group: 'AI直播', coll: 'products', custom: 'products', desc: '管理主推商品价格、卖点、规格与库存，一键生成深度话术并作为 AI 切品与弹幕问答事实依据' },
+
+  { id: 'fragments', name: '碎音频切片库', group: 'AI直播', coll: 'audioFragments', custom: 'fragments', desc: '长录音静音切片（4–45s）、在线试听与一键二创混音，防止平台判重封禁' },
+
+  { id: 'sessions', name: '场次复盘与复播', group: 'AI直播', coll: 'liveSessions', custom: 'sessions', desc: '按场次聚合口播条数、弹幕命中率与未收录提问，支持一键克隆复播' },
 
   { id: 'live', name: '直播位', group: 'AI直播', coll: 'liveSeats', desc: '直播位管理、续费激活、卡密绑位与直播时长',
     cols: [F('name','直播位'),F('phone','绑定手机'),F('status','状态'),F('expiry','有效期'),F('hours','时长(小时)'),F('remark','备注')],
@@ -91,7 +86,7 @@ const MODULES = [
     actions: [{ label:'在线购买套餐', customFn:'openPackageCheckout' }],
     rowActions: [{ label:'激活', action:'activateSeat', params:{ id:'id' } }] },
 
-  { id: 'scripts', name: '智能话术', group: 'AI直播', coll: 'scripts', desc: '结构化话术（多版本·分段）、合规自检与人工改写',
+  { id: 'scripts', name: '智能话术', group: 'AI直播', coll: 'scripts', custom: 'scripts', desc: '10大行业深度话术生成、积木句库插入、防重泛化(`|||`)、合规洗白与逐段TTS试听',
     cols: [F('scene','场景'),F('product','产品/主题'),F('content','话术内容'),F('createdAt','生成时间')],
     fields: [F('scene','场景','select',['带货直播','团购直播','普通直播','私域引流','改写文案']),F('product','产品/主题'),F('content','话术内容','textarea',[],true)],
     actions: [
@@ -162,10 +157,10 @@ const MODULES = [
     fields: [F('type','类型','select',['直播时长','算力','点数','余额']),F('direction','方向','select',['收入','支出']),F('amount','数量','number'),F('reason','事由')],
     actions: [{ label:'在线购买套餐', customFn:'openPackageCheckout' }] },
 
-  { id: 'synthetic', name: '合成音频明细', group: 'AI直播', coll: 'syntheticLedgers', desc: '话术字数、合成时长与音频任务明细',
+  { id: 'synthetic', name: '合成音频工坊', group: 'AI直播', coll: 'syntheticLedgers', custom: 'synthetic', desc: '调用真实云端 TTS 引擎合成并下载 MP3/WAV 口播成品，实时扣减合成字数额度',
     cols: [F('title','标题'),F('script','话术场景'),F('chars','字数'),F('duration','时长'),F('status','状态'),F('createdAt','时间')],
-    fields: [F('title','标题'),F('script','话术场景'),F('chars','字数','number'),F('duration','时长'),F('status','状态','select',['合成完成','合成中','失败'])],
-    actions: [{ label:'生成合成任务（扣合成字数）', action:'generateSyntheticAudio', fields:[F('title','标题'),F('script','话术场景','select',['带货直播','团购直播','普通直播']),F('content','话术内容','textarea',[],true),F('voice','音色')] }] },
+    fields: [F('title','标题'),F('script','话术场景','select',['带货直播','团购直播','普通直播']),F('chars','字数','number'),F('duration','时长'),F('status','状态','select',['合成完成','合成中','未配置TTS','合成失败'])],
+    actions: [] },
 
   { id: 'douyin', name: '平台授权', group: 'AI直播', desc: '抖音开放平台 OAuth 授权、令牌管理与账号落库', custom: 'douyin' },
   { id: 'clients', name: '客户端与虚拟声卡', group: 'AI直播', desc: 'Android / iOS 原生壳打包配置与 Windows VB-CABLE 虚拟声卡接声指引', custom: 'clients' },
@@ -357,7 +352,14 @@ function render() {
     ? '<div class="trial-bar">试用期还剩 ' + Math.max(0, CTX.tenant.daysLeft) + ' 天，购买正式套餐或兑换卡密可立即延长。' +
       ' <button class="btn mini primary" id="trialBuyBtn" style="margin-left:8px">立即购买套餐</button></div>' : '';
   if (m.custom === 'dashboard') c.innerHTML = banner + trial + dashboardHTML();
+  else if (m.custom === 'matrix') c.innerHTML = banner + trial + matrixHTML();
   else if (m.custom === 'console') c.innerHTML = banner + trial + consoleHTML();
+  else if (m.custom === 'tasks') c.innerHTML = banner + trial + tasksHTML();
+  else if (m.custom === 'products') c.innerHTML = banner + trial + productsHTML();
+  else if (m.custom === 'fragments') c.innerHTML = banner + trial + fragmentsHTML();
+  else if (m.custom === 'sessions') c.innerHTML = banner + trial + sessionsHTML();
+  else if (m.custom === 'synthetic') c.innerHTML = banner + trial + syntheticHTML();
+  else if (m.custom === 'scripts') c.innerHTML = banner + trial + scriptsHTML();
   else if (m.custom === 'voice') c.innerHTML = banner + trial + voiceHTML();
   else if (m.custom === 'clients') c.innerHTML = banner + trial + clientsHTML();
   else if (m.custom === 'system') c.innerHTML = banner + systemHTML();
@@ -791,6 +793,8 @@ let WIZ = {
   productName: '',
   sellingPoints: '',
   price: '',
+  industry: '通用电商',
+  style: 'passion',
   scene: '带货直播',
   platform: '抖音',
   audioMode: 5,
@@ -803,6 +807,10 @@ let WIZ = {
   seatId: ''
 };
 let WIZ_JUST_LAUNCHED = false;
+const SCRIPT_INDUSTRIES = ['通用电商','餐饮美食','美业丽人','服饰穿搭','食品生鲜','3C数码家电','酒旅景区','家居日百','教育培训','汽车车品'];
+const SCRIPT_STYLES = [
+  ['passion','激情促单型'],['expert','专业干货拆解'],['chatty','闺蜜/朋友种草'],['store','门店实景/产地直发']
+];
 
 function buildQuickStarterScript(prodName, selling, price) {
   const nm = prodName || '夏季冰丝防晒衣';
@@ -862,21 +870,26 @@ function dashboardHTML() {
       [7,'7 · 碎音频二创（历史音频切片随机去重重组）']
     ].map(m => '<option value="' + m[0] + '"' + (Number(WIZ.audioMode) === m[0] ? ' selected' : '') + '>' + esc(m[1]) + '</option>').join('');
     const curProd = prods.find(p => p.id === WIZ.productId);
+    const indOpts = SCRIPT_INDUSTRIES.map(x => '<option' + (WIZ.industry===x?' selected':'') + '>' + esc(x) + '</option>').join('');
+    const styleOpts = SCRIPT_STYLES.map(x => '<option value="' + x[0] + '"' + (WIZ.style===x[0]?' selected':'') + '>' + esc(x[1]) + '</option>').join('');
     stepBody =
       '<div class="form-grid">' +
         '<div class="field"><label>关联商品素材（可选）</label><select id="wProdId">' + prodOpts + '</select></div>' +
         '<div class="field"><label>主推商品名 / 直播主题</label><input id="wProdName" value="' + esc(WIZ.productName || (curProd ? curProd.name : '夏季冰丝防晒衣')) + '"></div>' +
         '<div class="field"><label>核心卖点（用逗号分隔）</label><input id="wSell" value="' + esc(WIZ.sellingPoints || (curProd && curProd.sellingPoints ? curProd.sellingPoints.join('，') : 'UPF50+防晒，凉感透气，今天直降')) + '"></div>' +
         '<div class="field"><label>直播间到手价</label><input id="wPrice" value="' + esc(WIZ.price || (curProd ? (curProd.price + '元') : '79元')) + '"></div>' +
+        '<div class="field"><label>所属行业（10大行业深度模板）</label><select id="wIndustry">' + indOpts + '</select></div>' +
+        '<div class="field"><label>主播口吻风格</label><select id="wStyle">' + styleOpts + '</select></div>' +
         '<div class="field"><label>直播场景</label><select id="wScene"><option' + (WIZ.scene==='带货直播'?' selected':'') + '>带货直播</option><option' + (WIZ.scene==='团购直播'?' selected':'') + '>团购直播</option><option' + (WIZ.scene==='普通直播'?' selected':'') + '>普通直播</option><option' + (WIZ.scene==='私域引流'?' selected':'') + '>私域引流</option></select></div>' +
         '<div class="field"><label>8 种播报模式</label><select id="wMode">' + modeOpts + '</select></div>' +
         '<div class="field"><label>播报语种</label><select id="wLang">' + ['中文','英语','日语','韩语','泰语','越南语','马来语','印尼语','西班牙语'].map(l => '<option' + (WIZ.language===l?' selected':'') + '>' + l + '</option>').join('') + '</select></div>' +
         '<div class="field"><label>方言音色</label><select id="wDial">' + ['普通话','广东','四川','河南','湖南','湖北','上海','闽南','山东'].map(d => '<option' + (WIZ.dialect===d?' selected':'') + '>' + d + '</option>').join('') + '</select></div>' +
       '</div>' +
       '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px">' +
-        '<button class="btn primary" id="wGenScript" type="button">✨ 一键生成分段话术（含合规自检）</button>' +
+        '<button class="btn primary" id="wGenScript" type="button">✨ 一键生成分段话术（AI/行业引擎）</button>' +
+        '<button class="btn" id="wFixCompliance" type="button">🛡️ 合规一键洗白</button>' +
         '<button class="btn" id="wSampleScript" type="button">快速填入 3 段示范稿</button>' +
-        '<span class="muted">直接点「下一步」时，若口播稿为空将自动为您补好一段开播稿</span>' +
+        '<span class="muted">支持 <code>|||</code> 在段内分隔多个防重变体，轮播时自动随机抽播不重样</span>' +
       '</div>' +
       (WIZ.riskNotice ? '<div class="tip" style="margin-top:8px">' + esc(WIZ.riskNotice) + '</div>' : '') +
       '<div class="field full" style="margin-top:12px"><label>口播话术预览与微调（【小标题】自动分段，含「循环/卖点」段将循环播报）</label>' +
@@ -940,12 +953,23 @@ function dashboardHTML() {
   const recent = (DB.livePlayLogs || []).slice(0, 6).map(x =>
     '<tr><td>' + esc(cut(x.task || '', 18)) + '</td><td>' + badge(x.type) + '</td><td>' + esc(cut(x.text, 50)) + '</td></tr>').join('');
 
+  const tpls = DB.sessionTemplates || [];
+  const tplRows = tpls.map(tp =>
+    '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;margin-bottom:8px">' +
+      '<div><b>' + esc(tp.name) + '</b><div class="muted" style="font-size:11px">' + esc(tp.platform || '抖音') + ' · 多品 ' + ((tp.productQueue || []).length || 1) + ' 款 · ' + ((tp.timeSlots || []).length ? (tp.timeSlots.length + '个时段') : '全天') + '</div></div>' +
+      '<div style="display:flex;gap:6px"><button class="btn mini primary" data-tplapply="' + esc(tp.id) + '" type="button">🚀 一键套用开播</button><button class="btn mini danger" data-tpldel="' + esc(tp.id) + '" type="button">删</button></div>' +
+    '</div>').join('') || '<div class="empty" style="padding:14px">暂无场次模板（可在云播控台点击「存为场次模板」一键沉淀整套配置）</div>';
+
   return '<div class="page-head"><h1>极速开播工作台</h1><p>' + esc((DB.settings || {}).slogan || '一人控多场：音色复刻、话术生成、实时弹幕与云端播控全闭环') + '</p></div>' +
     wizardHtml +
     '<div class="stats">' + cards.map(c => '<div class="stat"><span>' + c[0] + '</span><b>' + c[1] + '</b><small>' + c[2] + '</small></div>').join('') + '</div>' +
+    '<div class="grid2" style="margin-bottom:16px">' +
+      '<div class="panel box"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h3 style="margin:0">📋 今日开播前 8 项自检</h3><span class="badge" id="pfBadge">读取中…</span></div><div id="preflightBox"><div class="muted">加载中…</div></div></div>' +
+      '<div class="panel box"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h3 style="margin:0">🗂️ 场次配置模板库</h3><button class="btn mini" data-go="tasks" type="button">管理任务</button></div>' + tplRows + '</div>' +
+    '</div>' +
     '<div class="grid2"><div class="panel box"><h3>近 7 天播报量</h3><div class="bars">' + bars + '</div></div>' +
     '<div class="panel box"><h3>快捷入口</h3><div class="quick">' +
-    ['console', 'voice', 'scripts', 'tasks', 'clients', 'finance'].map(id => '<button data-go="' + id + '">' + esc(byId(id).name) + '</button>').join('') +
+    ['matrix', 'console', 'voice', 'scripts', 'tasks', 'clients'].map(id => '<button data-go="' + id + '">' + esc(byId(id).name) + '</button>').join('') +
     '</div><h3 style="margin-top:24px">最近播报</h3><div class="table-wrap"><table><thead><tr><th>任务</th><th>类型</th><th>内容</th></tr></thead><tbody>' +
     (recent || '<tr><td colspan="3" class="empty">还没有播报记录，完成上方 3 步即可一键开播</td></tr>') + '</tbody></table></div></div></div>';
 }
@@ -962,6 +986,8 @@ function bindDashboard() {
     if ($('#wProdName')) WIZ.productName = $('#wProdName').value.trim();
     if ($('#wSell')) WIZ.sellingPoints = $('#wSell').value.trim();
     if ($('#wPrice')) WIZ.price = $('#wPrice').value.trim();
+    if ($('#wIndustry')) WIZ.industry = $('#wIndustry').value;
+    if ($('#wStyle')) WIZ.style = $('#wStyle').value;
     if ($('#wScene')) WIZ.scene = $('#wScene').value;
     if ($('#wMode')) WIZ.audioMode = Number($('#wMode').value);
     if ($('#wLang')) WIZ.language = $('#wLang').value;
@@ -1002,12 +1028,24 @@ function bindDashboard() {
     WIZ.streamText = buildQuickStarterScript(WIZ.productName, WIZ.sellingPoints, WIZ.price);
     render();
   };
+  if ($('#wFixCompliance')) $('#wFixCompliance').onclick = async () => {
+    saveWizStepInputs();
+    if (!WIZ.streamText.trim()) return toast('先输入或生成话术内容');
+    try {
+      const r = await api('/api/action/fixScriptCompliance', 'POST', { text: WIZ.streamText });
+      WIZ.streamText = r.text || WIZ.streamText;
+      WIZ.riskNotice = r.notice || '';
+      toast(r.fixedCount > 0 ? ('已自动洗白 ' + r.fixedCount + ' 处风险词') : '未检出需改写的高风险词');
+      render();
+    } catch (e) { toast(e.message); }
+  };
   if ($('#wGenScript')) $('#wGenScript').onclick = async () => {
     saveWizStepInputs();
     const btn = $('#wGenScript'); btn.disabled = true; btn.textContent = '生成中…';
     try {
       const r = await api('/api/action/generateScriptPro', 'POST', {
         scene: WIZ.scene, platform: WIZ.platform,
+        industry: WIZ.industry, style: WIZ.style,
         productId: WIZ.productId || '',
         product: WIZ.productName || '直播主推商品',
         selling: WIZ.sellingPoints,
@@ -1015,12 +1053,12 @@ function bindDashboard() {
       });
       const v0 = r.versions && r.versions[0];
       if (v0 && Array.isArray(v0.paras) && v0.paras.length) {
-        WIZ.streamText = v0.paras.map((p, i) => '【' + String(p.name || ('第' + (i + 1) + '段')).slice(0, 10) + '】' + p.text).join('\n');
+        WIZ.streamText = v0.paras.map((p, i) => '【' + String(p.name || ('第' + (i + 1) + '段')).slice(0, 14) + '】' + p.text).join('\n');
       } else {
         WIZ.streamText = r.content || '';
       }
       WIZ.riskNotice = r.notice || '';
-      toast('已生成结构化分段话术（已提取第 1 版干净口播稿）');
+      toast(r.source === 'ai' ? '✨ 大模型已生成深度分段话术' : '📚 已按行业模板生成深度分段话术');
       await reload();
       WIZ.step = 2;
       render();
@@ -1075,6 +1113,147 @@ function bindDashboard() {
       btn.textContent = '🚀 创建任务并立即开播';
     }
   };
+
+  // 加载 8 项每日开播前自检卡片 + 场次模板操作
+  (async () => {
+    const pfBox = $('#preflightBox');
+    if (!pfBox) return;
+    try {
+      const pf = await api('/api/action/getPreflight', 'POST', {});
+      const paintPf = (items, doneCount, totalCount) => {
+        if ($('#pfBadge')) $('#pfBadge').textContent = doneCount + ' / ' + totalCount + ' 完成';
+        pfBox.innerHTML = items.map(it =>
+          '<label style="display:flex;align-items:center;gap:8px;padding:6px 4px;border-bottom:1px solid var(--line);font-size:12.5px;cursor:pointer">' +
+            '<input type="checkbox" class="pfChk" data-pfid="' + esc(it.id) + '"' + (it.done ? ' checked' : '') + '> ' +
+            '<span style="' + (it.done ? 'text-decoration:line-through;color:var(--sub)' : '') + '">' + esc(it.title) + '</span>' +
+          '</label>'
+        ).join('');
+        pfBox.querySelectorAll('.pfChk').forEach(chk => chk.onchange = async () => {
+          const checks = {};
+          pfBox.querySelectorAll('.pfChk').forEach(c => { checks[c.dataset.pfid] = !!c.checked; });
+          const next = pf.items.map(x => Object.assign({}, x, { done: !!checks[x.id] }));
+          const saved = await api('/api/action/savePreflight', 'POST', { day: pf.day, checks });
+          paintPf(next, saved.doneCount || 0, pf.totalCount);
+        });
+      };
+      paintPf(pf.items || [], pf.doneCount || 0, pf.totalCount || 8);
+    } catch (e) { pfBox.innerHTML = '<div class="muted">自检加载失败</div>'; }
+  })();
+
+  document.querySelectorAll('[data-tplapply]').forEach(b => b.onclick = async () => {
+    try {
+      const r = await api('/api/action/applySessionTemplate', 'POST', { templateId: b.dataset.tplapply, autoStart: true });
+      if (r && r.item) LIVE_ID = r.item.id;
+      toast(r.msg || '已套用模板并开播');
+      await reload();
+      navigate('console');
+    } catch (e) { toast(e.message); }
+  });
+  document.querySelectorAll('[data-tpldel]').forEach(b => b.onclick = async () => {
+    if (!confirm('确认删除该场次模板？')) return;
+    await api('/api/action/deleteSessionTemplate', 'POST', { id: b.dataset.tpldel });
+    toast('模板已删除'); await reload();
+  });
+}
+
+/* ---------------- 多直播间矩阵并发监播大盘 ---------------- */
+function matrixHTML() {
+  return '<div class="page-head"><h1>多直播间矩阵监播大盘</h1><p>同时监看多个「直播位 / 场次」的连接状态、主推商品、弹幕与异常告警，支持一键跨房间控场</p></div>' +
+    '<div class="toolbar">' +
+      '<button class="btn primary" id="mxRefresh">🔄 刷新实时态势</button>' +
+      '<button class="btn" id="mxPauseAll">⏸ 全部暂停</button>' +
+      '<button class="btn" id="mxResumeAll">▶ 全部恢复</button>' +
+      '<button class="btn" id="mxFxAll">🔔 全场同步发上链接提示音</button>' +
+      '<button class="btn" id="mxBatchProd">🛍️ 统一批量切品</button>' +
+      '<button class="btn" id="mxSchedTick">⏱ 执行定时排班扫描</button>' +
+    '</div>' +
+    '<div id="mxSummary" class="stats"></div>' +
+    '<div id="mxGrid" class="grid2"><div class="panel box"><div class="muted">加载多房间状态中…</div></div></div>';
+}
+
+function bindMatrix() {
+  async function loadMatrix() {
+    try {
+      const d = await api('/api/action/matrixOverview', 'POST', {});
+      const sum = $('#mxSummary');
+      if (sum) sum.innerHTML = [
+        ['总任务数', d.total || 0, '当前企业全部场次'],
+        ['直播中房间', d.liveCount || 0, '正在运行场次'],
+        ['在线播放器', d.onlinePlayers || 0, 'WS 已接入数'],
+        ['断线告警', d.warnCount || 0, d.warnCount ? '有场次无在线播放器' : '链路健康'],
+      ].map(c => '<div class="stat"><span>' + c[0] + '</span><b>' + c[1] + '</b><small>' + c[2] + '</small></div>').join('');
+      const grid = $('#mxGrid');
+      if (!grid) return;
+      const cards = (d.tasks || []).map(t =>
+        '<div class="panel box" style="border-left:4px solid ' + (t.disconnectedWarn ? '#ef4444' : (t.status === '直播中' ? '#10b981' : '#cbd5e1')) + '">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">' +
+            '<div><b>' + esc(t.name) + '</b> <span class="badge">' + esc(t.platform) + '</span></div>' +
+            '<div>' + badge(t.status) + (t.disconnectedWarn ? ' <span class="badge" style="background:#fee2e2;color:#b91c1c">⚠ 无播放器连接</span>' : '') + '</div>' +
+          '</div>' +
+          '<div style="font-size:12.5px;color:var(--sub);display:flex;gap:12px;flex-wrap:wrap;margin-bottom:8px">' +
+            '<span>🛍️ 商品：<b>' + esc(t.activeProductName) + '</b></span>' +
+            '<span>🎧 播放器：<b>' + t.players + '</b></span>' +
+            '<span>💬 弹幕/回：<b>' + (t.stats.bullets || 0) + '/' + (t.stats.replies || 0) + '</b></span>' +
+            (t.pendingCount ? '<span style="color:#d97706">⏸ 待确认回复 <b>' + t.pendingCount + '</b></span>' : '') +
+          '</div>' +
+          '<div class="muted" style="font-size:12px;margin-bottom:10px">当前段落：' + esc(t.currentSegment || '未开播') + '（' + (t.currentIndex + 1) + '/' + Math.max(1, t.segmentCount) + ' · 已播 ' + t.elapsedMinutes + ' 分钟）</div>' +
+          '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
+            '<button class="btn mini primary" data-mxgo="' + esc(t.id) + '">进入中控</button>' +
+            (t.status === '直播中'
+              ? '<button class="btn mini" data-mxcmd="pause" data-id="' + esc(t.id) + '">暂停</button><button class="btn mini" data-mxfx="' + esc(t.id) + '">🔔 叮咚</button>'
+              : (t.status === '已暂停'
+                ? '<button class="btn mini" data-mxcmd="resume" data-id="' + esc(t.id) + '">恢复</button>'
+                : '<button class="btn mini" data-mxstart="' + esc(t.id) + '">开播</button>')) +
+            '<button class="btn mini" data-mxnextp="' + esc(t.id) + '">切下一品</button>' +
+          '</div>' +
+        '</div>'
+      ).join('') || '<div class="panel box"><div class="empty">暂无直播任务，先在「极速开播向导」创建一个吧</div></div>';
+      grid.innerHTML = cards;
+      grid.querySelectorAll('[data-mxgo]').forEach(b => b.onclick = () => { LIVE_ID = b.dataset.mxgo; navigate('console'); });
+      grid.querySelectorAll('[data-mxcmd]').forEach(b => b.onclick = async () => {
+        await api('/api/action/matrixBatchControl', 'POST', { command: b.dataset.mxcmd, taskIds: [b.dataset.id] });
+        toast('指令已执行'); loadMatrix();
+      });
+      grid.querySelectorAll('[data-mxfx]').forEach(b => b.onclick = async () => {
+        const r = await api('/api/action/triggerSoundFx', 'POST', { taskId: b.dataset.mxfx, fxId: 'ding', label: '上链接叮咚' });
+        toast(r.ok ? '已下发音效' : (r.reason || '无在线播放器'));
+      });
+      grid.querySelectorAll('[data-mxstart]').forEach(b => b.onclick = async () => {
+        await api('/api/action/startLiveTask', 'POST', { id: b.dataset.mxstart });
+        toast('已开播'); await reload(); loadMatrix();
+      });
+      grid.querySelectorAll('[data-mxnextp]').forEach(b => b.onclick = async () => {
+        const r = await api('/api/action/switchTaskProduct', 'POST', { id: b.dataset.mxnextp });
+        toast(r.msg || '已切品'); loadMatrix();
+      });
+    } catch (e) { toast(e.message); }
+  }
+  if ($('#mxRefresh')) $('#mxRefresh').onclick = loadMatrix;
+  if ($('#mxPauseAll')) $('#mxPauseAll').onclick = async () => {
+    const r = await api('/api/action/matrixBatchControl', 'POST', { command: 'pause' });
+    toast('已暂停 ' + (r.affected || 0) + ' 个直播间'); loadMatrix();
+  };
+  if ($('#mxResumeAll')) $('#mxResumeAll').onclick = async () => {
+    const r = await api('/api/action/matrixBatchControl', 'POST', { command: 'resume' });
+    toast('已恢复 ' + (r.affected || 0) + ' 个直播间'); loadMatrix();
+  };
+  if ($('#mxFxAll')) $('#mxFxAll').onclick = async () => {
+    const r = await api('/api/action/matrixBatchControl', 'POST', { command: 'soundfx', fxId: 'ding', label: '全场叮咚' });
+    toast('已向 ' + (r.affected || 0) + ' 个在线直播间发送提示音');
+  };
+  if ($('#mxBatchProd')) $('#mxBatchProd').onclick = () => {
+    const prods = DB.products || [];
+    if (!prods.length) return toast('先建至少一个商品素材');
+    openForm('统一批量切品（所有直播中房间）', [F('productId', '切换为以下商品', 'select', prods.map(p => p.id))], {}, async v => {
+      const r = await api('/api/action/matrixBatchControl', 'POST', { command: 'switchProduct', productId: v.productId, includeAll: true });
+      toast('已切换 ' + (r.affected || 0) + ' 个房间的主推商品'); loadMatrix();
+    });
+  };
+  if ($('#mxSchedTick')) $('#mxSchedTick').onclick = async () => {
+    const r = await api('/api/action/runScheduleTick', 'POST', {});
+    toast('排班扫描完成，触发 ' + (r.count || 0) + ' 项动作'); await reload(); loadMatrix();
+  };
+  loadMatrix();
 }
 
 /* ---------------- 一体式云播控大屏（合并播控台 + 云播控 + 弹幕直连 + 麦克风电平） ---------------- */
@@ -1218,7 +1397,18 @@ async function loadConsole() {
         '<div class="panel box" style="margin-top:16px">' +
           '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">' +
             '<h3 style="margin:0">话术分段（点击即切）</h3>' +
-            '<div style="display:flex;gap:6px"><button class="btn mini" id="cPreview">报时预览</button><button class="btn mini" id="cEdit">改参数</button></div>' +
+            '<div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn mini" id="cSaveTpl">💾 存为场次模板</button><button class="btn mini" id="cPreview">报时预览</button><button class="btn mini" id="cEdit">高级播控配置</button></div>' +
+          '</div>' +
+          '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:8px 10px;background:#f5f8ff;border:1px solid var(--line);border-radius:8px;margin-bottom:10px">' +
+            '<span class="muted" style="font-size:12px">🛍️ 当前讲解商品：</span>' +
+            '<b>' + esc(v.activeProductName || '未关联商品') + '</b>' +
+            ((DB.products || []).length
+              ? '<select id="cProdSel" style="margin-left:auto;padding:4px 8px;font-size:12px">' +
+                  (DB.products || []).filter(px => px.status !== '下架').map(px => '<option value="' + esc(px.id) + '"' + (px.id === v.activeProductId ? ' selected' : '') + '>' + esc(px.name) + '（¥' + esc(px.price) + '）</option>').join('') +
+                '</select>' +
+                '<button class="btn mini primary" id="cSwitchProd">切换讲解</button>' +
+                '<button class="btn mini" id="cNextProd">下一品</button>'
+              : '<button class="btn mini" id="cGoProds" style="margin-left:auto">+ 去建商品</button>') +
           '</div>' +
           '<div class="segs">' + (segs || '<p class="muted">没有分段</p>') + '</div>' +
           '<div class="tip" style="margin-top:10px">平台：<b>' + esc(t.platform || '') + '</b> · ' + esc(t.language || '中文') + (t.dialect && t.dialect !== '普通话' ? '/' + esc(t.dialect) : '') + ' · 下次报时：' + esc(v.nextTellText || '关闭') + '</div>' +
@@ -1248,17 +1438,50 @@ async function loadConsole() {
           '</div>' +
           '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">' +
             '<button class="btn mini" id="cSimBullet">模拟弹幕互动</button>' +
+            '<button class="btn mini" id="cBatchSuggest">📋 批量粘贴弹幕队列</button>' +
+            '<button class="btn mini" id="cGuardsBtn">🛡️ 四维屏蔽/主播回避</button>' +
+            '<button class="btn mini" id="cUnmatchedBtn">💡 公屏未收录词</button>' +
             '<button class="btn mini" id="cBarMore">更多采集模式 / CLI</button>' +
           '</div>' +
         '</div>' +
 
+        (() => {
+          const curHub = (sess.sessions || []).find(s => s.taskId === LIVE_ID);
+          const pending = (curHub && curHub.pendingReplies) || [];
+          const rows = pending.map(pr =>
+            '<div style="padding:8px;border:1px solid var(--line);border-radius:8px;margin-bottom:8px;background:#fffbf0">' +
+              '<div style="font-size:12px"><b>' + esc(pr.nickname) + '</b> 问：' + esc(pr.content) + '</div>' +
+              '<div style="font-size:12.5px;margin:4px 0;color:#1e3a8a">建议回复：' + esc(pr.text || pr.reply) + '</div>' +
+              '<div style="display:flex;gap:6px">' +
+                '<button class="btn mini primary" data-prapprove="' + esc(pr.id) + '">✅ 直接插播</button>' +
+                '<button class="btn mini" data-prrewrite="' + esc(pr.id) + '" data-prtext="' + esc(pr.text || pr.reply) + '">✏️ 改写插播</button>' +
+                '<button class="btn mini" data-prskip="' + esc(pr.id) + '">⏭️ 忽略</button>' +
+              '</div>' +
+            '</div>'
+          ).join('');
+          return '<div class="panel box" style="margin-top:16px">' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">' +
+              '<h3 style="margin:0">⏸️ 半自动弹幕人工接管池' + (pending.length ? ' (' + pending.length + ')' : '') + '</h3>' +
+              '<label style="font-size:12px;display:inline-flex;align-items:center;gap:5px;cursor:pointer"><input type="checkbox" id="cSemiToggle"' + (t.semiAutoReply ? ' checked' : '') + '> <b>开启半自动拦截</b></label>' +
+            '</div>' +
+            (rows || '<div class="tip">开启「半自动拦截」后，观众问答会先落在此处，由主播/助播点一下再插播；关闭则直接自动回复。</div>') +
+          '</div>';
+        })() +
+
         '<div class="panel box" style="margin-top:16px">' +
-          '<h3>📢 紧急手动插播（下句优先插话）</h3>' +
+          '<h3>📢 紧急手动插播 & 远程音效垫音板</h3>' +
           '<div style="display:flex;gap:8px">' +
             '<input id="cPushInput" style="flex:1;padding:8px 10px;border:1px solid var(--line);border-radius:8px" placeholder="输入插播内容，如：1号链接库存补了20单！">' +
             '<button class="btn primary" id="cPushSend">立即插播</button>' +
           '</div>' +
           '<label style="display:inline-flex;align-items:center;gap:6px;margin-top:8px;font-size:12px;color:var(--sub)"><input type="checkbox" id="cPushTrans"> 按当前任务语种自动翻译后插播</label>' +
+          '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">' +
+            '<button class="btn mini" data-rfx="ding">🔔 叮咚上链接</button>' +
+            '<button class="btn mini" data-rfx="countdown">⏱️ 3-2-1 倒计时</button>' +
+            '<button class="btn mini" data-rfx="applause">👏 掌声欢呼</button>' +
+            '<button class="btn mini" data-rfx="rush">🔥 抢购铃</button>' +
+            '<button class="btn mini" data-rfx="bell">📢 敲黑板</button>' +
+          '</div>' +
         '</div>' +
 
         '<div class="panel box" style="margin-top:16px">' +
@@ -1321,6 +1544,8 @@ async function loadConsole() {
     catch (e) { toast(e.message); }
   };
   if ($('#cBarMore')) $('#cBarMore').onclick = () => openBarrageConnectModal(LIVE_ID);
+  if ($('#cGuardsBtn')) $('#cGuardsBtn').onclick = () => openBarrageGuardsModal();
+  if ($('#cUnmatchedBtn')) $('#cUnmatchedBtn').onclick = () => openUnmatchedBulletsModal();
   if ($('#cSignCfg')) $('#cSignCfg').onclick = async () => {
     let cur = {};
     try { const cat = await api('/api/barrage/catalog'); cur = (cat && cat.config) || {}; } catch (e) {}
@@ -1376,17 +1601,82 @@ async function loadConsole() {
     } catch (e) { toast(e.message); }
   };
   const ed = $('#cEdit');
-  if (ed) ed.onclick = () => openForm('改播控参数', [
-    F('platform', '平台', 'select', ['抖音', '快手', '视频号', '淘宝直播', '拼多多', '京东', '小红书', '美团', 'B站']),
-    F('language', '语言', 'select', ['中文', '英文', '日语', '韩语', '俄语', '法语', '德语']),
-    F('dialect', '方言', 'select', ['普通话', '广东', '四川', '河南', '湖南', '湖北', '江西', '山东', '山西', '陕西', '甘肃', '贵州', '云南', '宁夏', '天津', '闽南', '上海']),
-    F('mode', '模式', 'select', ['全自动', '仅提词']),
-    F('liveUrl', '直播间地址'), F('roomId', '房间号'),
-    F('tellTime', '报时（JSON，可留空）', 'text')
-  ], { platform: t.platform, language: t.language, dialect: t.dialect, mode: t.mode, liveUrl: t.liveUrl, roomId: t.roomId }, async (val) => {
-    await api('/api/action/saveLiveTask', 'POST', Object.assign({ id: LIVE_ID }, val));
-    toast('已保存'); await reload(); loadConsole();
+  if (ed) ed.onclick = () => openFullTaskModal(t);
+  if ($('#cSwitchProd')) $('#cSwitchProd').onclick = async () => {
+    const pid = ($('#cProdSel') && $('#cProdSel').value) || '';
+    if (!pid) return toast('先选择商品');
+    try {
+      const r = await api('/api/action/switchTaskProduct', 'POST', { id: LIVE_ID, productId: pid });
+      toast(r.msg || '已切换主推商品'); await reload(); loadConsole();
+    } catch (e) { toast(e.message); }
+  };
+  if ($('#cNextProd')) $('#cNextProd').onclick = async () => {
+    try {
+      const r = await api('/api/action/switchTaskProduct', 'POST', { id: LIVE_ID });
+      toast(r.msg || '已切到下一品'); await reload(); loadConsole();
+    } catch (e) { toast(e.message); }
+  };
+  if ($('#cGoProds')) $('#cGoProds').onclick = () => navigate('products');
+  if ($('#cSaveTpl')) $('#cSaveTpl').onclick = async () => {
+    const nm = prompt('给这套场次配置模板起个名字：', (t.name || '直播') + '·模板');
+    if (!nm) return;
+    try {
+      await api('/api/action/saveSessionTemplate', 'POST', { taskId: LIVE_ID, name: nm });
+      toast('已保存为场次模板，可在工作台一键复用');
+      await reload();
+    } catch (e) { toast(e.message); }
+  };
+  if ($('#cSemiToggle')) $('#cSemiToggle').onchange = async () => {
+    try {
+      await api('/api/action/saveTaskAdvanced', 'POST', { id: LIVE_ID, semiAutoReply: !!$('#cSemiToggle').checked });
+      toast($('#cSemiToggle').checked ? '已开启半自动弹幕人工接管' : '已切回全自动回复');
+      await reload(); loadConsole();
+    } catch (e) { toast(e.message); }
+  };
+  document.querySelectorAll('[data-prapprove]').forEach(b => b.onclick = async () => {
+    try { await api('/api/action/resolvePendingReply', 'POST', { taskId: LIVE_ID, replyId: b.dataset.prapprove, decision: 'approve' }); toast('已插入最高优先级口播队列'); loadConsole(); }
+    catch (e) { toast(e.message); }
   });
+  document.querySelectorAll('[data-prrewrite]').forEach(b => b.onclick = async () => {
+    const edited = prompt('修改回复内容后立即插播：', b.dataset.prtext || '');
+    if (!edited) return;
+    try { await api('/api/action/resolvePendingReply', 'POST', { taskId: LIVE_ID, replyId: b.dataset.prrewrite, decision: 'rewrite', overrideText: edited }); toast('已改写并插播'); loadConsole(); }
+    catch (e) { toast(e.message); }
+  });
+  document.querySelectorAll('[data-prskip]').forEach(b => b.onclick = async () => {
+    try { await api('/api/action/resolvePendingReply', 'POST', { taskId: LIVE_ID, replyId: b.dataset.prskip, decision: 'skip' }); toast('已忽略'); loadConsole(); }
+    catch (e) { toast(e.message); }
+  });
+  document.querySelectorAll('[data-rfx]').forEach(b => b.onclick = async () => {
+    const fx = b.dataset.rfx;
+    if (window.LiveAudioTools && window.LiveAudioTools.playSoundEffect) window.LiveAudioTools.playSoundEffect(fx, 0.7);
+    try {
+      const r = await api('/api/action/triggerSoundFx', 'POST', { taskId: LIVE_ID, fxId: fx, label: b.textContent.trim() });
+      toast(r.ok ? '本地试响并同步至在线云播放器' : '已在本地试响（当前无在线云播放器连接）');
+    } catch (e) { /* 本地已发声 */ }
+  });
+  if ($('#cBatchSuggest')) $('#cBatchSuggest').onclick = () => {
+    openModal('批量粘贴弹幕生成回复建议队列',
+      '<div class="field full"><label>公屏弹幕（一行一条，支持 "昵称: 内容"）</label>' +
+      '<textarea id="batchSugInput" style="width:100%;min-height:120px">小美: 这款怎么卖\n阿强: 什么时候发货\n莉莉: 质量有保障吗</textarea></div>',
+      [
+        { label: '取消', run: closeModal },
+        { label: '生成建议队列', cls: 'primary', run: async () => {
+          const text = ($('#batchSugInput') && $('#batchSugInput').value.trim()) || '';
+          if (!text) return toast('请粘贴至少一条弹幕');
+          try {
+            const r = await api('/api/action/barrageBatchSuggest', 'POST', { taskId: LIVE_ID, text });
+            closeModal();
+            const html = (r.items || []).map(it =>
+              '<div style="padding:8px;border-bottom:1px solid var(--line)"><b>' + esc(it.nickname || '观众') + '</b>：' + esc(it.text || '') +
+              '<div style="color:' + (it.blocked ? '#b91c1c' : '#1e40af') + ';margin-top:4px">' + esc(it.blocked ? ('[已拦截] ' + (it.reason || '风控过滤')) : (it.reply || '—')) + '</div></div>'
+            ).join('') || '<div class="empty">无结果</div>';
+            openModal('批量弹幕建议（当前主推：' + esc(r.product || '默认') + '）', '<div style="max-height:360px;overflow:auto">' + html + '</div>', [{ label: '关闭', cls: 'primary', run: closeModal }]);
+          } catch (e) { toast(e.message); }
+        } }
+      ]
+    );
+  };
 }
 
 function openBarrageConnectModal(taskId) {
@@ -1425,19 +1715,7 @@ function openBarrageConnectModal(taskId) {
 }
 
 function newTaskForm() {
-  openForm('新建开播任务', [
-    F('name', '任务名'),
-    F('platform', '平台', 'select', ['抖音', '快手', '视频号', '淘宝直播', '拼多多', '京东', '小红书', '美团', 'B站']),
-    F('liveUrl', '直播间地址（可留空）'), F('roomId', '房间号'),
-    F('language', '语言', 'select', ['中文', '英文', '日语', '韩语', '俄语', '法语', '德语']),
-    F('dialect', '方言', 'select', ['普通话', '广东', '四川', '河南', '湖南', '湖北', '江西', '山东', '山西', '陕西', '甘肃', '贵州', '云南', '宁夏', '天津', '闽南', '上海']),
-    F('streamText', '话术文案（用【小标题】分段，没有小标题就按句号切）', 'textarea', [], true)
-  ], { platform: '抖音', language: '中文', dialect: '普通话' }, async (v) => {
-    const d = await api('/api/action/saveLiveTask', 'POST', v);
-    LIVE_ID = d.item.id;
-    toast('已创建，共 ' + d.segments + ' 段 / ' + Math.round(d.totalSec / 60) + ' 分钟');
-    await reload(); loadConsole();
-  });
+  openFullTaskModal(null);
 }
 
 /* ---------------- 抖音授权适配器 ---------------- */
@@ -1504,6 +1782,396 @@ function bindDouyin() {
   });
 }
 
+/* ---------------- 智能话术深度工作台 ---------------- */
+let SCRIPT_SEL_ID = '';
+let SCRIPT_VOICE_ID = '';
+let SCRIPT_SNIPPET_CACHE = null;
+
+function parseScriptSegmentsClient(text) {
+  let s = String(text || '').replace(/\r/g, '').trim();
+  if (!s) return [];
+  if (s.includes('──────────')) s = s.split(/\n*─{4,}\n*/)[0].trim();
+  s = s.replace(/^【版本\s*\d+[^】]*】\s*\n?/gm, '').replace(/\n?（可换：[^）\n]+）/g, '').trim();
+  const heads = [...s.matchAll(/【([^】]{1,24})】/g)];
+  if (heads.length >= 2) {
+    return heads.map((m, i) => {
+      const from = m.index + m[0].length;
+      const to = i + 1 < heads.length ? heads[i + 1].index : s.length;
+      const name = m[1].replace(/^第\s*\d+\s*段\s*[·|]\s*/, '').trim() || ('第' + (i + 1) + '段');
+      const body = s.slice(from, to).replace(/^\s*\d+(?:-\d+)?分(?:钟)?\s*(?:\n|$)/, '').trim();
+      const alts = body.split(/\s*\|\|\|\s*/).map(x => x.trim()).filter(Boolean);
+      return { name, body, alts, text: alts[0] || body };
+    }).filter(x => x.text);
+  }
+  return s.split(/\n+/).map((line, i) => {
+    const alts = line.split(/\s*\|\|\|\s*/).map(x => x.trim()).filter(Boolean);
+    return { name: '第' + (i + 1) + '段', body: line, alts, text: alts[0] || line };
+  }).filter(x => x.text);
+}
+
+function scriptsHTML() {
+  const list = DB.scripts || [];
+  const kw = SEARCH.toLowerCase();
+  const filtered = kw ? list.filter(r => JSON.stringify(r).toLowerCase().includes(kw)) : list;
+  if (!SCRIPT_SEL_ID || !list.some(x => x.id === SCRIPT_SEL_ID)) {
+    SCRIPT_SEL_ID = (filtered[0] && filtered[0].id) || (list[0] && list[0].id) || '';
+  }
+  const cur = list.find(x => x.id === SCRIPT_SEL_ID) || null;
+  const voices = DB.voiceClones || [];
+  if (!SCRIPT_VOICE_ID && voices.length) SCRIPT_VOICE_ID = voices[0].id;
+  const vOpts = voices.map(v => '<option value="' + esc(v.id) + '"' + (SCRIPT_VOICE_ID === v.id ? ' selected' : '') + '>' + esc(v.name) + '（' + esc(v.dialect || '普通话') + '）</option>').join('');
+
+  const riskTag = (lv) => lv === 'hard'
+    ? '<span class="badge warn">含红线词</span>'
+    : (lv === 'soft' ? '<span class="badge">含施压词</span>' : '<span class="badge ok">合规</span>');
+
+  const cards = filtered.map(r => {
+    const segs = parseScriptSegmentsClient(r.content);
+    const active = cur && cur.id === r.id;
+    return '<div class="panel box" data-scpick="' + esc(r.id) + '" style="cursor:pointer;margin-bottom:10px;border:' + (active ? '2px solid var(--primary)' : '1px solid var(--line)') + ';background:' + (active ? '#f5f8ff' : '#fff') + '">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px">' +
+        '<b>' + esc(r.product || r.scene || '未命名话术') + '</b>' +
+        '<div style="display:flex;gap:4px;flex-shrink:0">' + badge(r.scene || '话术') + riskTag(r.riskLevel) + '</div>' +
+      '</div>' +
+      '<div class="muted" style="font-size:12px;margin-top:4px">' +
+        esc(r.industry ? r.industry + ' · ' : '') +
+        (r.source === 'ai' ? '✨ AI大模型直出' : '📚 模板/手工') +
+        ' · ' + String(r.content || '').length + ' 字 · ' + segs.length + ' 段' +
+      '</div>' +
+      '<div class="muted" style="font-size:12px;margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(cut(String(r.content || '').replace(/\n+/g, ' '), 65)) + '</div>' +
+    '</div>';
+  }).join('');
+
+  const defaultSnippets = [
+    { group: '开场留人', items: ['{欢迎新进来的家人们|刚刷到直播间的朋友先停两秒}，今天把核心细节一次讲透，不绕弯子。'] },
+    { group: '逼单促单', items: ['今天直播间专属到手价只要{价格}，刚需的朋友直接看下方链接，支持七天无理由！'] },
+    { group: '防重变量词', items: ['{家人们|宝宝们|朋友们}', '{点个关注|亮个灯牌}', '{下方小黄车|左下角1号链接}'] }
+  ];
+  const snipGroups = (SCRIPT_SNIPPET_CACHE && SCRIPT_SNIPPET_CACHE.snippets) || defaultSnippets;
+  const snipBar = snipGroups.map(g =>
+    '<div style="margin-bottom:6px"><span class="muted" style="font-size:11px;margin-right:6px">' + esc(g.group) + '：</span>' +
+    (g.items || []).map(it => '<button class="btn mini" type="button" data-snip="' + esc(it) + '" style="margin:2px 4px 2px 0;font-size:11px">+ ' + esc(cut(it, 26)) + '</button>').join('') +
+    '</div>'
+  ).join('');
+
+  const segs = cur ? parseScriptSegmentsClient(cur.content) : [];
+  const segListHtml = segs.map((sg, idx) => {
+    const sec = Math.max(8, Math.round(sg.text.replace(/\s+/g, '').length / 4));
+    const altPill = sg.alts.length > 1 ? ' <span class="badge ok">🎲 ' + sg.alts.length + '组防重变体轮播</span>' : '';
+    return '<div style="border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px;background:#fafcff">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">' +
+        '<div><b>' + (idx + 1) + '. ' + esc(sg.name) + '</b> <span class="muted" style="font-size:12px">约 ' + sec + ' 秒 · ' + sg.text.length + ' 字</span>' + altPill + '</div>' +
+        '<div style="display:flex;gap:6px">' +
+          '<button class="btn mini" type="button" data-seggen="' + idx + '">🔄 本段泛化3变体</button>' +
+          '<button class="btn mini primary" type="button" data-segplay="' + idx + '">▶ 试听本段</button>' +
+        '</div>' +
+      '</div>' +
+      '<div style="font-size:13px;margin-top:6px;line-height:1.55;white-space:pre-wrap">' + esc(sg.body) + '</div>' +
+    '</div>';
+  }).join('');
+
+  return '<div class="page-head"><h1>智能话术与防重工坊</h1><p>10大行业模板 + 大模型直出 + 积木句库插入 + 同义泛化防重(`|||`) + 合规洗白 + 逐段 TTS 试听</p></div>' +
+    '<div class="toolbar">' +
+      '<input class="search" id="listSearch" placeholder="搜索话术/商品/行业…" value="' + esc(SEARCH) + '">' +
+      '<button class="btn primary" id="scDeepGen">✨ AI/行业深度生稿</button>' +
+      '<button class="btn" id="scPrivateTpl">载入私域样板</button>' +
+      '<button class="btn" id="scRewrite">AI 改写口播</button>' +
+      '<button class="btn" id="scPlatCaps">平台能力表</button>' +
+      '<button class="btn" id="scNewBlank">+ 新增空白话术</button>' +
+    '</div>' +
+    '<div style="display:grid;grid-template-columns:360px 1fr;gap:16px;align-items:start">' +
+      '<div>' +
+        (cards || '<div class="panel box empty">暂无话术，点击「✨ AI/行业深度生稿」一键生成</div>') +
+      '</div>' +
+      '<div class="panel box">' +
+        (cur
+          ? '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">' +
+              '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">' +
+                '<select id="scEditScene" style="padding:6px 8px">' + ['带货直播','团购直播','普通直播','私域引流','改写文案'].map(o => '<option' + (cur.scene===o?' selected':'') + '>' + o + '</option>').join('') + '</select>' +
+                '<input id="scEditProd" value="' + esc(cur.product || '') + '" placeholder="商品/主题" style="padding:6px 10px;min-width:180px">' +
+              '</div>' +
+              '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
+                '<button class="btn mini primary" id="scSaveBtn">💾 保存修改</button>' +
+                '<button class="btn mini" id="scToTaskBtn">🚀 一键建开播任务</button>' +
+                '<button class="btn mini" id="scToWizBtn">⚡ 填入开播向导</button>' +
+                '<button class="btn mini danger" id="scDelBtn">删除</button>' +
+              '</div>' +
+            '</div>' +
+            '<div style="background:#f8faff;border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:10px">' +
+              '<div style="font-size:12px;font-weight:600;margin-bottom:6px">🧱 万能积木句 & 防重变量（点击插入当前编辑框）：</div>' +
+              snipBar +
+            '</div>' +
+            '<textarea id="scEditor" style="width:100%;min-height:220px;line-height:1.65;font-size:13.5px">' + esc(cur.content || '') + '</textarea>' +
+            '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px">' +
+              '<button class="btn mini" id="scAuditBtn">🛡️ 合规自检</button>' +
+              '<button class="btn mini primary" id="scFixBtn">✨ 一键自动洗白违禁词</button>' +
+              '<button class="btn mini" id="scGenVarBtn">🔄 全文防重泛化</button>' +
+              '<button class="btn mini" id="scCopyBtn">📋 复制纯文本</button>' +
+              '<span style="margin-left:auto;display:flex;gap:6px;align-items:center">' +
+                '<span class="muted" style="font-size:12px">试听音色：</span>' +
+                '<select id="scVoiceSel" style="padding:4px 8px;font-size:12px">' + (vOpts || '<option value="">默认音色</option>') + '</select>' +
+              '</span>' +
+            '</div>' +
+            '<div style="margin-top:16px">' +
+              '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b>🎙️ 逐段拆解与单段 TTS 试听（共 ' + segs.length + ' 段）</b><span class="muted" style="font-size:12px">同段内用 <code>|||</code> 分隔即可在轮播时随机抽播不同说法</span></div>' +
+              (segListHtml || '<div class="empty">输入【段落名】正文即可自动分段</div>') +
+            '</div>'
+          : '<div class="empty">请在左侧选择或新建一条话术</div>') +
+      '</div>' +
+    '</div>';
+}
+
+function openDeepScriptGenModal() {
+  const prods = DB.products || [];
+  const prodOpts = '<option value="">— 手动输入商品/主题 —</option>' + prods.map(p => '<option value="' + esc(p.id) + '">' + esc(p.name) + '（¥' + esc(p.price) + '）</option>').join('');
+  const indOpts = SCRIPT_INDUSTRIES.map(x => '<option>' + esc(x) + '</option>').join('');
+  const stOpts = SCRIPT_STYLES.map(x => '<option value="' + x[0] + '">' + esc(x[1]) + '</option>').join('');
+  openModal('✨ AI / 10大行业深度话术生成',
+    '<div class="form-grid">' +
+      '<div class="field"><label>关联商品（自动带入卖点与价格）</label><select id="dgProdId">' + prodOpts + '</select></div>' +
+      '<div class="field"><label>产品 / 主题</label><input id="dgProd" placeholder="如：冰丝防晒衣 / 3人川味火锅套餐"></div>' +
+      '<div class="field"><label>所属行业</label><select id="dgInd">' + indOpts + '</select></div>' +
+      '<div class="field"><label>主播口吻风格</label><select id="dgStyle">' + stOpts + '</select></div>' +
+      '<div class="field"><label>直播场景</label><select id="dgScene"><option>带货直播</option><option>团购直播</option><option>普通直播</option><option>私域引流</option></select></div>' +
+      '<div class="field"><label>目标平台</label><select id="dgPlat"><option>抖音</option><option>视频号</option><option>快手</option><option>小红书</option><option>美团</option></select></div>' +
+      '<div class="field"><label>价格 / 福利</label><input id="dgPrice" placeholder="如：79元到手2件 / 原价298团购99"></div>' +
+      '<div class="field"><label>生成版本数（1-3）</label><input id="dgCount" type="number" value="3"></div>' +
+      '<div class="field full"><label>核心卖点 / 套餐内容</label><input id="dgSell" placeholder="如：UPF50+全波段防晒、凉感透气、支持7天无理由"></div>' +
+      '<div class="field full"><label>商家特别要求（选填，配置大模型后自动遵循）</label><input id="dgPrompt" placeholder="如：重点强调周末不加价，引导点击下方团购袋"></div>' +
+    '</div>' +
+    '<div class="tip" style="margin-top:8px">若已在「系统与管理」配置大模型 API Key，将自动直出多版本主播逐字稿；未配置则自动走对应行业深度模板引擎。</div>',
+    [
+      { label: '取消', run: closeModal },
+      { label: '立即生成', cls: 'primary', run: async () => {
+        try {
+          const r = await api('/api/action/generateScriptPro', 'POST', {
+            productId: $('#dgProdId').value,
+            product: $('#dgProd').value.trim(),
+            industry: $('#dgInd').value,
+            style: $('#dgStyle').value,
+            scene: $('#dgScene').value,
+            platform: $('#dgPlat').value,
+            price: $('#dgPrice').value.trim(),
+            selling: $('#dgSell').value.trim(),
+            customerPrompt: $('#dgPrompt').value.trim(),
+            count: Number($('#dgCount').value) || 3,
+          });
+          if (r && r.item && r.item.id) SCRIPT_SEL_ID = r.item.id;
+          closeModal();
+          toast(r.source === 'ai' ? '✨ 大模型生成完成' : '📚 行业模板生成完成');
+          await reload();
+        } catch (e) { toast(e.message); }
+      } }
+    ]);
+  if ($('#dgProdId')) $('#dgProdId').onchange = () => {
+    const p = (DB.products || []).find(x => x.id === $('#dgProdId').value);
+    if (p) {
+      $('#dgProd').value = p.name || '';
+      $('#dgPrice').value = p.price != null ? (p.price + '元' + (p.unit ? '/' + p.unit : '')) : '';
+      $('#dgSell').value = Array.isArray(p.sellingPoints) ? p.sellingPoints.join('；') : '';
+    }
+  };
+}
+
+function bindScripts() {
+  if (!SCRIPT_SNIPPET_CACHE) {
+    api('/api/action/scriptAssets', 'POST', {}).then(d => {
+      SCRIPT_SNIPPET_CACHE = d;
+    }).catch(() => {});
+  }
+  const s = $('#listSearch');
+  if (s) s.oninput = () => { SEARCH = s.value; const pos = s.selectionStart; render(); const ns = $('#listSearch'); if (ns) { ns.focus(); ns.setSelectionRange(pos, pos); } };
+  if ($('#scDeepGen')) $('#scDeepGen').onclick = openDeepScriptGenModal;
+  if ($('#scNewBlank')) $('#scNewBlank').onclick = () => openForm('新增空白话术', [F('scene','场景','select',['带货直播','团购直播','普通直播','私域引流']),F('product','产品/主题'),F('content','话术内容','textarea',[],true)], {}, async v => {
+    const item = await api('/api/scripts', 'POST', v);
+    if (item && item.id) SCRIPT_SEL_ID = item.id;
+    toast('已新增话术'); await reload();
+  });
+  if ($('#scPrivateTpl')) $('#scPrivateTpl').onclick = () => openAction(byId('scripts'), byId('scripts').actions.find(a => a.action === 'privateAiTemplate'));
+  if ($('#scRewrite')) $('#scRewrite').onclick = () => openAction(byId('scripts'), byId('scripts').actions.find(a => a.action === 'rewriteScript'));
+  if ($('#scPlatCaps')) $('#scPlatCaps').onclick = () => openAction(byId('scripts'), byId('scripts').actions.find(a => a.action === 'platformCaps'));
+
+  document.querySelectorAll('[data-scpick]').forEach(el => el.onclick = () => {
+    SCRIPT_SEL_ID = el.dataset.scpick;
+    render();
+  });
+  document.querySelectorAll('[data-snip]').forEach(btn => btn.onclick = () => {
+    const ed = $('#scEditor');
+    if (!ed) return;
+    const snip = btn.dataset.snip;
+    const start = ed.selectionStart || ed.value.length;
+    const end = ed.selectionEnd || start;
+    ed.value = ed.value.slice(0, start) + snip + ed.value.slice(end);
+    ed.focus();
+    toast('已插入积木语句');
+  });
+
+  if ($('#scVoiceSel')) $('#scVoiceSel').onchange = () => { SCRIPT_VOICE_ID = $('#scVoiceSel').value; };
+  if ($('#scSaveBtn')) $('#scSaveBtn').onclick = async () => {
+    try {
+      await api('/api/scripts/' + SCRIPT_SEL_ID, 'PUT', {
+        scene: $('#scEditScene').value,
+        product: $('#scEditProd').value.trim(),
+        content: $('#scEditor').value,
+      });
+      toast('已保存修改'); await reload();
+    } catch (e) { toast(e.message); }
+  };
+  if ($('#scDelBtn')) $('#scDelBtn').onclick = async () => {
+    if (!confirm('确认删除该条话术？')) return;
+    await api('/api/scripts/' + SCRIPT_SEL_ID, 'DELETE');
+    SCRIPT_SEL_ID = '';
+    toast('已删除'); await reload();
+  };
+  if ($('#scAuditBtn')) $('#scAuditBtn').onclick = async () => {
+    try {
+      const r = await api('/api/action/auditScriptText', 'POST', { text: $('#scEditor').value });
+      openModal('🛡️ 话术合规自检结果', '<div class="result" style="white-space:pre-wrap">' + esc(r.content) + '</div>', [{ label: '关闭', cls: 'primary', run: closeModal }]);
+    } catch (e) { toast(e.message); }
+  };
+  if ($('#scFixBtn')) $('#scFixBtn').onclick = async () => {
+    try {
+      const r = await api('/api/action/fixScriptCompliance', 'POST', { text: $('#scEditor').value, id: SCRIPT_SEL_ID, save: true });
+      $('#scEditor').value = r.text || $('#scEditor').value;
+      toast(r.notice || '已完成合规检查');
+      await reload();
+    } catch (e) { toast(e.message); }
+  };
+  if ($('#scGenVarBtn')) $('#scGenVarBtn').onclick = async () => {
+    const raw = ($('#scEditor') && $('#scEditor').value.trim()) || '';
+    if (!raw) return toast('先输入话术内容');
+    try {
+      const r = await api('/api/action/generalizeScript', 'POST', { text: raw.slice(0, 600), count: 3 });
+      openModal('🔄 防重泛化变体结果（可复制 ||| 轮播池）',
+        '<div class="tip">' + esc(r.notice) + '</div>' +
+        '<div class="field full" style="margin-top:8px"><label>轮播拼接格式（||| 分隔）</label><textarea id="genPoolBox" style="min-height:140px">' + esc(r.pooledText || '') + '</textarea></div>',
+        [
+          { label: '关闭', run: closeModal },
+          { label: '复制变体池', cls: 'primary', run: () => {
+            navigator.clipboard && navigator.clipboard.writeText($('#genPoolBox').value).catch(() => {});
+            toast('已复制 ||| 防重变体池');
+            closeModal();
+          } }
+        ]);
+    } catch (e) { toast(e.message); }
+  };
+  if ($('#scCopyBtn')) $('#scCopyBtn').onclick = () => {
+    const txt = ($('#scEditor') && $('#scEditor').value) || '';
+    navigator.clipboard && navigator.clipboard.writeText(txt).catch(() => {});
+    toast('已复制话术全文');
+  };
+  if ($('#scToWizBtn')) $('#scToWizBtn').onclick = () => {
+    const cur = (DB.scripts || []).find(x => x.id === SCRIPT_SEL_ID);
+    const segs = parseScriptSegmentsClient($('#scEditor') ? $('#scEditor').value : (cur && cur.content));
+    WIZ.streamText = segs.map(s => '【' + s.name + '】' + s.body).join('\n');
+    if (cur && cur.product) WIZ.productName = cur.product;
+    WIZ.step = 2;
+    navigate('dashboard');
+    toast('已填入开播向导第 2 步，可直接下一步开播');
+  };
+  if ($('#scToTaskBtn')) $('#scToTaskBtn').onclick = async () => {
+    const cur = (DB.scripts || []).find(x => x.id === SCRIPT_SEL_ID);
+    const segs = parseScriptSegmentsClient($('#scEditor') ? $('#scEditor').value : (cur && cur.content));
+    try {
+      const r = await api('/api/action/saveLiveTask', 'POST', {
+        name: ((cur && cur.product) || '话术开播任务') + ' · 直播',
+        platform: '抖音',
+        streamText: segs.map(s => '【' + s.name + '】' + s.body).join('\n'),
+        mode: '全拟人',
+      });
+      if (r && r.item && r.item.id) LIVE_ID = r.item.id;
+      toast('已创建开播任务并进入云播控大屏');
+      navigate('console');
+    } catch (e) { toast(e.message); }
+  };
+
+  document.querySelectorAll('[data-segplay]').forEach(btn => btn.onclick = () => {
+    const segs = parseScriptSegmentsClient($('#scEditor') ? $('#scEditor').value : '');
+    const seg = segs[Number(btn.dataset.segplay)];
+    if (seg) playVoiceAudition(SCRIPT_VOICE_ID, seg.text, '');
+  });
+  document.querySelectorAll('[data-seggen]').forEach(btn => btn.onclick = async () => {
+    const idx = Number(btn.dataset.seggen);
+    const segs = parseScriptSegmentsClient($('#scEditor') ? $('#scEditor').value : '');
+    const seg = segs[idx];
+    if (!seg) return;
+    btn.disabled = true; btn.textContent = '泛化中…';
+    try {
+      const r = await api('/api/action/generalizeScript', 'POST', { text: seg.text, count: 3 });
+      if (r && r.pooledText) {
+        segs[idx].body = r.pooledText;
+        const nextContent = segs.map(x => '【' + x.name + '】' + x.body).join('\n');
+        $('#scEditor').value = nextContent;
+        await api('/api/scripts/' + SCRIPT_SEL_ID, 'PUT', { content: nextContent });
+        toast('已将该段扩展为 ' + (r.count || 3) + ' 组防重变体池（|||）');
+        await reload();
+      }
+    } catch (e) { toast(e.message); btn.disabled = false; btn.textContent = '🔄 本段泛化3变体'; }
+  });
+}
+
+async function openBarrageGuardsModal() {
+  let g = { hostNicknames: [], blockedUsers: [], blockedQuestionWords: [], blockedReplyWords: [] };
+  try { g = await api('/api/action/getBarrageGuards', 'POST', {}); } catch (e) {}
+  openModal('🛡️ 四维弹幕屏蔽与主播回避配置',
+    '<div class="tip">对齐一线直播中控四维过滤：同时支持逗号、换行或分号分隔多个词条。</div>' +
+    '<div class="form-grid" style="margin-top:10px">' +
+      '<div class="field full"><label>1. 主播/运营账号昵称回避（避免自己发公屏引流被 AI 重复回复）</label><textarea id="bgHost">' + esc((g.hostNicknames || []).join('\n')) + '</textarea></div>' +
+      '<div class="field full"><label>2. 屏蔽观众昵称黑名单（命中直接忽略该用户所有弹幕）</label><textarea id="bgUser">' + esc((g.blockedUsers || []).join('\n')) + '</textarea></div>' +
+      '<div class="field full"><label>3. 问题关键词屏蔽（观众提问含这些词不触发回答）</label><textarea id="bgQ">' + esc((g.blockedQuestionWords || []).join('\n')) + '</textarea></div>' +
+      '<div class="field full"><label>4. 回复关键词屏蔽（AI/自动回复含这些词时拦截不播）</label><textarea id="bgR">' + esc((g.blockedReplyWords || []).join('\n')) + '</textarea></div>' +
+    '</div>',
+    [
+      { label: '取消', run: closeModal },
+      { label: '保存规则', cls: 'primary', run: async () => {
+        try {
+          await api('/api/action/saveBarrageGuards', 'POST', {
+            hostNicknames: $('#bgHost').value,
+            blockedUsers: $('#bgUser').value,
+            blockedQuestionWords: $('#bgQ').value,
+            blockedReplyWords: $('#bgR').value,
+          });
+          toast('四维屏蔽规则已保存并实时生效');
+          closeModal();
+        } catch (e) { toast(e.message); }
+      } }
+    ]);
+}
+
+async function openUnmatchedBulletsModal() {
+  let d = { list: [] };
+  try { d = await api('/api/action/unmatchedBullets', 'POST', {}); } catch (e) {}
+  const list = d.list || [];
+  const rows = list.map(x =>
+    '<tr>' +
+      '<td><b>' + esc(x.text) + '</b><div class="muted" style="font-size:11px">最近提问：' + esc(x.lastUser || '观众') + '</div></td>' +
+      '<td><span class="badge">' + (Number(x.hits) || 1) + ' 次</span></td>' +
+      '<td>' + (x.adopted ? '<span class="badge ok">已收录</span>' : '<button class="btn mini primary" data-adoptid="' + esc(x.id) + '" data-adopttext="' + esc(x.text) + '">+ 收录规则</button>') + '</td>' +
+    '</tr>'
+  ).join('');
+  openModal('💡 公屏高频未收录提问词库',
+    '<div class="tip">直播过程中观众打在公屏、但尚未命中任何关键词规则的问题会自动沉淀于此，可直接一键收录进自动回复。</div>' +
+    '<div class="table-wrap" style="margin-top:10px;max-height:360px;overflow:auto"><table style="min-width:0"><thead><tr><th>未命中提问</th><th>出现频次</th><th>操作</th></tr></thead><tbody>' +
+    (rows || '<tr><td colspan="3" class="empty">暂无未命中弹幕记录（直播或模拟弹幕测试后将自动采集）</td></tr>') +
+    '</tbody></table></div>',
+    [{ label: '关闭', cls: 'primary', run: closeModal }]);
+  document.querySelectorAll('[data-adoptid]').forEach(b => b.onclick = () => {
+    const id = b.dataset.adoptid;
+    const kw = b.dataset.adopttext;
+    closeModal();
+    openForm('收录为自动回复规则', [
+      F('keyword', '触发关键词'),
+      F('reply', '标准回复内容', 'textarea', [], true),
+      F('matchType', '匹配方式', 'select', ['包含', '精确', '正则']),
+      F('minIntervalSeconds', '同规则冷却(秒)', 'number')
+    ], { keyword: kw, reply: '关于「' + kw + '」，请点开下方商品详情查看或稍等主播为您详细说明~', matchType: '包含', minIntervalSeconds: 5 }, async v => {
+      await api('/api/action/adoptUnmatchedBullet', 'POST', Object.assign({ id }, v));
+      toast('已收录并启用自动回复规则');
+      await reload();
+    });
+  });
+}
+
 /* ---------------- 工具站 ---------------- */
 function replyHTML() {
   const ruleRow = (r) => '<tr><td>' + esc(r.type) + '</td><td>' + esc(r.keyword) + '</td><td>' + esc(r.matchType || '包含') +
@@ -1513,8 +2181,8 @@ function replyHTML() {
     (r.enabled === '启用' ? '停用' : '启用') + '</button> <button class="btn mini danger" data-del-rule="' + r.id + '">删除</button></td></tr>';
   const rules = (DB.autoReplies || []).map(ruleRow).join('');
   const greets = (DB.greetings || []).map(g => '<tr><td>' + esc(g.name) + '</td><td>' + esc(cut(g.content, 60)) + '</td><td>' + esc(g.start) + '–' + esc(g.end) + '</td><td>' + badge(g.enabled) + '</td></tr>').join('');
-  return '<div class="page-head"><h1>弹幕关键词规则</h1><p>命中优先级（数字越大越优先）、匹配方式（含正则）、同规则最小间隔；命中的回复只做建议，不代发</p></div>' +
-    '<div class="toolbar"><button class="btn primary" id="addRule">新增回复规则</button><button id="auditRules">规则自检</button><button id="addGreet">新增问候语</button></div>' +
+  return '<div class="page-head"><h1>弹幕关键词规则</h1><p>命中优先级（数字越大越优先）、匹配方式（含正则）、同规则最小间隔；支持四维屏蔽与公屏未收录词一键采集</p></div>' +
+    '<div class="toolbar"><button class="btn primary" id="addRule">新增回复规则</button><button id="auditRules">规则自检</button><button id="addGreet">新增问候语</button><button class="btn" id="rGuardsBtn">🛡️ 四维屏蔽规则</button><button class="btn" id="rUnmatchedBtn">💡 公屏未收录词库</button></div>' +
     '<div class="panel table-wrap"><table><thead><tr><th>规则类型</th><th>触发词</th><th>匹配方式</th><th>优先级</th><th>最小间隔(秒)</th><th>回复内容</th><th>状态</th><th>操作</th></tr></thead><tbody>' + (rules || '<tr><td colspan="8" class="empty">暂无规则</td></tr>') + '</tbody></table></div>' +
     '<div class="panel table-wrap" style="margin-top:16px"><table><thead><tr><th>名称</th><th>问候内容</th><th>生效时段</th><th>状态</th></tr></thead><tbody>' + (greets || '<tr><td colspan="4" class="empty">暂无问候语</td></tr>') + '</tbody></table></div>' +
     '<div class="panel box" style="margin-top:16px"><h3>规则测试（走真实过滤链路）</h3><div class="field"><label>输入一条弹幕</label><input id="replyTestInput" placeholder="例如：这个多少钱？"></div><div style="margin-top:12px"><button class="btn primary" id="replyTest">测试回复</button></div></div>';
@@ -1531,6 +2199,8 @@ const RULE_FIELDS = () => [
 function bindReply() {
   $('#addRule').onclick = () => openForm('新增回复规则', RULE_FIELDS(), {}, async v => { await api('/api/autoReplies', 'POST', v); toast('已新增'); await reload(); });
   $('#addGreet').onclick = () => openForm('新增问候语', [F('name','名称'),F('content','内容','textarea',[],true),F('start','开始时间','text'),F('end','结束时间','text'),F('enabled','状态','select',['启用','停用'])], {}, async v => { await api('/api/greetings', 'POST', v); toast('已新增'); await reload(); });
+  if ($('#rGuardsBtn')) $('#rGuardsBtn').onclick = () => openBarrageGuardsModal();
+  if ($('#rUnmatchedBtn')) $('#rUnmatchedBtn').onclick = () => openUnmatchedBulletsModal();
   const audit = $('#auditRules');
   if (audit) audit.onclick = async () => {
     try {
@@ -1765,8 +2435,12 @@ function systemHTML() {
     '<div class="field"><label>接口地址</label><input id="aiBaseUrl" value="' + esc(s.aiBaseUrl || '') + '" placeholder="https://api.openai.com/v1"></div>' +
     '<div class="field"><label>模型名</label><input id="aiModel" value="' + esc(s.aiModel || '') + '" placeholder="gpt-4o-mini / deepseek-chat"></div>' +
     '<div class="field"><label>API Key</label><input id="aiApiKey" type="password" value="' + esc(s.aiApiKey ? '******' : '') + '" placeholder="留空则不修改"></div>' +
-    '</div><div style="margin-top:16px"><button class="btn primary" id="saveAI">保存 AI 配置</button><button class="btn" id="testAI" style="margin-left:8px">测试连接</button></div>' +
-    '<div class="tip" id="aiStatus">当前：' + ((CTX && CTX.aiConfigured) ? '已接入真实大模型，生成失败会自动回落本地引擎' : '本地模板引擎（未配置密钥）') + '。接线后话术、文案、画像、舆情、爆文复刻都会走真实模型，并按算力扣费。</div></div>' +
+    '<div class="field"><label>平台托管共享算力池（租户未填 Key 时兜底）</label><select id="allowPlatformKeyPool"><option value="1"' + (s.allowPlatformKeyPool !== false ? ' selected' : '') + '>开启（推荐 · 开箱即用）</option><option value="0"' + (s.allowPlatformKeyPool === false ? ' selected' : '') + '>关闭（仅用本企业独立密钥）</option></select></div>' +
+    '</div><div style="margin-top:16px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary" id="saveAI">保存 AI 配置</button><button class="btn" id="probeAI">零消耗链路探测</button><button class="btn" id="testAI">真实对话测试</button></div>' +
+    '<div class="tip" id="aiStatus">当前：' + ((CTX && CTX.aiConfigured) ? '已接入真实大模型' : '本地模板引擎（未配置密钥）') +
+    ((CTX && CTX.hostedAiAvailable) ? ' · 平台托管算力池可用' : '') +
+    ((CTX && CTX.hostedTtsAvailable) ? ' · 平台托管语音池可用' : '') +
+    '。点「零消耗链路探测」可不花 Token 确认余额/连通性/五档状态。</div></div>' +
     '</div>';
 }
 function bindSystem() {
@@ -1814,12 +2488,27 @@ function bindSystem() {
   const saveAI = $('#saveAI');
   if (saveAI) saveAI.onclick = async () => {
     try {
+      await api('/api/saveSettings', 'POST', { allowPlatformKeyPool: $('#allowPlatformKeyPool') ? ($('#allowPlatformKeyPool').value !== '0') : true });
       await api('/api/ai/config','POST',{
         aiProvider: $('#aiProvider').value, aiBaseUrl: $('#aiBaseUrl').value.trim(),
         aiModel: $('#aiModel').value.trim(), aiApiKey: $('#aiApiKey').value
       });
       toast('AI 配置已保存'); await reload();
     } catch (e) { toast(e.message); }
+  };
+  const probeAI = $('#probeAI');
+  if (probeAI) probeAI.onclick = async () => {
+    probeAI.disabled = true; probeAI.textContent = '探测中…';
+    try {
+      const r = await api('/api/ai/probe', 'POST', {});
+      const stateCn = {
+        ready: '🟢 已连通就绪', configured_unverified: '🟡 已填密钥但未核验',
+        quota_exhausted: '🟠 密钥有效但额度不足', unreachable: '🔴 网关不可达或鉴权失败',
+        unconfigured: '⚪ 未配置密钥（走本地兜底）'
+      }[r.state] || r.state;
+      $('#aiStatus').textContent = stateCn + '（来源：' + (r.sourceMode || 'local') + '）· ' + (r.message || '') + (r.ms ? ' · ' + r.ms + 'ms' : '');
+    } catch (e) { $('#aiStatus').textContent = '探测失败：' + e.message; }
+    probeAI.disabled = false; probeAI.textContent = '零消耗链路探测';
   };
   const testAI = $('#testAI');
   if (testAI) testAI.onclick = async () => {
@@ -1828,7 +2517,7 @@ function bindSystem() {
       const r = await api('/api/ai/test','POST',{});
       $('#aiStatus').textContent = (r.ok ? '✅ ' : '⚠ ') + r.message + (r.ms ? '（' + r.ms + 'ms）' : '');
     } catch (e) { $('#aiStatus').textContent = '测试失败：' + e.message; }
-    testAI.disabled = false; testAI.textContent = '测试连接';
+    testAI.disabled = false; testAI.textContent = '真实对话测试';
   };
 }
 
@@ -1836,6 +2525,635 @@ function bindSystem() {
 function showNotices() {
   const list = (DB.notices||[]).map(n => '<div style="padding:10px 0;border-bottom:1px solid var(--line)"><b>' + esc(n.title) + '</b><div class="muted">' + esc(n.content) + '</div></div>').join('') || '<div class="empty">暂无通知</div>';
   openModal('消息通知', '<div>' + list + '</div>', [{ label:'全部已读', cls:'primary', run: async () => { await api('/api/action/readAllNotices','POST',{}); closeModal(); await reload(); toast('已全部标记已读'); } }, { label:'关闭', run: closeModal }]);
+}
+
+/* ---------------- PC 端：商品素材库 / 碎音频切片库 / 8模式开播任务与策略 / 合成音频工坊 / 场次复盘 ---------------- */
+const PC_AUDIO_MODES = [
+  ['0', '全自动 · 纯话术循环', '按预设分段顺序轮播，适合单人标准带货。'],
+  ['1', '半自动 · 手动/智能插话', '优先人工插播，其余自动接管轮播。'],
+  ['2', '人机互动 · 真人+AI接管', '检测到真人发言立即避让，停顿自动补位。'],
+  ['3', '碎片化音频 · 静音切段防判重', '从主碎音频池随机抽段播放，有效规避录播判定。'],
+  ['4', '双音频 · 主辅碎音频交替', '主音频池与辅助碎音频池按比例穿插。'],
+  ['5', '全自由 · AI话术+碎音频混播', 'AI 实时改写防重与碎音频切片按比例随机融合。'],
+  ['6', '半自由 · 实时AI改写提纯', '每句口播微调措辞，保持商品参数100%忠于素材。'],
+  ['7', '碎音频二创 · 变速重组', '自动对碎音频微调语速与重组顺序生成防重流。'],
+];
+
+function productsHTML() {
+  const list = DB.products || [];
+  const kw = SEARCH.toLowerCase();
+  const filtered = kw ? list.filter(r => JSON.stringify(r).toLowerCase().includes(kw)) : list;
+  const rows = filtered.map(p => {
+    const pts = Array.isArray(p.sellingPoints) ? p.sellingPoints.join('；') : '';
+    return '<tr>' +
+      '<td><b>' + esc(p.name) + '</b><div class="muted" style="font-size:11px">' + esc(p.category || '通用') + ' · 库存 ' + (p.stock || 0) + esc(p.unit || '件') + '</div></td>' +
+      '<td><b>¥' + esc(p.price) + '</b>' + (p.originPrice > p.price ? ' <span class="muted" style="text-decoration:line-through;font-size:11px">¥' + esc(p.originPrice) + '</span>' : '') + '</td>' +
+      '<td><span class="cell" title="' + esc(pts) + '">' + esc(cut(pts || '—', 52)) + '</span></td>' +
+      '<td><span class="cell" title="' + esc(p.params || '') + '">' + esc(cut(p.params || '—', 36)) + '</span></td>' +
+      '<td>' + badge(p.status || '在售') + '</td>' +
+      '<td style="white-space:nowrap">' +
+        '<button class="btn mini primary" data-pgen="' + esc(p.id) + '">✨ 生话术</button> ' +
+        '<button class="btn mini" data-ptask="' + esc(p.id) + '">🚀 设为主推任务</button> ' +
+        '<button class="btn mini" data-pedit="' + esc(p.id) + '">编辑</button> ' +
+        '<button class="btn mini danger" data-pdel="' + esc(p.id) + '">删除</button>' +
+      '</td></tr>';
+  }).join('');
+  return '<div class="page-head"><h1>商品素材库</h1><p>维护商品价格、核心卖点与参数规格；AI 改写、多品切品与弹幕问答将严格依据这里的内容回答</p></div>' +
+    '<div class="toolbar">' +
+      '<input class="search" id="listSearch" placeholder="搜索商品名、卖点、规格…" value="' + esc(SEARCH) + '">' +
+      '<button class="btn primary" id="btnNewProd">+ 新增商品素材</button>' +
+      '<button class="btn" id="btnParseProd">🔗 链接 / 口令抓卖点</button>' +
+    '</div>' +
+    '<div class="panel table-wrap"><table><thead><tr><th>商品 / 分类 / 库存</th><th>直播价 / 原价</th><th>核心卖点</th><th>规格参数</th><th>状态</th><th>操作</th></tr></thead><tbody>' +
+    (rows || '<tr><td colspan="6" class="empty">暂无商品素材，点击「+ 新增商品素材」创建</td></tr>') +
+    '</tbody></table></div>';
+}
+
+function openProductModal(existing) {
+  const p = existing || {};
+  const isEdit = !!(existing && existing.id);
+  const pts = Array.isArray(p.sellingPoints) ? p.sellingPoints.join('\n') : (p.sellingPoints || '');
+  openModal(isEdit ? ('编辑商品 · ' + p.name) : '新增商品素材',
+    '<div class="form-grid">' +
+      '<div class="field"><label>商品名称 <i>*</i></label><input id="mpName" value="' + esc(p.name || '') + '" placeholder="如：冰丝UPF50+防晒衣"></div>' +
+      '<div class="field"><label>分类 / 类目</label><input id="mpCat" value="' + esc(p.category || '通用') + '"></div>' +
+      '<div class="field"><label>直播间价 (元)</label><input id="mpPrice" type="number" step="0.01" value="' + esc(p.price != null ? p.price : '') + '"></div>' +
+      '<div class="field"><label>日常原价 (元)</label><input id="mpOrig" type="number" step="0.01" value="' + esc(p.originPrice != null ? p.originPrice : '') + '"></div>' +
+      '<div class="field"><label>库存数量</label><input id="mpStock" type="number" value="' + esc(p.stock != null ? p.stock : 100) + '"></div>' +
+      '<div class="field"><label>单位</label><input id="mpUnit" value="' + esc(p.unit || '件') + '"></div>' +
+      '<div class="field"><label>上架状态</label><select id="mpStat">' + ['在售', '预售', '下架'].map(s => '<option' + ((p.status || '在售') === s ? ' selected' : '') + '>' + s + '</option>').join('') + '</select></div>' +
+      '<div class="field full"><label>核心卖点（每行一条或逗号分隔）</label><textarea id="mpPts" style="min-height:80px" placeholder="原纱防晒水洗不掉&#10;凉感冰丝透气不闷&#10;7天无理由包运费">' + esc(pts) + '</textarea></div>' +
+      '<div class="field full"><label>规格参数（尺码/材质/适用人群等）</label><textarea id="mpParams" style="min-height:66px">' + esc(p.params || '') + '</textarea></div>' +
+      '<div class="field full"><label>备注 / 售后与物流说明（用于 AI 弹幕答疑）</label><textarea id="mpNotes" style="min-height:60px">' + esc(p.notes || '') + '</textarea></div>' +
+    '</div>',
+    [
+      { label: '取消', run: closeModal },
+      { label: '保存商品', cls: 'primary', run: async () => {
+        const name = ($('#mpName').value || '').trim();
+        if (!name) return toast('请填写商品名称');
+        try {
+          await api('/api/action/saveProduct', 'POST', {
+            ...(isEdit ? { id: existing.id } : {}),
+            name,
+            category: $('#mpCat').value.trim() || '通用',
+            price: Number($('#mpPrice').value) || 0,
+            originPrice: Number($('#mpOrig').value) || 0,
+            stock: Number($('#mpStock').value) || 0,
+            unit: $('#mpUnit').value.trim() || '件',
+            status: $('#mpStat').value,
+            sellingPoints: $('#mpPts').value,
+            params: $('#mpParams').value.trim(),
+            notes: $('#mpNotes').value.trim(),
+          });
+          toast(existing ? '商品已更新' : '商品已入库');
+          closeModal(); await reload();
+        } catch (e) { toast(e.message); }
+      } }
+    ]
+  );
+}
+
+function bindProducts() {
+  const s = $('#listSearch');
+  if (s) s.oninput = () => { SEARCH = s.value; const pos = s.selectionStart; render(); const ns = $('#listSearch'); if (ns) { ns.focus(); ns.setSelectionRange(pos, pos); } };
+  if ($('#btnNewProd')) $('#btnNewProd').onclick = () => openProductModal(null);
+  if ($('#btnParseProd')) $('#btnParseProd').onclick = () => {
+    openModal('粘贴电商商品链接或口令（自动抓取名称、价格与卖点）',
+      '<div class="field full"><label>商品口令 / 团购链接 / 详情文案</label>' +
+      '<textarea id="parseProdRaw" style="width:100%;min-height:110px" placeholder="粘贴抖音口令、淘宝/美团链接文本或商品卖点…"></textarea></div>',
+      [
+        { label: '取消', run: closeModal },
+        { label: '✨ 提取并预览', cls: 'primary', run: async () => {
+          const raw = ($('#parseProdRaw') && $('#parseProdRaw').value.trim()) || '';
+          if (!raw) return toast('请粘贴商品链接或口令');
+          try {
+            const r = await api('/api/action/parseProductLink', 'POST', { raw });
+            closeModal();
+            openProductModal(r.product || {});
+            toast(r.aiUsed ? 'AI 智能提取商品卖点成功，请核对后保存' : '已提取商品信息，请核对后保存');
+          } catch (e) { toast(e.message); }
+        } }
+      ]
+    );
+  };
+  document.querySelectorAll('[data-pedit]').forEach(b => b.onclick = () => {
+    const p = (DB.products || []).find(x => x.id === b.dataset.pedit);
+    if (p) openProductModal(p);
+  });
+  document.querySelectorAll('[data-pdel]').forEach(b => b.onclick = async () => {
+    if (!confirm('确认删除该商品素材？')) return;
+    await api('/api/products/' + encodeURIComponent(b.dataset.pdel), 'DELETE');
+    toast('已删除'); await reload();
+  });
+  document.querySelectorAll('[data-pgen]').forEach(b => b.onclick = async () => {
+    const p = (DB.products || []).find(x => x.id === b.dataset.pgen);
+    if (!p) return;
+    b.disabled = true; b.textContent = '生成中…';
+    try {
+      const r = await api('/api/action/generateScriptPro', 'POST', {
+        productId: p.id, product: p.name, scene: '带货直播', industry: '通用电商', count: 2,
+      });
+      if (r && r.item) SCRIPT_SEL_ID = r.item.id;
+      toast('✨ 已生成带货话术并入库');
+      await reload();
+      navigate('scripts');
+    } catch (e) { toast(e.message); b.disabled = false; b.textContent = '✨ 生话术'; }
+  });
+  document.querySelectorAll('[data-ptask]').forEach(b => b.onclick = () => {
+    const p = (DB.products || []).find(x => x.id === b.dataset.ptask);
+    if (!p) return;
+    openFullTaskModal({ name: p.name + ' · 直播', productId: p.id, productQueue: [p.id] });
+  });
+}
+
+let PC_FRAG_LIST = null;
+function fragmentsHTML() {
+  const pools = PC_FRAG_LIST || DB.audioFragments || [];
+  const roleMap = { host: '主碎音频', aux: '辅助碎音频', remix: '二创混音' };
+  const cards = pools.map(pl => {
+    const firstSlice = (pl.slices || [])[0];
+    return '<div class="panel box" style="display:flex;flex-direction:column;gap:8px">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px">' +
+        '<b>' + esc(pl.name || '未命名碎音频池') + '</b>' +
+        '<span class="badge ok">' + esc(roleMap[pl.role] || '碎音频') + '</span>' +
+      '</div>' +
+      '<div class="muted" style="font-size:12px">源文件：' + esc(pl.sourceName || '—') + ' · 共 <b>' + (Number(pl.count) || (pl.slices || []).length) + '</b> 段 · 总长 <b>' + Math.round(Number(pl.totalSec) || 0) + 's</b></div>' +
+      (firstSlice && firstSlice.url
+        ? '<div><div class="muted" style="font-size:11px;margin-bottom:4px">首片试听（' + esc(firstSlice.name || '片段1') + ' · ' + Number(firstSlice.durSec || 0).toFixed(1) + 's）：</div><audio controls preload="none" src="' + esc(firstSlice.url) + '" style="width:100%;height:34px"></audio></div>'
+        : '<div class="muted" style="font-size:11px">切片文件就绪，刷新即可试听</div>') +
+      '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:auto">' +
+        '<button class="btn mini primary" data-fremix="' + esc(pl.id) + '">✨ 一键二创混音</button>' +
+        '<button class="btn mini danger" data-fdel="' + esc(pl.id) + '">删除</button>' +
+      '</div>' +
+    '</div>';
+  }).join('');
+
+  return '<div class="page-head"><h1>碎音频切片与二创库</h1><p>上传任意长录音自动按静音断点切为 4–45s 碎片，绑定任务后支持碎片化防判重与双轨二创混音</p></div>' +
+    '<div class="panel box" style="margin-bottom:16px">' +
+      '<h3>上传长录音并智能切片</h3>' +
+      '<div class="form-grid">' +
+        '<div class="field"><label>音频池名称</label><input id="pcFragName" placeholder="如：王牌主播晚场干声"></div>' +
+        '<div class="field"><label>用途角色</label><select id="pcFragRole"><option value="host">主碎音频（AI 主播间隙插播）</option><option value="aux">辅助碎音频（双轨交替防重）</option></select></div>' +
+        '<div class="field"><label>目标每片时长 (秒)</label><input id="pcFragSec" type="number" min="4" max="45" value="12"></div>' +
+        '<div class="field" style="display:flex;align-items:flex-end"><button class="btn primary" id="pcFragPickBtn" type="button">📁 选择音频自动转码切片</button><input type="file" id="pcFragFile" accept="audio/*" style="display:none"></div>' +
+      '</div>' +
+      '<div class="tip" id="pcFragStatus" style="margin-top:8px">支持 MP3/WAV/M4A/WEBM，浏览器端自动转为 16kHz 单声道 WAV 后由服务端静音切片。</div>' +
+    '</div>' +
+    '<div class="voice-grid">' +
+      (cards || '<div class="panel box empty" style="grid-column:1/-1">暂无碎音频池，上传一段录音即可自动生成碎片池</div>') +
+    '</div>';
+}
+
+function bindFragments() {
+  api('/api/live/fragments').then(d => {
+    const items = (d && d.items) || [];
+    const hadUrls = PC_FRAG_LIST && PC_FRAG_LIST.length === items.length;
+    PC_FRAG_LIST = items;
+    if (!hadUrls && items.length && CURRENT === 'fragments') render();
+  }).catch(() => {});
+
+  if ($('#pcFragPickBtn')) $('#pcFragPickBtn').onclick = () => $('#pcFragFile').click();
+  if ($('#pcFragFile')) $('#pcFragFile').onchange = async (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    const btn = $('#pcFragPickBtn');
+    const st = $('#pcFragStatus');
+    btn.disabled = true; btn.textContent = '转码切片中…';
+    if (st) st.textContent = '正在解码音频并智能识别静音停顿断点…';
+    try {
+      const wav = window.LiveAudioTools
+        ? await window.LiveAudioTools.fileToWavBase64(f, 16000)
+        : await new Promise((resolve, reject) => {
+            const rd = new FileReader();
+            rd.onload = () => resolve({ base64: String(rd.result || '').split(',')[1] || '', filename: f.name });
+            rd.onerror = () => reject(new Error('文件读取失败'));
+            rd.readAsDataURL(f);
+          });
+      const r = await api('/api/live/fragments/upload', 'POST', {
+        name: ($('#pcFragName').value || '').trim() || f.name.replace(/\.[^.]+$/, ''),
+        role: $('#pcFragRole').value,
+        chunkSec: Number($('#pcFragSec').value) || 12,
+        filename: wav.filename || f.name,
+        dataBase64: wav.base64,
+      });
+      toast('切片完成：共 ' + (r && r.item ? r.item.count : 0) + ' 段');
+      PC_FRAG_LIST = null;
+      await reload();
+    } catch (err) {
+      toast('切片失败：' + (err.message || err));
+      if (st) st.textContent = '失败：' + (err.message || err);
+      btn.disabled = false; btn.textContent = '📁 选择音频自动转码切片';
+    }
+  };
+  document.querySelectorAll('[data-fremix]').forEach(b => b.onclick = async () => {
+    b.disabled = true; b.textContent = '混音中…';
+    try {
+      const r = await api('/api/live/fragments/remix', 'POST', { poolId: b.dataset.fremix });
+      toast('二创混音完成（' + (r && r.item ? r.item.count : 0) + ' 段）');
+      PC_FRAG_LIST = null;
+      await reload();
+    } catch (e) { toast(e.message); b.disabled = false; b.textContent = '✨ 一键二创混音'; }
+  });
+  document.querySelectorAll('[data-fdel]').forEach(b => b.onclick = async () => {
+    if (!confirm('确认删除该碎音频池？')) return;
+    await api('/api/live/fragments/delete', 'POST', { id: b.dataset.fdel });
+    PC_FRAG_LIST = null;
+    toast('已删除'); await reload();
+  });
+}
+
+function tasksHTML() {
+  const list = DB.liveTasks || [];
+  const kw = SEARCH.toLowerCase();
+  const filtered = kw ? list.filter(r => JSON.stringify(r).toLowerCase().includes(kw)) : list;
+  const prodName = (id) => {
+    const p = (DB.products || []).find(x => x.id === id);
+    return p ? p.name : '';
+  };
+  const modeLabel = (m) => {
+    const hit = PC_AUDIO_MODES.find(x => x[0] === String(m || '0'));
+    return hit ? hit[1] : ('模式 ' + (m || '0'));
+  };
+  const rows = filtered.map(t => {
+    const a = t.audio || {};
+    const q = Array.isArray(t.productQueue) ? t.productQueue.length : 0;
+    const slots = Array.isArray(t.timeSlots) ? t.timeSlots.length : 0;
+    const sched = (t.schedule && t.schedule.enabled) ? ('定时 ' + (t.schedule.dailyStart || t.schedule.onceStartAt || '开启')) : '手动';
+    const actProd = prodName(t.activeProductId || t.productId) || '未指定';
+    return '<tr>' +
+      '<td><b>' + esc(t.name) + '</b><div class="muted" style="font-size:11px">' + esc(modeLabel(a.mode)) + (slots ? (' · ' + slots + '时段策略') : '') + '</div></td>' +
+      '<td>' + badge(t.platform || '抖音') + '<div class="muted" style="font-size:11px">' + esc((t.language || '中文') + '/' + (t.dialect || '普通话')) + '</div></td>' +
+      '<td>' + esc(actProd) + (q > 1 ? ' <span class="badge">队列 ' + q + ' 品</span>' : '') + '</td>' +
+      '<td><span class="badge">' + esc(sched) + '</span></td>' +
+      '<td>' + badge(t.status || '未开播') + '</td>' +
+      '<td style="white-space:nowrap">' +
+        (t.status === '直播中'
+          ? '<button class="btn mini danger" data-tstop="' + esc(t.id) + '">⏹ 关播</button> '
+          : '<button class="btn mini primary" data-tstart="' + esc(t.id) + '">▶ 开播</button> ') +
+        '<button class="btn mini" data-tconsole="' + esc(t.id) + '">播控台</button> ' +
+        '<button class="btn mini" data-tedit="' + esc(t.id) + '">全功能编辑</button> ' +
+        '<button class="btn mini danger" data-tdel="' + esc(t.id) + '">删除</button>' +
+      '</td></tr>';
+  }).join('');
+
+  return '<div class="page-head"><h1>开播任务与策略中心</h1><p>完整支持 8 大播控模式、主助播轮换、碎音频池绑定、多音字测试、多品队列切品、分时段策略与定时自动开播/关播</p></div>' +
+    '<div class="toolbar">' +
+      '<input class="search" id="listSearch" placeholder="搜索任务名、平台、商品…" value="' + esc(SEARCH) + '">' +
+      '<button class="btn primary" id="btnTaskNew">+ 新建全功能开播任务</button>' +
+    '</div>' +
+    '<div class="panel table-wrap"><table><thead><tr><th>任务 / 播控模式</th><th>平台 / 语种</th><th>主推商品 / 多品队列</th><th>自动排班</th><th>状态</th><th>操作</th></tr></thead><tbody>' +
+    (rows || '<tr><td colspan="6" class="empty">暂无开播任务，点击「+ 新建全功能开播任务」创建</td></tr>') +
+    '</tbody></table></div>';
+}
+
+function openFullTaskModal(existing) {
+  const t = existing || {};
+  const isEdit = !!(existing && existing.id);
+  const a = t.audio || {};
+  const vc = t.voice || {};
+  const tt = t.tellTime || {};
+  const ins = t.insert || {};
+  const sch = t.schedule || {};
+  const voices = DB.voiceClones || [];
+  const prods = (DB.products || []).filter(x => x.status !== '下架');
+  const scripts = DB.scripts || [];
+  const frags = DB.audioFragments || [];
+  const partnersSet = new Set(Array.isArray(vc.partners) ? vc.partners : []);
+  const queueSet = new Set(Array.isArray(t.productQueue) ? t.productQueue : (t.productId ? [t.productId] : []));
+  const curMode = String(a.mode != null ? a.mode : '5');
+  const streamText = Array.isArray(t.stream) && t.stream.length
+    ? t.stream.map(s => (s.name ? '【' + s.name + '】' : '') + (s.text || '')).join('\n')
+    : '';
+  const slotsJson = Array.isArray(t.timeSlots) && t.timeSlots.length ? JSON.stringify(t.timeSlots, null, 2) : '';
+
+  const modeRadios = PC_AUDIO_MODES.map(m =>
+    '<label style="display:flex;gap:8px;align-items:flex-start;padding:8px 10px;border:1px solid var(--line);border-radius:8px;cursor:pointer;background:' + (curMode === m[0] ? '#eef4ff' : '#fff') + '">' +
+      '<input type="radio" name="ftMode" value="' + m[0] + '"' + (curMode === m[0] ? ' checked' : '') + ' style="margin-top:3px">' +
+      '<div><b style="font-size:12.5px">' + esc(m[1]) + '</b><div class="muted" style="font-size:11px">' + esc(m[2]) + '</div></div>' +
+    '</label>'
+  ).join('');
+
+  const partnerBoxes = voices.map(v =>
+    '<label style="display:inline-flex;align-items:center;gap:4px;margin:2px 8px 2px 0;font-size:12px">' +
+      '<input type="checkbox" class="ftPartnerChk" value="' + esc(v.id) + '"' + (partnersSet.has(v.id) ? ' checked' : '') + '> ' + esc(v.name) + '（' + esc(v.role || '通用') + '）' +
+    '</label>'
+  ).join('') || '<span class="muted">暂无音色</span>';
+
+  const queueBoxes = prods.map(p =>
+    '<label style="display:inline-flex;align-items:center;gap:4px;margin:2px 8px 2px 0;font-size:12px">' +
+      '<input type="checkbox" class="ftQueueChk" value="' + esc(p.id) + '"' + (queueSet.has(p.id) ? ' checked' : '') + '> ' + esc(p.name) + '（¥' + esc(p.price) + '）' +
+    '</label>'
+  ).join('') || '<span class="muted">暂无商品，可先去「商品素材库」建品</span>';
+
+  openModal(isEdit ? ('全功能编辑 · ' + t.name) : '新建全功能开播任务',
+    '<div class="form-grid">' +
+      '<div class="field"><label>任务名称</label><input id="ftName" value="' + esc(t.name || '') + '" placeholder="如：晚场防晒专场"></div>' +
+      '<div class="field"><label>平台</label><select id="ftPlat">' + ['抖音','快手','视频号','淘宝直播','拼多多','京东','小红书','美团','B站'].map(o => '<option' + ((t.platform || '抖音') === o ? ' selected' : '') + '>' + o + '</option>').join('') + '</select></div>' +
+      '<div class="field"><label>直播间地址（选填）</label><input id="ftUrl" value="' + esc(t.liveUrl || '') + '"></div>' +
+      '<div class="field"><label>房间号（选填）</label><input id="ftRoom" value="' + esc(t.roomId || '') + '"></div>' +
+      '<div class="field"><label>语言</label><select id="ftLang">' + ['中文','英语','日语','韩语','泰语','越南语','马来语','印尼语','西班牙语','俄语','法语','德语'].map(o => '<option' + ((t.language || '中文') === o ? ' selected' : '') + '>' + o + '</option>').join('') + '</select></div>' +
+      '<div class="field"><label>方言</label><select id="ftDial">' + ['普通话','广东','四川','河南','湖南','湖北','江西','山东','山西','陕西','甘肃','贵州','云南','宁夏','天津','闽南','上海'].map(o => '<option' + ((t.dialect || '普通话') === o ? ' selected' : '') + '>' + o + '</option>').join('') + '</select></div>' +
+      '<div class="field full"><label>1. 音频播放模式（0–7 全部引擎模式）</label><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">' + modeRadios + '</div></div>' +
+      '<div class="field"><label>主播音色</label><select id="ftAnchor"><option value="">默认系统音色</option>' + voices.map(v => '<option value="' + esc(v.id) + '"' + (vc.anchor === v.id ? ' selected' : '') + '>' + esc(v.name) + '（' + esc(v.dialect || '普通话') + '）</option>').join('') + '</select></div>' +
+      '<div class="field"><label>助播轮换间隔 (分钟)</label><input id="ftRotMin" type="number" min="1" value="' + esc(vc.rotateMinutes || 15) + '"></div>' +
+      '<div class="field full"><label>助播轮换音色池（可多选，循环段自动按时轮换）</label><div>' + partnerBoxes + '</div></div>' +
+      '<div class="field"><label>主碎音频池</label><select id="ftHostPool"><option value="">— 未绑定 —</option>' + frags.map(f => '<option value="' + esc(f.id) + '"' + (a.hostPoolId === f.id ? ' selected' : '') + '>' + esc(f.name) + '（' + (f.count || 0) + '片）</option>').join('') + '</select></div>' +
+      '<div class="field"><label>辅助 / 二创音频池</label><select id="ftAuxPool"><option value="">— 未绑定 —</option>' + frags.map(f => '<option value="' + esc(f.id) + '"' + ((a.auxPoolId === f.id || a.remixPoolId === f.id) ? ' selected' : '') + '>' + esc(f.name) + '（' + (f.count || 0) + '片）</option>').join('') + '</select></div>' +
+      '<div class="field"><label>主音频占比 (%)</label><input id="ftRatio" type="number" min="10" max="100" value="' + esc(a.hostRatio || 30) + '"></div>' +
+      '<div class="field"><label>主机停顿 / 辅助间隔 (秒)</label><div style="display:flex;gap:6px"><input id="ftHostGap" type="number" value="' + esc(a.hostGapSec != null ? a.hostGapSec : 3) + '" title="主机句间停顿"><input id="ftAuxGap" type="number" value="' + esc(a.auxGapSec != null ? a.auxGapSec : 12) + '" title="辅助音频插播间隔"></div></div>' +
+      '<div class="field"><label>主推商品（当前默认）</label><select id="ftProd"><option value="">— 自动匹配在售商品 —</option>' + prods.map(p => '<option value="' + esc(p.id) + '"' + (t.productId === p.id ? ' selected' : '') + '>' + esc(p.name) + '（¥' + esc(p.price) + '）</option>').join('') + '</select></div>' +
+      '<div class="field"><label>冷场插话间隔(秒) / 每小时上限</label><div style="display:flex;gap:6px"><input id="ftIdle" type="number" value="' + esc(ins.idleSeconds || 90) + '"><input id="ftMaxIns" type="number" value="' + esc(ins.maxPerHour || 15) + '"></div></div>' +
+      '<div class="field full"><label>2. 多品循环播队列（按勾选顺序自动切品带入 AI 问答事实依据）</label><div>' + queueBoxes + '</div></div>' +
+      '<div class="field"><label>整点/周期报时</label><select id="ftTellStyle"><option value="完整"' + ((tt.enabled !== false && (tt.style || '完整') === '完整') ? ' selected' : '') + '>开启 · 完整报时</option><option value="简洁"' + ((tt.enabled !== false && tt.style === '简洁') ? ' selected' : '') + '>开启 · 简洁报时</option><option value="关闭"' + (tt.enabled === false ? ' selected' : '') + '>关闭报时</option></select></div>' +
+      '<div class="field"><label>夜间免打扰起止 (HH:MM)</label><div style="display:flex;gap:6px"><input id="ftQStart" value="' + esc(tt.quietStart || '23:00') + '"><input id="ftQEnd" value="' + esc(tt.quietEnd || '08:00') + '"></div></div>' +
+      '<div class="field full"><label>多音字纠偏（格式：重=chong2, 行=hang2）</label><div style="display:flex;gap:8px"><input id="ftPoly" style="flex:1" value="' + esc(a.polyphoneRules || '') + '" placeholder="重=chong2, 折=zhe2"><button class="btn mini" type="button" id="ftTestPoly">🔊 测试纠偏朗读</button></div></div>' +
+      '<div class="field full"><label>3. 定时自动开播 / 关播排班</label>' +
+        '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:#fafcff">' +
+          '<label style="display:inline-flex;align-items:center;gap:5px"><input type="checkbox" id="ftSchedOn"' + (sch.enabled ? ' checked' : '') + '> <b>启用自动排班</b></label>' +
+          '<span class="muted" style="font-size:12px">每日开播</span><input id="ftDailyStart" style="width:86px" placeholder="09:00" value="' + esc(sch.dailyStart || '') + '">' +
+          '<span class="muted" style="font-size:12px">每日关播</span><input id="ftDailyStop" style="width:86px" placeholder="23:00" value="' + esc(sch.dailyStop || '') + '">' +
+          '<span class="muted" style="font-size:12px">单次预约开播</span><input id="ftOnceStart" style="width:165px" placeholder="2026-12-02 19:30" value="' + esc(sch.onceStartAt || '') + '">' +
+          '<label style="display:inline-flex;align-items:center;gap:5px;margin-left:8px"><input type="checkbox" id="ftSemiAuto"' + (t.semiAutoReply ? ' checked' : '') + '> <b>弹幕半自动拦截（人工点一下再播）</b></label>' +
+        '</div>' +
+      '</div>' +
+      '<div class="field full"><label>4. 分时段策略 (早/中/晚自动切话术+商品 JSON，选填)</label>' +
+        '<div style="display:flex;gap:6px;margin-bottom:6px"><button class="btn mini" type="button" id="ftFillSlotsTpl">填入早中晚模板</button></div>' +
+        '<textarea id="ftSlots" style="min-height:74px;font-family:monospace;font-size:12px" placeholder=\'[{"id":"morning","name":"早场引流","start":"08:00","end":"12:00","scriptId":"","productId":""}]\'>' + esc(slotsJson) + '</textarea>' +
+      '</div>' +
+      '<div class="field full"><label>AI 人设 / 自由发挥指令</label><textarea id="ftPrompt" style="min-height:58px">' + esc(t.customerPrompt || '') + '</textarea></div>' +
+      '<div class="field full"><label>从话术库快速载入</label><select id="ftScriptPick"><option value="">— 手动编辑下方文案 —</option>' + scripts.map(s => '<option value="' + esc(s.id) + '"' + (t.scriptId === s.id ? ' selected' : '') + '>' + esc(s.scene) + ' · ' + esc(s.product || cut(s.content, 24)) + '</option>').join('') + '</select></div>' +
+      '<div class="field full"><label>口播话术分段文案（【段落名】自动分段，留空且已选商品时自动生成）</label><textarea id="ftStream" style="min-height:110px">' + esc(streamText) + '</textarea></div>' +
+    '</div>',
+    [
+      { label: '取消', run: closeModal },
+      { label: isEdit ? '保存配置' : '创建任务', cls: 'primary', run: async () => {
+        const modeEl = document.querySelector('input[name="ftMode"]:checked');
+        const pickedMode = modeEl ? modeEl.value : '5';
+        const partners = Array.from(document.querySelectorAll('.ftPartnerChk:checked')).map(x => x.value);
+        const queue = Array.from(document.querySelectorAll('.ftQueueChk:checked')).map(x => x.value);
+        let parsedSlots = [];
+        const rawSlots = ($('#ftSlots').value || '').trim();
+        if (rawSlots) {
+          try { parsedSlots = JSON.parse(rawSlots); } catch (e) { return toast('分时段策略 JSON 格式有误'); }
+        }
+        const tellVal = $('#ftTellStyle').value;
+        const auxId = $('#ftAuxPool').value;
+        const payload = {
+          ...(isEdit ? { id: t.id } : {}),
+          name: $('#ftName').value.trim() || '未命名开播任务',
+          platform: $('#ftPlat').value,
+          liveUrl: $('#ftUrl').value.trim(),
+          roomId: $('#ftRoom').value.trim(),
+          language: $('#ftLang').value,
+          dialect: $('#ftDial').value,
+          productId: $('#ftProd').value || queue[0] || '',
+          productQueue: queue,
+          semiAutoReply: !!($('#ftSemiAuto') && $('#ftSemiAuto').checked),
+          timeSlots: Array.isArray(parsedSlots) ? parsedSlots : [],
+          customerPrompt: $('#ftPrompt').value.trim(),
+          scriptId: $('#ftScriptPick').value || '',
+          voice: {
+            anchor: $('#ftAnchor').value,
+            partners,
+            rotateMinutes: Number($('#ftRotMin').value) || 15,
+          },
+          audio: {
+            mode: pickedMode,
+            hostRatio: Number($('#ftRatio').value) || 30,
+            hostGapSec: Number($('#ftHostGap').value) || 3,
+            auxGapSec: Number($('#ftAuxGap').value) || 12,
+            hostPoolId: $('#ftHostPool').value,
+            auxPoolId: pickedMode === '7' ? '' : auxId,
+            remixPoolId: pickedMode === '7' ? auxId : '',
+            polyphoneRules: $('#ftPoly').value.trim(),
+          },
+          tellTime: {
+            enabled: tellVal !== '关闭',
+            style: tellVal === '关闭' ? '完整' : tellVal,
+            quietStart: $('#ftQStart').value.trim() || '23:00',
+            quietEnd: $('#ftQEnd').value.trim() || '08:00',
+            withOnline: true,
+          },
+          insert: {
+            enabled: true,
+            idleSeconds: Number($('#ftIdle').value) || 90,
+            maxPerHour: Number($('#ftMaxIns').value) || 15,
+          },
+          schedule: {
+            enabled: !!$('#ftSchedOn').checked,
+            dailyStart: $('#ftDailyStart').value.trim(),
+            dailyStop: $('#ftDailyStop').value.trim(),
+            onceStartAt: $('#ftOnceStart').value.trim(),
+          },
+        };
+        const stTxt = $('#ftStream').value.trim();
+        if (stTxt) {
+          payload.streamText = stTxt;
+          delete payload.scriptId;
+        }
+        try {
+          const act = (isEdit && t.status === '直播中') ? 'saveTaskAdvanced' : 'saveLiveTask';
+          const r = await api('/api/action/' + act, 'POST', payload);
+          if (r && r.item) LIVE_ID = r.item.id;
+          closeModal();
+          toast(r.msg || (isEdit ? '任务配置已更新' : '开播任务已创建'));
+          await reload();
+        } catch (e) { toast(e.message); }
+      } }
+    ]
+  );
+
+  const pick = $('#ftScriptPick');
+  if (pick) pick.onchange = () => {
+    const sc = scripts.find(s => s.id === pick.value);
+    if (sc) $('#ftStream').value = sc.content || '';
+  };
+  if ($('#ftFillSlotsTpl')) $('#ftFillSlotsTpl').onclick = () => {
+    const scId0 = (scripts[0] && scripts[0].id) || '';
+    const pId0 = (prods[0] && prods[0].id) || '';
+    $('#ftSlots').value = JSON.stringify([
+      { id: 'morning', name: '早场暖场', start: '08:00', end: '12:00', scriptId: scId0, productId: pId0 },
+      { id: 'noon', name: '午间促单', start: '12:00', end: '18:00', scriptId: scId0, productId: pId0 },
+      { id: 'evening', name: '晚间冲刺', start: '18:00', end: '23:30', scriptId: scId0, productId: pId0 },
+    ], null, 2);
+  };
+  if ($('#ftTestPoly')) $('#ftTestPoly').onclick = () => {
+    const rules = $('#ftPoly').value.trim() || '重=chong2, 行=hang2';
+    playVoiceAudition($('#ftAnchor').value, '多音字测试：银行门口重播一遍打折优惠。规则：' + rules, '');
+  };
+}
+
+function bindTasks() {
+  const s = $('#listSearch');
+  if (s) s.oninput = () => { SEARCH = s.value; const pos = s.selectionStart; render(); const ns = $('#listSearch'); if (ns) { ns.focus(); ns.setSelectionRange(pos, pos); } };
+  if ($('#btnTaskNew')) $('#btnTaskNew').onclick = () => openFullTaskModal(null);
+  document.querySelectorAll('[data-tedit]').forEach(b => b.onclick = () => {
+    const t = (DB.liveTasks || []).find(x => x.id === b.dataset.tedit);
+    if (t) openFullTaskModal(t);
+  });
+  document.querySelectorAll('[data-tconsole]').forEach(b => b.onclick = () => {
+    LIVE_ID = b.dataset.tconsole;
+    navigate('console');
+  });
+  document.querySelectorAll('[data-tstart]').forEach(b => b.onclick = async () => {
+    try { const r = await api('/api/action/startLiveTask', 'POST', { id: b.dataset.tstart }); toast(r.msg || '已开播'); await reload(); }
+    catch (e) { toast(e.message); }
+  });
+  document.querySelectorAll('[data-tstop]').forEach(b => b.onclick = async () => {
+    try { const r = await api('/api/action/stopLiveTask', 'POST', { id: b.dataset.tstop }); toast(r.msg || '已关播'); await reload(); }
+    catch (e) { toast(e.message); }
+  });
+  document.querySelectorAll('[data-tdel]').forEach(b => b.onclick = async () => {
+    if (!confirm('确认删除该开播任务？')) return;
+    await api('/api/liveTasks/' + encodeURIComponent(b.dataset.tdel), 'DELETE');
+    toast('已删除'); await reload();
+  });
+}
+
+function syntheticHTML() {
+  const rows = DB.syntheticLedgers || [];
+  const voices = DB.voiceClones || [];
+  const scripts = DB.scripts || [];
+  const ttsOk = !!(CTX && CTX.ttsConfigured);
+  const trRows = rows.map(r => {
+    const dlUrl = r.url ? (r.url + '&download=1&name=' + encodeURIComponent((r.title || 'audio') + '.mp3')) : '';
+    const playCell = r.url
+      ? '<div style="display:flex;align-items:center;gap:6px"><audio controls preload="none" src="' + esc(r.url) + '" style="height:30px;max-width:210px"></audio><a class="btn mini primary" href="' + esc(dlUrl) + '" target="_blank" rel="noopener">⬇ 下载</a></div>'
+      : '<span class="muted" style="font-size:12px">' + (r.status === '未配置TTS' ? '需先配 TTS Key' : '无文件') + '</span>';
+    return '<tr>' +
+      '<td><b>' + esc(r.title) + '</b><div class="muted" style="font-size:11px">' + esc(r.provider || '本地记录') + (r.parts ? (' · ' + r.parts + '段') : '') + '</div></td>' +
+      '<td><span class="cell" title="' + esc(r.script || '') + '">' + esc(cut(r.script || '—', 32)) + '</span></td>' +
+      '<td>' + Number(r.chars || 0) + ' 字</td>' +
+      '<td>' + esc(r.duration || '—') + '</td>' +
+      '<td>' + badge(r.status) + '</td>' +
+      '<td>' + playCell + '</td>' +
+      '<td class="mono">' + esc(String(r.createdAt || '').slice(0, 16).replace('T', ' ')) + '</td>' +
+    '</tr>';
+  }).join('');
+
+  return '<div class="page-head"><h1>合成音频工坊</h1><p>调用云端 TTS 实时合成长篇口播成品，生成可在线试听与下载的 MP3/WAV 文件，按实际计费字符扣减「合成字数」</p></div>' +
+    (!ttsOk ? '<div class="trial-bar" style="margin-bottom:14px">⚠ 当前未配置云端 TTS 密钥，无法产出真实 MP3/WAV 文件。请到「系统与管理 → 语音合成 TTS」填写阿里云 CosyVoice / 火山引擎 / OpenAI TTS Key。</div>' : '') +
+    '<div class="panel box" style="margin-bottom:16px">' +
+      '<h3>新建语音合成任务</h3>' +
+      '<div class="form-grid">' +
+        '<div class="field"><label>音频标题</label><input id="synTitle" placeholder="如：冬季防晒霜开场完整配音"></div>' +
+        '<div class="field"><label>载入已有话术（选填）</label><select id="synScript"><option value="">— 手动输入下方口播文案 —</option>' + scripts.map(s => '<option value="' + esc(s.id) + '">' + esc(s.scene) + ' · ' + esc(s.product || cut(s.content, 20)) + '</option>').join('') + '</select></div>' +
+        '<div class="field"><label>目标音色</label><select id="synVoice"><option value="">默认系统音色</option>' + voices.map(v => '<option value="' + esc(v.id) + '">' + esc(v.name) + '（' + esc(v.dialect || '普通话') + '）</option>').join('') + '</select></div>' +
+        '<div class="field"><label>语速 / 多音字纠偏</label><div style="display:flex;gap:6px"><input id="synSpeed" type="number" step="0.1" min="0.5" max="2" value="1.0" style="width:90px"><input id="synPoly" style="flex:1" placeholder="重=chong2, 折=zhe2"></div></div>' +
+        '<div class="field full"><label>合成文案内容</label><textarea id="synText" style="min-height:110px" placeholder="粘贴需要合成为成品音频的直播话术全文（支持超长文本自动分句合成并合并为单个下载文件）"></textarea></div>' +
+      '</div>' +
+      '<div style="margin-top:12px;display:flex;gap:10px;align-items:center">' +
+        '<button class="btn primary" id="btnRunSynth">🔊 立即合成音频（扣合成字数）</button>' +
+        '<span class="muted" style="font-size:12px">当前合成字数余额：<b>' + ((CTX && CTX.balances && CTX.balances['合成字数']) || 0) + '</b> 字</span>' +
+      '</div>' +
+    '</div>' +
+    '<div class="panel table-wrap"><table><thead><tr><th>标题 / 引擎</th><th>场景/摘要</th><th>字数</th><th>预估时长</th><th>状态</th><th>试听与下载</th><th>时间</th></tr></thead><tbody>' +
+    (trRows || '<tr><td colspan="7" class="empty">暂无合成记录</td></tr>') +
+    '</tbody></table></div>';
+}
+
+function bindSynthetic() {
+  const sc = $('#synScript');
+  if (sc) sc.onchange = () => {
+    const hit = (DB.scripts || []).find(x => x.id === sc.value);
+    if (hit) {
+      $('#synText').value = hit.content || '';
+      if (!$('#synTitle').value.trim()) $('#synTitle').value = (hit.product || hit.scene) + '-成品音频';
+    }
+  };
+  if ($('#btnRunSynth')) $('#btnRunSynth').onclick = async () => {
+    const content = ($('#synText').value || '').trim();
+    const scriptId = ($('#synScript') && $('#synScript').value) || '';
+    if (!content && !scriptId) return toast('请填写文案或选择话术');
+    const btn = $('#btnRunSynth'); btn.disabled = true; btn.textContent = '合成中…';
+    try {
+      const r = await api('/api/action/generateSyntheticAudio', 'POST', {
+        title: ($('#synTitle').value || '').trim(),
+        scriptId,
+        content,
+        voice: ($('#synVoice') && $('#synVoice').value) || '',
+        speed: Number($('#synSpeed').value) || 1,
+        polyphoneRules: ($('#synPoly').value || '').trim(),
+      });
+      toast(r.msg || (r.ok ? '合成成功' : '未能生成音频'));
+      await reload();
+    } catch (e) {
+      toast(e.message);
+      btn.disabled = false; btn.textContent = '🔊 立即合成音频（扣合成字数）';
+    }
+  };
+}
+
+function sessionsHTML() {
+  const list = DB.liveSessions || [];
+  const rows = list.map(s => {
+    const sm = s.summary || {};
+    return '<tr>' +
+      '<td><b>' + esc(s.task || '直播场次') + '</b><div class="muted" style="font-size:11px">' + esc(s.platform || '直播') + ' · 峰值段落：' + esc(s.peakSegment || '—') + '</div></td>' +
+      '<td>' + Number(s.minutes || 0) + ' 分钟（-' + Number(s.hours || 0) + 'h）</td>' +
+      '<td>播报 ' + (sm.totalPlays != null ? sm.totalPlays : '—') + ' 次 · 弹幕 ' + (sm.chatsCount != null ? sm.chatsCount : '—') + ' 条' + (sm.unmatchedCount ? (' · <span class="warn-t">未收录 ' + sm.unmatchedCount + '</span>') : '') + '</td>' +
+      '<td class="mono">' + esc(String(s.startedAt || '').slice(0, 16).replace('T', ' ')) + '<br>' + esc(String(s.endedAt || '').slice(0, 16).replace('T', ' ')) + '</td>' +
+      '<td>' + badge(s.status || '已结算') + '</td>' +
+      '<td style="white-space:nowrap">' +
+        '<button class="btn mini" data-srev="' + esc(s.id) + '">📊 深度复盘</button> ' +
+        '<button class="btn mini primary" data-srep="' + esc(s.id) + '">🔁 一键复播</button>' +
+      '</td></tr>';
+  }).join('');
+
+  return '<div class="page-head"><h1>场次复盘与一键复播</h1><p>自动汇总每场开播的播报频次、弹幕互动、未命中提问热词，并可一键克隆原场次参数与话术立即复播</p></div>' +
+    '<div class="panel table-wrap"><table><thead><tr><th>任务 / 平台</th><th>时长与扣费</th><th>互动概览</th><th>起止时间</th><th>状态</th><th>操作</th></tr></thead><tbody>' +
+    (rows || '<tr><td colspan="6" class="empty">暂无已结算场次（任务关播后将自动生成复盘卡片）</td></tr>') +
+    '</tbody></table></div>';
+}
+
+async function openSessionReviewModal(sessionId) {
+  try {
+    const d = await api('/api/action/sessionReview', 'POST', { id: sessionId });
+    const rev = d.review || {};
+    const m = rev.metrics || {};
+    const segRows = (rev.topSegments || []).map(x => '<li>' + esc(x.name) + '（<b>' + x.count + '</b> 次）</li>').join('');
+    const umRows = (rev.topUnmatched || []).map(x => '<li><b>' + esc(x.text) + '</b>（问 ' + x.hits + ' 次）</li>').join('');
+    const prRows = (rev.productsMentioned || []).map(x => '<span class="badge ok" style="margin-right:6px">' + esc(x.name) + ' ¥' + esc(x.price) + '</span>').join('');
+    openModal('📊 场次复盘报告 · ' + esc(rev.taskName || ''),
+      '<div class="stats" style="grid-template-columns:repeat(4,1fr);margin-bottom:12px">' +
+        '<div class="stat"><span>本场时长</span><b>' + (m.durationMinutes || 0) + '分</b></div>' +
+        '<div class="stat"><span>口播总次数</span><b>' + (m.totalPlays || 0) + '</b></div>' +
+        '<div class="stat"><span>公屏弹幕/回复</span><b>' + (m.chatsCount || 0) + '/' + (m.repliedCount || 0) + '</b></div>' +
+        '<div class="stat"><span>未收录弹幕</span><b>' + (m.unmatchedCount || 0) + '</b></div>' +
+      '</div>' +
+      (prRows ? ('<div style="margin-bottom:10px"><b>本场主推商品：</b>' + prRows + '</div>') : '') +
+      '<div class="grid2">' +
+        '<div class="panel box"><h4>高频播报段落</h4>' + (segRows ? '<ul style="margin:6px 0 0 18px">' + segRows + '</ul>' : '<div class="muted">暂无段落统计</div>') + '</div>' +
+        '<div class="panel box"><h4>未收录高频观众问题（建议补进关键词库）</h4>' + (umRows ? '<ul style="margin:6px 0 0 18px">' + umRows + '</ul>' : '<div class="muted">本场弹幕已全覆盖</div>') + '</div>' +
+      '</div>',
+      [
+        { label: '关闭', run: closeModal },
+        { label: '🔁 克隆并立即开播', cls: 'primary', run: async () => {
+          try {
+            const r = await api('/api/action/replaySession', 'POST', { id: sessionId, autoStart: true });
+            if (r && r.item) LIVE_ID = r.item.id;
+            closeModal();
+            toast('已一键复播，进入云播控大屏');
+            await reload();
+            navigate('console');
+          } catch (e) { toast(e.message); }
+        } }
+      ]
+    );
+  } catch (e) { toast(e.message); }
+}
+
+function bindSessions() {
+  document.querySelectorAll('[data-srev]').forEach(b => b.onclick = () => openSessionReviewModal(b.dataset.srev));
+  document.querySelectorAll('[data-srep]').forEach(b => b.onclick = async () => {
+    try {
+      const r = await api('/api/action/replaySession', 'POST', { id: b.dataset.srep, autoStart: false });
+      if (r && r.item) LIVE_ID = r.item.id;
+      toast(r.msg || '已克隆任务');
+      await reload();
+      navigate('tasks');
+    } catch (e) { toast(e.message); }
+  });
 }
 
 /* ---------------- 通用列表 ---------------- */
@@ -1864,7 +3182,14 @@ function listHTML(m) {
 
 function bindPage(m) {
   if (m.custom === 'dashboard') return bindDashboard();
+  if (m.custom === 'matrix') return bindMatrix();
   if (m.custom === 'console') return bindConsole();
+  if (m.custom === 'tasks') return bindTasks();
+  if (m.custom === 'products') return bindProducts();
+  if (m.custom === 'fragments') return bindFragments();
+  if (m.custom === 'sessions') return bindSessions();
+  if (m.custom === 'synthetic') return bindSynthetic();
+  if (m.custom === 'scripts') return bindScripts();
   if (m.custom === 'voice') return bindVoice();
   if (m.custom === 'clients') return bindClients();
   if (m.custom === 'system') return bindSystem();
@@ -1905,6 +3230,7 @@ function bindPage(m) {
 
 /* ---------------- 弹窗 ---------------- */
 function openModal(title, body, buttons) {
+  closeModal();
   const mask = document.createElement('div'); mask.className = 'modal-mask'; mask.id = 'modalMask';
   mask.innerHTML = '<div class="modal"><div class="modal-head"><h3>' + esc(title) + '</h3><button class="close" id="mClose">×</button></div>' +
     '<div class="modal-body">' + body + '</div><div class="modal-foot" id="mFoot"></div></div>';
@@ -2053,7 +3379,7 @@ function oemHTML() {
 function bindOem() { loadOem(); }
 async function loadOem() {
   try {
-    const [bRes, pRes] = await Promise.all([api('/api/platform/brands'), api('/api/pay/config')]);
+    const [bRes, pRes, hRes] = await Promise.all([api('/api/platform/brands'), api('/api/pay/config'), api('/api/platform/hosted-keys')]);
     const list = (bRes.items && bRes.items.length) ? bRes.items : [bRes.defaultBrand];
     const isCustom = !!(bRes.items && bRes.items.length);
     const rows = list.map(b => {
@@ -2070,6 +3396,20 @@ async function loadOem() {
     $('#oemBody').innerHTML =
       '<div class="toolbar"><button class="btn primary" id="btnNewBrand">+ 新增 OEM 白标品牌</button></div>' +
       '<div class="panel table-wrap" style="margin-bottom:18px"><table><thead><tr><th>品牌 / 域名</th><th>主题色</th><th>新用户试用配额</th><th>状态</th><th class="ops">操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '<div class="panel box" style="margin-bottom:18px"><h3>平台托管共享算力与语音密钥池（开箱即用租户兜底）</h3>' +
+      '<div class="form-grid">' +
+      '<div class="field"><label>AI 提供方</label><input id="hkAiProv" value="' + esc(hRes.aiProvider || 'openai') + '"></div>' +
+      '<div class="field"><label>AI 接口地址</label><input id="hkAiUrl" value="' + esc(hRes.aiBaseUrl || '') + '" placeholder="https://api.openai.com/v1"></div>' +
+      '<div class="field"><label>AI 模型</label><input id="hkAiModel" value="' + esc(hRes.aiModel || '') + '" placeholder="gpt-4o-mini"></div>' +
+      '<div class="field"><label>AI API Key（****** 表示已配置，留空或保持不变）</label><input id="hkAiKey" type="password" value="' + esc(hRes.aiApiKey || '') + '"></div>' +
+      '<div class="field"><label>TTS 提供方</label><select id="hkTtsProv"><option value="aliyun"' + ((hRes.ttsProvider || 'aliyun') === 'aliyun' ? ' selected' : '') + '>aliyun (DashScope CosyVoice)</option><option value="openai"' + (hRes.ttsProvider === 'openai' ? ' selected' : '') + '>openai</option><option value="volc"' + (hRes.ttsProvider === 'volc' ? ' selected' : '') + '>volc</option><option value="custom"' + (hRes.ttsProvider === 'custom' ? ' selected' : '') + '>custom</option></select></div>' +
+      '<div class="field"><label>TTS 模型</label><input id="hkTtsModel" value="' + esc(hRes.ttsModel || '') + '" placeholder="cosyvoice-v3.5-flash"></div>' +
+      '<div class="field"><label>TTS 接口地址</label><input id="hkTtsUrl" value="' + esc(hRes.ttsBaseUrl || '') + '"></div>' +
+      '<div class="field"><label>TTS API Key（****** 表示已配置）</label><input id="hkTtsKey" type="password" value="' + esc(hRes.ttsApiKey || '') + '"></div>' +
+      '<div class="field"><label>默认兜底音色</label><input id="hkTtsVoice" value="' + esc(hRes.ttsVoice || '') + '"></div>' +
+      '<div class="field"><label>复刻目标模型</label><input id="hkVcModel" value="' + esc(hRes.voiceCloneTargetModel || 'cosyvoice-v3.5-flash') + '"></div>' +
+      '</div><div style="margin-top:14px"><button class="btn primary" id="saveHostedKeys">保存平台托管密钥池</button></div>' +
+      '<div class="tip">新注册商家无需填写 Key 即可直接使用 AI 话术、TTS 合成与声音复刻（可在「系统设置」关闭托管兜底）。密钥 AES-256-GCM 加密存储且绝不下发前端。</div></div>' +
       '<div class="panel box"><h3>商业化支付通道配置（平台统一收单）</h3>' +
       '<div class="form-grid">' +
       '<div class="field"><label>支付通道</label><select id="payProvider">' +
@@ -2096,6 +3436,24 @@ async function loadOem() {
       await api('/api/platform/brands/' + encodeURIComponent(btn.dataset.delBrand), 'DELETE');
       toast('已删除'); await loadOem();
     });
+    if ($('#saveHostedKeys')) $('#saveHostedKeys').onclick = async () => {
+      try {
+        await api('/api/platform/hosted-keys', 'POST', {
+          aiProvider: $('#hkAiProv').value.trim() || 'openai',
+          aiBaseUrl: $('#hkAiUrl').value.trim(),
+          aiModel: $('#hkAiModel').value.trim(),
+          aiApiKey: $('#hkAiKey').value,
+          ttsProvider: $('#hkTtsProv').value,
+          ttsModel: $('#hkTtsModel').value.trim(),
+          ttsBaseUrl: $('#hkTtsUrl').value.trim(),
+          ttsApiKey: $('#hkTtsKey').value,
+          ttsVoice: $('#hkTtsVoice').value.trim(),
+          voiceCloneTargetModel: $('#hkVcModel').value.trim() || 'cosyvoice-v3.5-flash',
+        });
+        toast('平台托管共享密钥池已加密保存');
+        await loadOem();
+      } catch (e) { toast(e.message); }
+    };
     $('#savePayCfg').onclick = async () => {
       try {
         await api('/api/pay/config', 'POST', {

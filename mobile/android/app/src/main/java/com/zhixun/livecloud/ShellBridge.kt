@@ -53,8 +53,28 @@ class ShellBridge(
                     }
                 }
 
-                // 播控状态：刷新通知栏文案（节流由前端做，800ms）
-                "liveState" -> onLiveState(o)
+                // 播控状态：刷新通知栏与悬浮窗文案（节流由前端做，800ms）
+                "liveState" -> {
+                    onLiveState(o)
+                    if (FloatingControlService.isRunning) {
+                        val txt = o.optString("text")
+                        if (txt.isNotBlank()) {
+                            context.startService(Intent(context, FloatingControlService::class.java).apply {
+                                action = FloatingControlService.ACTION_UPDATE
+                                putExtra(FloatingControlService.EXTRA_TEXT, txt)
+                            })
+                        }
+                    }
+                }
+
+                // 悬浮控场球开关
+                "floatingBall" -> {
+                    val on = o.optBoolean("on", false)
+                    val txt = o.optString("text")
+                    if (context is MainActivity) {
+                        context.setFloatingBall(on, txt)
+                    }
+                }
 
                 // 前后台标记：目前只打印，后续可用于埋点
                 "visibility" -> {

@@ -226,6 +226,217 @@
     }
   }
 
+  /* ---- 现场音效垫音板（零外部资源，纯 Web Audio API 合成直播间高频音效） ---- */
+  var sharedFxCtx = null;
+  function getFxCtx() {
+    var AudioCtx = global.AudioContext || global.webkitAudioContext;
+    if (!AudioCtx) return null;
+    if (!sharedFxCtx || sharedFxCtx.state === 'closed') sharedFxCtx = new AudioCtx();
+    if (sharedFxCtx.state === 'suspended') {
+      try { sharedFxCtx.resume(); } catch (e) { /* ignore */ }
+    }
+    return sharedFxCtx;
+  }
+
+  function playSoundEffect(fxId, vol) {
+    var ctx = getFxCtx();
+    if (!ctx) return false;
+    var master = clamp(vol != null ? vol : 0.75, 0.05, 1);
+    var now = ctx.currentTime;
+    var id = String(fxId || 'ding');
+
+    function tone(freq, startOffset, dur, type, gainPeak) {
+      var osc = ctx.createOscillator();
+      var g = ctx.createGain();
+      osc.type = type || 'sine';
+      osc.frequency.setValueAtTime(freq, now + startOffset);
+      g.gain.setValueAtTime(0.0001, now + startOffset);
+      g.gain.exponentialRampToValueAtTime(Math.max(0.001, (gainPeak || 0.35) * master), now + startOffset + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + dur);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(now + startOffset);
+      osc.stop(now + startOffset + dur + 0.02);
+    }
+
+    if (id === 'ding') {
+      // 上链接清脆叮咚
+      tone(1046.5, 0, 0.35, 'sine', 0.45);
+      tone(1318.5, 0.11, 0.55, 'triangle', 0.4);
+    } else if (id === 'countdown') {
+      // 3-2-1 倒计时
+      tone(660, 0, 0.14, 'triangle', 0.36);
+      tone(660, 0.42, 0.14, 'triangle', 0.36);
+      tone(660, 0.84, 0.14, 'triangle', 0.36);
+      tone(1320, 1.26, 0.55, 'sine', 0.5);
+    } else if (id === 'rush') {
+      // 抢购促单双响铃
+      for (var i = 0; i < 4; i++) tone(i % 2 === 0 ? 1174.6 : 1567.9, i * 0.12, 0.18, 'triangle', 0.38);
+    } else if (id === 'bell') {
+      // 敲黑板重点提醒
+      tone(880, 0, 0.65, 'sine', 0.45);
+      tone(1760, 0, 0.35, 'sine', 0.18);
+    } else if (id === 'applause') {
+      // 掌声欢呼（滤波噪声鼓掌 + 明亮三和弦）
+      var len = Math.floor(ctx.sampleRate * 1.1);
+      var buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      var ch = buf.getChannelData(0);
+      for (var k = 0; k < len; k++) {
+        var env = Math.sin((k / len) * Math.PI) * (0.65 + 0.35 * Math.sin(k * 0.035));
+        ch[k] = (Math.random() * 2 - 1) * env;
+      }
+      var src = ctx.createBufferSource();
+      src.buffer = buf;
+      var bpf = ctx.createBiquadFilter();
+      bpf.type = 'bandpass';
+      bpf.frequency.setValueAtTime(1400, now);
+      bpf.Q.setValueAtTime(0.8, now);
+      var ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.45 * master, now);
+      ng.gain.exponentialRampToValueAtTime(0.01, now + 1.08);
+      src.connect(bpf);
+      bpf.connect(ng);
+      ng.connect(ctx.destination);
+      src.start(now);
+      tone(523.25, 0.05, 0.45, 'triangle', 0.18);
+      tone(659.25, 0.12, 0.45, 'triangle', 0.16);
+      tone(783.99, 0.2, 0.55, 'triangle', 0.16);
+    } else {
+      tone(987.77, 0, 0.32, 'sine', 0.4);
+    }
+    return true;
+  }
+
+  /* ---- 直播间 BGM 双轨混音器（内置三套免版权氛围流 + 本地音频文件循环 + 讲话自动避让） ---- */
+  function createBgmMixer(opts) {
+    var o = opts || {};
+    var enabled = false;
+    var preset = o.preset || 'warm';
+    var baseVolume = clamp(o.volume != null ? o.volume : 0.22, 0, 0.8);
+    var duckOpt = o.duckRatio != null ? o.duckRatio : o.duckGain;
+    var duckRatio = clamp(duckOpt != null ? duckOpt : 0.22, 0.05, 0.8);
+    var speechActive = false;
+
+    var ctx = null;
+    var masterGain = null;
+    var loopTimer = null;
+    var customAudio = null;
+    var customUrl = '';
+    var step = 0;
+
+    function targetGain() {
+      if (!enabled) return 0;
+      return speechActive ? baseVolume * duckRatio : baseVolume;
+    }
+
+    function syncGain() {
+      var gVal = targetGain();
+      if (customAudio) {
+        try { customAudio.volume = clamp(gVal, 0, 1); } catch (e) { /* ignore */ }
+      }
+      if (ctx && masterGain) {
+        try {
+          masterGain.gain.cancelScheduledValues(ctx.currentTime);
+          masterGain.gain.linearRampToValueAtTime(Math.max(0.0001, gVal), ctx.currentTime + 0.18);
+        } catch (e) { /* ignore */ }
+      }
+    }
+
+    function playChordStep() {
+      if (!enabled || !ctx || !masterGain || preset === 'custom') return;
+      var chords = preset === 'upbeat'
+        ? [[261.6, 329.6, 392.0], [293.7, 349.2, 440.0], [329.6, 392.0, 493.9], [246.9, 392.0, 493.9]]
+        : (preset === 'lounge'
+          ? [[220.0, 261.6, 329.6, 392.0], [174.6, 220.0, 261.6, 349.2], [196.0, 246.9, 293.7, 392.0]]
+          : [[261.6, 329.6, 392.0, 493.9], [220.0, 261.6, 329.6, 392.0], [174.6, 220.0, 261.6, 329.6], [196.0, 246.9, 293.7, 392.0]]);
+      var notes = chords[step % chords.length];
+      step++;
+      var now = ctx.currentTime;
+      var dur = preset === 'upbeat' ? 1.15 : 2.1;
+      for (var i = 0; i < notes.length; i++) {
+        var osc = ctx.createOscillator();
+        var g = ctx.createGain();
+        osc.type = preset === 'upbeat' ? 'triangle' : 'sine';
+        osc.frequency.setValueAtTime(notes[i], now);
+        g.gain.setValueAtTime(0.0001, now);
+        g.gain.linearRampToValueAtTime(0.18 / notes.length, now + 0.18);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+        osc.connect(g);
+        g.connect(masterGain);
+        osc.start(now);
+        osc.stop(now + dur + 0.05);
+      }
+    }
+
+    function start(nextPreset) {
+      if (nextPreset) preset = nextPreset;
+      enabled = true;
+      if (preset === 'custom' && customAudio) {
+        if (loopTimer) { clearInterval(loopTimer); loopTimer = null; }
+        syncGain();
+        try { customAudio.play().catch(function () {}); } catch (e) { /* ignore */ }
+        return { ok: true, preset: preset };
+      }
+      if (customAudio) { try { customAudio.pause(); } catch (e) { /* ignore */ } }
+      var AudioCtx = global.AudioContext || global.webkitAudioContext;
+      if (!AudioCtx) return { ok: false };
+      if (!ctx || ctx.state === 'closed') {
+        ctx = new AudioCtx();
+        masterGain = ctx.createGain();
+        masterGain.gain.setValueAtTime(0.0001, ctx.currentTime);
+        masterGain.connect(ctx.destination);
+      }
+      if (ctx.state === 'suspended') {
+        try { ctx.resume(); } catch (e) { /* ignore */ }
+      }
+      syncGain();
+      if (loopTimer) clearInterval(loopTimer);
+      playChordStep();
+      loopTimer = setInterval(playChordStep, preset === 'upbeat' ? 1200 : 2200);
+      return { ok: true, preset: preset };
+    }
+
+    function stop() {
+      enabled = false;
+      if (loopTimer) { clearInterval(loopTimer); loopTimer = null; }
+      if (customAudio) { try { customAudio.pause(); } catch (e) { /* ignore */ } }
+      if (ctx && masterGain) {
+        try { masterGain.gain.linearRampToValueAtTime(0.0001, ctx.currentTime + 0.12); } catch (e) { /* ignore */ }
+      }
+    }
+
+    function loadCustomFile(file) {
+      if (!file) return { ok: false };
+      if (customUrl) { try { URL.revokeObjectURL(customUrl); } catch (e) { /* ignore */ } }
+      customUrl = URL.createObjectURL(file);
+      customAudio = new Audio(customUrl);
+      customAudio.loop = true;
+      customAudio.setAttribute('playsinline', '');
+      preset = 'custom';
+      if (enabled) start('custom');
+      return { ok: true, name: file.name || 'custom-bgm' };
+    }
+
+    return {
+      start: start,
+      stop: stop,
+      isEnabled: function () { return enabled; },
+      setVolume: function (v) { baseVolume = clamp(v, 0, 0.8); syncGain(); },
+      setDuckRatio: function (r) { duckRatio = clamp(r, 0.05, 0.8); syncGain(); },
+      setPreset: function (p) { preset = p || 'warm'; if (enabled) start(preset); },
+      setSpeechActive: function (active) {
+        speechActive = !!active;
+        if (enabled) syncGain();
+      },
+      loadCustomFile: loadCustomFile,
+      getState: function () { return { enabled: enabled, preset: preset, volume: baseVolume, speechActive: speechActive, hasCustom: !!customAudio }; },
+    };
+  }
+
   global.LiveDucking = { createController: createController };
-  global.LiveAudioTools = { fileToWavBase64: fileToWavBase64 };
+  global.LiveAudioTools = {
+    fileToWavBase64: fileToWavBase64,
+    playSoundEffect: playSoundEffect,
+    createBgmMixer: createBgmMixer,
+  };
 })(window);
