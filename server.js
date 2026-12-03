@@ -1,5 +1,5 @@
 /**
- * 智讯云播 Zhixun LiveCloud — 多租户业务服务（v2.4.3 播控与安全修复版）
+ * 智讯云播 Zhixun LiveCloud — 多租户业务服务（v2.4.1 音色复刻版）
  * 启动：node server.js  （或双击 start.bat）
  * 数据：data/omnigrowth.db（SQLite，WAL），按租户隔离
  * 说明：仍为零第三方依赖，仅用 Node 内置模块。
@@ -28,9 +28,14 @@ const { startVoiceClonePoller } = require('./lib/voice-clone-poller');
 const protocol = require('./lib/live-protocol');
 const interaction = require('./lib/interaction');
 const hubLib = require('./lib/live-hub');
-const douyinBullet = require('./lib/douyin-bullet');
-const douyinBulletBrowser = require('./lib/douyin-bullet-browser');
 const wsLib = require('./lib/ws-server');
+const liveAi = require('./lib/live-ai');
+const audioFrag = require('./lib/audio-fragment');
+const brandLib = require('./lib/brand');
+const payLib = require('./lib/payment');
+const clientPackager = require('./lib/client-packager');
+const barrageCol = require('./lib/barrage-collector');
+const liveSchedule = require('./lib/live-schedule');
 
 /**
  * 产品线裁剪：本版本只做「直播语音中控」。
@@ -51,14 +56,14 @@ const OFFLINE_ACTIONS = new Set([
   'generateOpinion', 'regenerateOpinion', 'cancelOpinion', 'generateImage',
   'executePublish', 'executeAcq', 'executeMatrix', 'distillKeywords', 'explodeVideo',
   'generateVideo', 'collectTenders', 'collectMap', 'exportSelected', 'importRows',
-  'sendEmail', 'publishSite', 'qrLink', 'pauseTask', 'resumeTask', 'generateMaterialCopy',
+  'sendEmail', 'publishSite', 'qrLink', 'pauseTask', 'generateMaterialCopy',
   'syncIndustryResource', 'exportQA', 'importQA', 'spawnAcq', 'executeClip',
   'generateHotArticle', 'submitStateMedia', 'verifyIdentity',
 ]);
 
 const ROOT = __dirname;
 const PUBLIC = path.join(ROOT, 'public');
-const DATA_DIR = path.join(ROOT, 'data');
+const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(ROOT, 'data'));
 const LEGACY_JSON = path.join(DATA_DIR, 'db.json');   // 旧版单文件数据，仅用于一次性迁移
 const DB_FILE = path.join(DATA_DIR, 'omnigrowth.db');
 const PORT = Number(process.env.PORT || 8789);
@@ -148,16 +153,19 @@ function seed() {
       douyinClientKey: '', douyinClientSecret: '', douyinRedirectUri: '', douyinScope: 'user_info', douyinMock: false,
       aiReplyMergeEnabled: false, aiReplyMergeWindowMs: 3000, aiReplyMergeMaxItems: 3,
       aiProvider: 'local', aiBaseUrl: '', aiModel: '', aiApiKey: '',
+      allowPlatformKeyPool: true,
       // TTS / 真实音色复刻（留空 = 演示模式，播报降级为浏览器朗读）
       ttsProvider: '', ttsBaseUrl: '', ttsApiKey: '', ttsModel: '',
-      ttsAppId: '', ttsCluster: '',
       ttsVoice: '', ttsFormat: 'mp3', ttsTimeoutMs: 12000, ttsRetries: 2,
-      voiceCloneTargetModel: 'cosyvoice-v2', voiceCloneSpeakerId: '',
-      // 抖音真实弹幕采集（私有协议）：任务里手动开启才采集；browser 内核需服务器有 Chrome
-      bulletKernel: 'browser', chromePath: '', signServiceUrl: '', signJsPath: '',
+      voiceCloneTargetModel: 'cosyvoice-v3.5-flash',
+      // 商业化支付通道（留空 = 沙箱模拟支付）
+      payProvider: 'mock', payAppId: '', payPublicKey: '', payPrivateKey: '',
+      payWebhookSecret: '', payNotifyUrl: '', payMockEnabled: true,
+      // 四维屏蔽防线（问题词/回复词/屏蔽用户/主播自发回避昵称）
+      blockedQuestionWords: [], blockedReplyWords: [], blockedUsers: [], hostNicknames: [],
     },
     companies: [
-      { id: uid(), name: '示例科技有限公司', industry: '教育培训', profile: '专注企业数字化营销培训，服务中小微企业超过 500 家。', tags: '数字化营销,企业培训', status: '已生成', createdAt: now() },
+      { id: uid(), name: '成都云帆科技有限公司', industry: '教育培训', profile: '专注企业数字化营销培训，服务中小微企业超过 500 家。', tags: '数字化营销,企业培训', status: '已生成', createdAt: now() },
       { id: uid(), name: '蜀味餐饮管理有限公司', industry: '餐饮美食', profile: '川味连锁餐饮品牌，主打社区团购与到店消费。', tags: '川菜,团购,本地生活', status: '已生成', createdAt: now() }
     ],
     materials: [
@@ -190,6 +198,9 @@ function seed() {
     voiceClones: [
       { id: uid(), name: '主播-晓雅', role: '主播', gender: '女声', language: '中文', dialect: '普通话', duration: '8秒', engine: '系统内置', scope: '私密', mode: 'builtin', provider: '', providerVoiceId: '', status: '训练完成', createdAt: now() }
     ],
+    audioFragments: [],
+    orders: [],
+    brands: [],
     products: [
       {
         id: uid(), name: '企业数字化营销实战营', category: '教育培训', price: 2980, originPrice: 4980,
@@ -218,15 +229,15 @@ function seed() {
       { id: uid(), type: '直播获客', platform: '抖音', keyword: '数字化营销', count: 50, status: '执行中', createdAt: now() }
     ],
     messages: [
-      { id: uid(), account: '示例企业号', customer: '王女士', direction: '收到', content: '请问课程什么时候开课？', intent: '高意向', createdAt: now() },
-      { id: uid(), account: '示例企业号', customer: '王女士', direction: '发送', content: '今晚8点正式开课，点击链接可预约席位。', intent: '高意向', createdAt: now() }
+      { id: uid(), account: '云帆企业号', customer: '王女士', direction: '收到', content: '请问课程什么时候开课？', intent: '高意向', createdAt: now() },
+      { id: uid(), account: '云帆企业号', customer: '王女士', direction: '发送', content: '今晚8点正式开课，点击链接可预约席位。', intent: '高意向', createdAt: now() }
     ],
     qa: [
       { id: uid(), question: '课程有效期多久？', answer: '课程永久有效，可反复观看，并享受后续更新。' },
       { id: uid(), question: '是否支持企业内训？', answer: '支持，可联系客服定制企业内训方案。' }
     ],
     miniweb: [
-      { id: uid(), key: 'companyName', value: '示例科技有限公司', note: '公司名称' },
+      { id: uid(), key: 'companyName', value: '成都云帆科技有限公司', note: '公司名称' },
       { id: uid(), key: 'phone', value: '400-888-1234', note: '联系电话' },
       { id: uid(), key: 'theme', value: '亮色主题', note: '网站风格' }
     ],
@@ -249,7 +260,7 @@ function seed() {
       { id: uid(), title: '海报-数字化营销', style: '宣传海报', size: '1080x1440', status: '生成成功', createdAt: now() }
     ],
     opinionReports: [
-      { id: uid(), brand: '示例科技', competitor: '竞品A', status: '已完成', summary: '品牌声量稳步上升，主要集中在数字化营销与AI直播话题，建议加强短视频渠道内容密度。', createdAt: now() }
+      { id: uid(), brand: '云帆科技', competitor: '竞品A', status: '已完成', summary: '品牌声量稳步上升，主要集中在数字化营销与AI直播话题，建议加强短视频渠道内容密度。', createdAt: now() }
     ],
     tenders: [
       { id: uid(), title: '某企业数字化平台建设项目招标', buyer: '某某集团', platform: '中国政府采购网', date: day(-2), contact: '028-12345678', status: '已采集' }
@@ -281,7 +292,7 @@ function seed() {
       { id: uid(), title: '带货话术-晓雅', script: '带货直播', chars: 486, duration: '01:36', status: '合成完成', createdAt: now() }
     ],
     liveRooms: [
-      { id: uid(), name: '示例企业号直播间', scene: '带货直播', status: '未开播', planTime: '', remark: '主力直播位', createdAt: now() }
+      { id: uid(), name: '云帆企业号直播间', scene: '带货直播', status: '未开播', planTime: '', remark: '主力直播位', createdAt: now() }
     ],
     /* 开播任务：一条任务 = 一个直播位 + 一套话术 + 一套播控参数 */
     liveTasks: [
@@ -313,7 +324,7 @@ function seed() {
       { id: uid(), code: 'XM-5T9B-6M1P', product: '合成字数', quota: 50000, unit: '字', status: '未使用', batch: '演示批次', createdAt: now() }
     ],
     liveChats: [
-      { id: uid(), room: '示例企业号直播间', user: '直播间观众', content: '课程适合零基础吗？', direction: '收到', createdAt: now() }
+      { id: uid(), room: '云帆企业号直播间', user: '直播间观众', content: '课程适合零基础吗？', direction: '收到', createdAt: now() }
     ],
     sitePages: [
       { id: uid(), type: '产品服务', title: '数字化营销培训', content: '面向中小微企业的实战课程与陪跑服务。', status: '已发布', createdAt: now() },
@@ -397,6 +408,7 @@ store.setSessionPolicy((s, nowMs) => pol.sessionValid(s, nowMs));
 const DB = makeDBProxy(store);
 function saveDB() { store.save(); }
 ai.setDB(() => DB);
+ai.setPlatformDB(() => getPlatformHostedSettings());
 /** 弹幕回复合并窗口（进程内，按 租户|房间 隔离） */
 const replyMerger = createMerger();
 
@@ -414,6 +426,12 @@ function ensureLiveCollections() {
     if (!Array.isArray(DB.cardKeys)) { DB.cardKeys = tpl.cardKeys; changed = true; }
     // 商品素材库（P2）：话术与弹幕应答的素材依据
     if (!Array.isArray(DB.products)) { DB.products = tpl.products; changed = true; }
+    // 碎音频切片与二创池
+    if (!Array.isArray(DB.audioFragments)) { DB.audioFragments = []; changed = true; }
+    // 场次模板（P2 一键套用商品/话术/分时段/定时配置）
+    if (!Array.isArray(DB.sessionTemplates)) { DB.sessionTemplates = []; changed = true; }
+    // 公屏未命中高频提问池（辅助商户一键收录关键词规则）
+    if (!Array.isArray(DB.unmatchedBullets)) { DB.unmatchedBullets = []; changed = true; }
     // 品牌迁移：存量租户的 settings 里还留着改名前的「全域智营」，
     // 只改「恰好等于旧默认值」的，避免覆盖客户自己改过的平台名。
     if (DB.settings) {
@@ -438,7 +456,7 @@ function ensureLiveCollections() {
     }
     // 老租户补 TTS / 声音复刻字段：不补的话前端设置页读不到 key 是否已配置
     if (DB.settings && DB.settings.ttsFormat === undefined) { DB.settings.ttsFormat = 'mp3'; changed = true; }
-    if (DB.settings && DB.settings.voiceCloneTargetModel === undefined) { DB.settings.voiceCloneTargetModel = 'cosyvoice-v2'; changed = true; }
+    if (DB.settings && DB.settings.voiceCloneTargetModel === undefined) { DB.settings.voiceCloneTargetModel = tts.DEFAULT_ALIYUN_MODEL; changed = true; }
     // 老用户补安全字段：没有「改过密」记录的，一律要求下次登录改密
     for (const u of (DB.users || [])) {
       if (u.pwdMustChange === undefined) { u.pwdMustChange = !u.pwdChangedAt; changed = true; }
@@ -464,83 +482,189 @@ function tenantSettings(tenantId) {
   return withTenant(tenantId, () => JSON.parse(JSON.stringify(DB.settings || {})));
 }
 
+/** 平台托管全局密钥池（平台租户 DB.settings 优先，其次环境变量 ZX_AI_* / ZX_TTS_*） */
+function getPlatformHostedSettings() {
+  let ps = {};
+  try {
+    ps = withTenant(PLATFORM_TENANT, () => JSON.parse(JSON.stringify(DB.settings || {})));
+  } catch (e) { ps = {}; }
+  return {
+    aiProvider: ps.aiProvider || process.env.ZX_AI_PROVIDER || '',
+    aiBaseUrl: ps.aiBaseUrl || process.env.ZX_AI_BASE_URL || '',
+    aiModel: ps.aiModel || process.env.ZX_AI_MODEL || '',
+    aiApiKey: ps.aiApiKey || process.env.ZX_AI_API_KEY || '',
+    ttsProvider: ps.ttsProvider || process.env.ZX_TTS_PROVIDER || '',
+    ttsBaseUrl: ps.ttsBaseUrl || process.env.ZX_TTS_BASE_URL || '',
+    ttsApiKey: ps.ttsApiKey || process.env.ZX_TTS_API_KEY || '',
+    ttsModel: ps.ttsModel || process.env.ZX_TTS_MODEL || '',
+    ttsVoice: ps.ttsVoice || process.env.ZX_TTS_VOICE || '',
+    ttsFormat: ps.ttsFormat || process.env.ZX_TTS_FORMAT || 'mp3',
+    voiceCloneTargetModel: ps.voiceCloneTargetModel || process.env.ZX_VOICE_CLONE_TARGET_MODEL || tts.DEFAULT_ALIYUN_MODEL,
+  };
+}
+
+/** 解析实际生效的 TTS/克隆配置：租户自配优先，否则自动回落平台托管密钥池（永不向租户前端泄露平台原密钥） */
+function resolveTenantTtsSettings(rawSettings, opts) {
+  const s = Object.assign({}, rawSettings || {});
+  if (tts.configured(s)) {
+    return Object.assign({}, s, { _ttsSourceMode: 'tenant' });
+  }
+  const allowPool = s.allowPlatformKeyPool !== false && !(opts && opts.noFallback);
+  if (!allowPool) return Object.assign({}, s, { _ttsSourceMode: 'none' });
+  const ps = getPlatformHostedSettings();
+  if (tts.configured(ps)) {
+    return Object.assign({}, s, {
+      ttsProvider: ps.ttsProvider,
+      ttsBaseUrl: ps.ttsBaseUrl,
+      ttsApiKey: ps.ttsApiKey,
+      ttsModel: ps.ttsModel,
+      ttsVoice: s.ttsVoice || ps.ttsVoice,
+      ttsFormat: s.ttsFormat || ps.ttsFormat || 'mp3',
+      voiceCloneTargetModel: s.voiceCloneTargetModel || ps.voiceCloneTargetModel,
+      _ttsSourceMode: 'platform',
+    });
+  }
+  return Object.assign({}, s, { _ttsSourceMode: 'none' });
+}
+
 /**
- * 真实 TTS：音频落在 data/tts-cache，播放器通过 /api/live/audio/<file> 拉取。
+ * 真实 TTS：音频落在 data/tts-cache，播放器通过 /api/live/audio/<file>?sig=... 拉取。
  * 没配 key 时返回 null → hub 降级成 text-only（浏览器本地语音朗读），播控不中断。
- *
- * 双通道（平台统一充）：
- *   1. 商家自配服务商 → 走商家自己的账户合成，不扣任何账（source: 'tenant'）；
- *   2. 商家未配、平台配了 → 走平台账户合成，按文本字数扣「合成字数」账（source: 'platform'）；
- *      缓存命中的复播不扣费（没调厂商）；字数不足时不合成，降级本地朗读，播控不中断。
  */
+function splitForTtsChunks(text, maxLen) {
+  const limit = Math.max(200, Number(maxLen) || 1400);
+  const raw = String(text || '').replace(/\r/g, '').trim();
+  if (!raw) return [];
+  if (raw.length <= limit) return [raw];
+  const out = [];
+  let buf = '';
+  const pieces = raw.split(/(?<=[。！？.!?\n])/);
+  for (const part of pieces) {
+    if (!part) continue;
+    if ((buf + part).length <= limit) {
+      buf += part;
+    } else {
+      if (buf.trim()) out.push(buf.trim());
+      if (part.length <= limit) {
+        buf = part;
+      } else {
+        for (let i = 0; i < part.length; i += limit) {
+          out.push(part.slice(i, i + limit));
+        }
+        buf = '';
+      }
+    }
+  }
+  if (buf.trim()) out.push(buf.trim());
+  return out;
+}
+
+function mergeAudioChunksToFile(files, ext) {
+  const list = (files || []).filter(Boolean);
+  if (!list.length) return null;
+  const fpaths = list.map((f) => path.join(TTS_CACHE_DIR, path.basename(String(f)))).filter((fp) => fs.existsSync(fp));
+  if (!fpaths.length) return null;
+  if (fpaths.length === 1) return path.basename(fpaths[0]);
+  const cleanExt = String(ext || 'mp3').replace(/^\./, '').toLowerCase() || 'mp3';
+  const bufs = fpaths.map((fp) => fs.readFileSync(fp));
+  let merged;
+  if (cleanExt === 'wav') {
+    const first = bufs[0];
+    if (first.length > 44 && first.slice(0, 4).toString('ascii') === 'RIFF') {
+      const header = Buffer.from(first.slice(0, 44));
+      const dataParts = bufs.map((b) => (b.length > 44 && b.slice(0, 4).toString('ascii') === 'RIFF') ? b.slice(44) : b);
+      const dataBuf = Buffer.concat(dataParts);
+      header.writeUInt32LE(36 + dataBuf.length, 4);
+      header.writeUInt32LE(dataBuf.length, 40);
+      merged = Buffer.concat([header, dataBuf]);
+    } else {
+      merged = Buffer.concat(bufs);
+    }
+  } else {
+    merged = Buffer.concat(bufs);
+  }
+  const hash = crypto.createHash('sha1').update(merged).digest('hex').slice(0, 20);
+  const outName = 'synth-' + hash + '.' + cleanExt;
+  fs.mkdirSync(TTS_CACHE_DIR, { recursive: true });
+  fs.writeFileSync(path.join(TTS_CACHE_DIR, outName), merged);
+  return outName;
+}
+
 async function synthesizeFor(text, opts) {
   const o = opts || {};
   const tid = o.tenantId || PLATFORM_TENANT;
-  // hub 的定时器不在请求上下文里，扣费/查音色必须显式切到播报租户的库，
-  // 否则 balanceOf/charge 会读错租户（或无上下文直接失败）
-  const cur = store.context();
-  const who = cur && cur.dataTenant === tid ? { userId: cur.userId, username: cur.username, role: cur.role } : undefined;
-  return withTenant(tid, () => synthesizeForInner(text, o, tid), who);
-}
-
-async function synthesizeForInner(text, o, tid) {
   let settings = {};
-  try { settings = tenantSettings(tid); } catch (e) { return null; }
-  let source = 'tenant';
-  if (!tts.configured(settings)) {
-    if (tid === PLATFORM_TENANT) return null;
-    try { settings = tenantSettings(PLATFORM_TENANT); } catch (e) { return null; }
-    if (!tts.configured(settings)) return null;
-    source = 'platform';
-  }
+  let voice = o.voice;
+  try {
+    withTenant(tid, () => {
+      settings = resolveTenantTtsSettings(DB.settings || {});
+      /**
+       * 音色解析：任务里存的是 voiceClones 的本地 id，
+       * 真正拿去合成的必须是服务商返回的 providerVoiceId（如 cosyvoice-v3.5-flash-zxab12-xxxx）。
+       * 找不到（内置音色 / 演示模式）就回落到传进来的原值。
+       */
+      if (voice) {
+        const vc = (DB.voiceClones || []).find((x) => x.id === voice || x.providerVoiceId === voice);
+        if (vc && vc.providerVoiceId) voice = vc.providerVoiceId;
+        else if (vc && vc.mode === 'demo') voice = vc.id; // 演示音色：交给服务商默认音色兜底
+      }
+    });
+  } catch (e) { return null; }
+  if (!tts.configured(settings)) return null;
   const ext = String(settings.ttsFormat || 'mp3').replace(/^\./, '') || 'mp3';
 
-  /**
-   * 音色解析：任务里存的是 voiceClones 的本地 id，
-   * 真正拿去合成的必须是服务商返回的 providerVoiceId（如 cosyvoice-v2-zxab12-xxxx）。
-   * 找不到（内置音色 / 演示模式）就回落到传进来的原值。
-   */
-  let voice = o.voice;
-  let tenantClonedVoice = false;
-  if (voice) {
-    const vc = (DB.voiceClones || []).find((x) => x.id === voice || x.providerVoiceId === voice);
-    if (vc && vc.providerVoiceId) { voice = vc.providerVoiceId; tenantClonedVoice = vc.mode === 'real'; }
-    else if (vc && vc.mode === 'demo') voice = vc.id; // 演示音色：交给服务商默认音色兜底
-  }
-  // 平台通道下，商家在自有账户克隆的音色在平台账户不存在 → 回落平台默认音色，避免合成必失败
-  if (source === 'platform' && tenantClonedVoice) voice = settings.ttsVoice || '';
-
-  const call = (extra) => tts.synthesize(Object.assign({
-    text, voice, speed: o.speed, format: ext, config: settings,
-    noCache: !!o.noCache,
-    dataDir: DATA_DIR, // 与 /api/live/audio 的 TTS_CACHE_DIR 同源；不传会按 cwd 写，换目录启动就 404
-  }, extra || {}));
-  const wrap = (r) => ({
-    ok: true, url: '/api/live/audio/' + encodeURIComponent(path.basename(String(r.file))),
-    provider: r.provider || '', file: path.basename(String(r.file)),
-    durationMs: Number(r.durationMs) || 0, durationReal: !!r.durationReal, bytes: Number(r.bytes) || 0,
-    source, cached: !!r.cached,
+  const r = await tts.synthesize({
+    text,
+    voice,
+    speed: o.speed,
+    format: ext,
+    language: o.language || '中文',
+    dialect: o.dialect || '普通话',
+    polyphoneRules: o.polyphoneRules || '',
+    dataDir: DATA_DIR,
+    config: settings,
   });
+  if (!r.ok || !r.file) return null;
 
-  if (source === 'platform') {
-    const chars = String(text == null ? '' : text).trim().length;
-    if (!o.noCache) {
-      const hit = await call({ cacheOnly: true });
-      if (hit.ok && hit.file) return wrap(hit); // 复播命中缓存：没调厂商，不扣字数
-    }
-    if (chars > 0 && balanceOf('合成字数') < chars) return null; // 字数不足：不合成，降级本地朗读
-    const r = await call();
-    if (!r.ok || !r.file) return null;
-    if (!r.cached && chars > 0) {
-      try { charge('合成字数', chars, '平台语音合成'); saveDB(); }
-      catch (e) { audit('平台语音合成', '字数扣费失败', chars + ' 字已合成未扣：' + e.message); }
-    }
-    return wrap(r);
+  const fname = path.basename(String(r.file));
+  // 真实生成（非缓存命中）时：记录合成字数流水并温和扣减「合成字数」（不因余额为 0 阻断正在播的场次）
+  if (!o.skipLedger && !r.cached && r.billableChars > 0) {
+    try {
+      withTenant(tid, () => {
+        if (!Array.isArray(DB.syntheticLedgers)) DB.syntheticLedgers = [];
+        DB.syntheticLedgers.unshift({
+          id: uid(),
+          title: '云端 TTS 实时合成（' + (r.provider || '') + '）',
+          script: String(text || '').slice(0, 80),
+          chars: r.billableChars,
+          duration: Math.max(1, Math.round((r.durationMs || 1000) / 1000)) + 's',
+          status: '已合成',
+          createdAt: now(),
+        });
+        if (DB.syntheticLedgers.length > 1000) DB.syntheticLedgers.length = 1000;
+        const curChars = balanceOf('合成字数');
+        if (curChars > 0) {
+          const deduct = Math.min(curChars, r.billableChars);
+          DB.ledgers.unshift({
+            id: uid(), type: '合成字数', direction: '支出', amount: deduct,
+            reason: 'TTS 实时合成（' + (r.provider || '') + ' · 计费 ' + r.billableChars + ' 字符）',
+            createdAt: now(),
+          });
+        }
+        saveDB();
+      });
+    } catch (e) { /* 账务记账失败不影响出声 */ }
   }
 
-  const r = await call();
-  if (!r.ok || !r.file) return null;
-  return wrap(r);
+  return {
+    ok: true,
+    url: '/api/live/audio/' + encodeURIComponent(fname) + '?sig=' + sampleSig(fname),
+    provider: r.provider || '',
+    file: fname,
+    cached: !!r.cached,
+    billableChars: Number(r.billableChars) || 0,
+    savedChars: Number(r.savedChars) || 0,
+  };
 }
 
 const liveHub = hubLib.createHub({
@@ -572,148 +696,176 @@ const liveHub = hubLib.createHub({
     } catch (e) { console.error('[live-ws] 落播报流水失败：' + e.message); }
   },
   synthesize: synthesizeFor,
-  replyFor: (bullet, session) => {
+  rewriteText: async (item, session, ctx) => {
+    try {
+      const t = session.task || {};
+      return await withTenant(session.tenantId || PLATFORM_TENANT, async () => {
+        const curTask = (DB.liveTasks || []).find((x) => x.id === session.taskId) || t;
+        const prod = liveSchedule.resolveActiveProduct({
+          task: curTask,
+          item,
+          segIndex: session.plan && session.plan.cursor ? session.plan.cursor.script : 0,
+          products: DB.products || [],
+        });
+        return await liveAi.rewriteLiveLine({
+          text: item.text || '',
+          mode: ctx.mode || 'off',
+          product: prod,
+          customerPrompt: curTask.customerPrompt || '',
+          language: ctx.language || curTask.language || '中文',
+          dialect: ctx.dialect || curTask.dialect || '普通话',
+          seed: String(session.seq || 0) + '|' + String(item.id || ''),
+          ai,
+        });
+      });
+    } catch (e) { return { text: String(item.text || ''), source: 'error' }; }
+  },
+  translateText: async (text, session) => {
+    try {
+      const lang = (session && session.cfg && session.cfg.language) || '中文';
+      if (!liveAi.isForeignLanguage(lang)) return { text, translated: false };
+      return await withTenant(session.tenantId || PLATFORM_TENANT, async () => {
+        return await liveAi.translateForLive({ text, targetLanguage: lang, ai });
+      });
+    } catch (e) { return { text, translated: false }; }
+  },
+  replyFor: async (bullet, session) => {
     try {
       const t = session.task || {};
       const question = String(bullet.content || '');
+      const nickname = String(bullet.nickname || '观众');
+      const language = (session.cfg && session.cfg.language) || t.language || '中文';
 
-      /**
-       * P2 素材驱动应答：先把商品参数命中到问题里，
-       * 命中就直接用素材作答（「依据素材作答，不虚构信息」），
-       * 命中不到再退回关键词规则 / 通用话术。
-       */
-      const grounded = groundReplyFromProducts(question, t.productId);
-      if (grounded) return grounded.slice(0, 200);
-
-      const r = live.suggestReply({
-        question, nickname: String(bullet.nickname || ''),
-        kind: 'reply', platform: t.platform || '抖音', scope: 'local', nowMs: Date.now(),
-      });
-      return r && r.reply ? String(r.reply).slice(0, 160) : '';
-    } catch (e) { return ''; }
-  },
-  /**
-   * 播报模式差异化（此前 free/semi/humanized 与 off 走同一路径，模式只是名字）：
-   * - semi 半自由：参考话术逐句加过渡语改写（本地确定性改写）
-   * - humanized 全拟人：加语气词与停顿
-   * - free 全自由：按商品素材现生成口播段轮播（无商品时退回中段重排改写）
-   * off 关闭模式不调用（原样朗读）。
-   */
-  transformText: (mode, text, session) => {
-    const played = (session && session.stats && session.stats.played) || 0;
-    const seed = (session && session.taskId || '') + ':' + played;
-    if (mode === 'semi') {
-      const paras = live.segmentSemantic(text).map((t) => ({ text: t }));
-      if (paras.length > 1) return live.rewrite(paras, 'sentence', seed).map((p) => p.text).join('');
-      // 单句段落：第一遍原样，循环重播时轮换加过渡语，避免逐字复读
-      return played > 0 ? live.pick(seed + 'lead', live.LEADS) + '，' + text : text;
-    }
-    if (mode === 'humanized') return live.humanize(text, seed);
-    if (mode === 'free') {
-      try {
-        return withTenant(session.tenantId, () => {
-          const t = session.task || {};
-          const prod = (DB.products || []).find((x) => x.id === t.productId && x.status !== '下架')
-            || (DB.products || []).find((x) => x.status === '在售');
-          if (prod) {
-            const stream = buildProductStream(prod);
-            const idx = ((session.stats && session.stats.played) || 0) % stream.length;
-            return stream[idx].text;
-          }
-          const paras = live.segmentSemantic(text).map((x) => ({ text: x }));
-          return live.rewrite(paras, 'random', seed).map((p) => p.text).join('');
+      return await withTenant(session.tenantId || PLATFORM_TENANT, async () => {
+        const curTask = (DB.liveTasks || []).find((x) => x.id === session.taskId) || t;
+        const prod = liveSchedule.resolveActiveProduct({
+          task: curTask,
+          item: session.current || null,
+          segIndex: session.plan && session.plan.cursor ? session.plan.cursor.script : 0,
+          products: DB.products || [],
         });
-      } catch (e) { return text; }
-    }
-    return text;
-  },
-  /** 余额快照（hub 在变化时推 upsuanli 帧） */
-  balanceFor: (tenantId) => {
-    try {
-      const data = store.loadData(tenantId) || {};
-      const led = Array.isArray(data.ledgers) ? data.ledgers : [];
-      const bal = (type) => led.filter((l) => l.type === type)
-        .reduce((s, l) => s + (l.direction === '收入' ? 1 : -1) * Number(l.amount || 0), 0);
-      return { 算力: bal('算力'), 点数: bal('点数'), 余额: bal('余额'), 直播时长: bal('直播时长') };
-    } catch (e) { return null; }
+        const guards = {
+          blockedQuestionWords: (DB.settings && DB.settings.blockedQuestionWords) || [],
+          blockedReplyWords: (DB.settings && DB.settings.blockedReplyWords) || [],
+          blockedUsers: (DB.settings && DB.settings.blockedUsers) || [],
+          hostNicknames: (DB.settings && DB.settings.hostNicknames) || [],
+        };
+        const r = await liveAi.replyBulletWithAI({
+          question,
+          nickname,
+          kind: bullet.kind || 'reply',
+          product: prod,
+          customerPrompt: curTask.customerPrompt || '',
+          language,
+          guards,
+          dupScope: 'ws|' + (session.tenantId || '') + '|' + (session.taskId || ''),
+          ai,
+          groundFn: (q) => groundReplyFromProducts(q, prod ? prod.id : curTask.productId),
+          localSuggest: (q, nick) => {
+            const loc = live.suggestReply({
+              question: q, nickname: nick,
+              kind: 'reply', platform: t.platform || '抖音', scope: 'local', nowMs: Date.now(),
+            });
+            return loc && loc.reply ? loc.reply : '';
+          },
+        });
+        if (r.blocked) return { blocked: true, reason: r.reason };
+        return {
+          reply: r.reply || '',
+          translated: r.source === 'ai' && liveAi.isForeignLanguage(language),
+          source: r.source,
+        };
+      });
+    } catch (e) { return ''; }
   },
 });
 
-/* ---------------- 抖音真实弹幕采集（私有协议，任务手动开启） ----------------
- * 与小魔推同路数：绑定直播间地址 → 采集真实弹幕 → 喂给 hub 的五类互动语回复链。
- * ⚠️ 私有协议有账号风控/封禁风险，默认关闭；只读不发，不落弹幕原文库（只落播报流水）。
- * 内核二选一（租户设置 bulletKernel）：browser=Chrome CDP 旁观（稳，需服务器有 Chrome）；
- * lightweight=纯代码直连 WSS（需签名服务或 sign.js，见 lib/douyin-bullet.js 头注释）。
- */
-const bulletCollectors = new Map(); // taskId -> { handle, tenantId, kernel, lastOnline, startedAt, status }
+const giftThrottleMap = new Map();
+const barrageHub = barrageCol.createBarrageHub({
+  log: (m) => { if (process.env.BARRAGE_DEBUG === '1') console.log('[barrage] ' + m); },
+  onEvent: async ({ tenantId, taskId, platform, event, session }) => {
+    const tid = tenantId || PLATFORM_TENANT;
+    const roomLabel = (session && session.roomId) ? (`${session.platformName}-${session.roomId}`) : taskId;
+    let chatOut = null;
 
-function bulletEventToHub(taskId, tenantId, ev, entry) {
-  if (!ev || !ev.type) return;
-  if (ev.type === 'roomstats') {
-    entry.lastOnline = ev.onlineStr || String(ev.totalUser || ev.total || '');
-    return;
-  }
-  if (ev.type === 'control') {
-    if (ev.status === 3) stopBulletCollector(taskId); // 直播间已结束
-    return;
-  }
-  let kind = '', content = '';
-  if (ev.type === 'chat') { kind = 'reply'; content = ev.content || ''; }
-  else if (ev.type === 'member') kind = 'welcome';
-  else if (ev.type === 'social') { if (ev.action === 1) kind = 'follow'; }
-  else if (ev.type === 'like') kind = 'thumb';
-  else if (ev.type === 'gift') { kind = 'reply'; content = '送出了「' + (ev.giftName || '礼物') + '」×' + (ev.count || 1); }
-  if (!kind) return;
-  const pseudo = { id: 'douyin-bullet', closed: false, ready: true, meta: { taskId }, send: () => true };
-  withTenant(tenantId, () => {
-    liveHub.onBullet(pseudo, {
-      kind, nickname: ev.nickname || '观众', content,
-      online: entry.lastOnline || '', genMs: 0,
-    }).catch(() => {});
-  });
-}
+    if (event.kind === 'reply') {
+      chatOut = await withTenant(tid, async () => await ingestChat({
+        room: roomLabel,
+        user: event.nickname,
+        content: event.content,
+        direction: '收到',
+        platform,
+      }));
+    }
 
-function startBulletCollector(task, tenantId) {
-  if (!task || task.bulletSource !== 'douyin') return;
-  const webRid = douyinBullet.parseWebRid(task.liveUrl || task.roomId || '');
-  if (!webRid) return;
-  stopBulletCollector(task.id);
-  const settings = tenantSettings(tenantId);
-  const kernel = settings.bulletKernel === 'lightweight' ? 'lightweight' : 'browser';
-  const entry = { tenantId, kernel, lastOnline: '', startedAt: Date.now(), status: 'connecting', handle: null };
-  const onEvent = (ev) => bulletEventToHub(task.id, tenantId, ev, entry);
-  const onStatus = (s) => { entry.status = s.state + (s.error ? ': ' + s.error : ''); };
+    let hubOut = null;
+    if (liveHub.sessions.has(taskId)) {
+      if (event.kind === 'gift') {
+        const lastGift = giftThrottleMap.get(taskId) || 0;
+        if (Date.now() - lastGift >= 5000) {
+          giftThrottleMap.set(taskId, Date.now());
+          const giftText = `感谢 ${event.nickname} 送出的 ${event.giftName}${event.giftCount > 1 ? (' ×' + event.giftCount) : ''}，谢谢老板支持！`;
+          hubOut = await liveHub.pushForced(taskId, { kind: 'gift', text: giftText, source: '礼物感谢' });
+        }
+      } else {
+        const pseudo = { id: 'barrage-' + taskId, closed: false, ready: true, meta: { taskId }, send: () => true };
+        hubOut = await liveHub.onBullet(pseudo, {
+          kind: event.kind,
+          nickname: event.nickname,
+          content: event.content,
+          online: event.online || (session && session.online) || 0,
+          genMs: event.kind === 'reply' ? 2500 : 0,
+        });
+      }
+      const ls = liveHub.getSession(taskId);
+      if (ls) {
+        liveHub.broadcast(ls, protocol.S2C.ROOM_STATS, {
+          online: Math.max(ls.players.size, (session && session.online) || 0),
+          played: ls.stats.played,
+          bullets: (session && session.stats.total) || ls.stats.bullets,
+          replies: ls.stats.replies,
+          errors: ls.stats.errors,
+        }, ls.seq);
+      }
+    }
+    return { chat: chatOut, hub: hubOut };
+  },
+});
+
+function barrageSecret(tenantId) {
+  let base = '';
   try {
-    entry.handle = kernel === 'browser'
-      ? douyinBulletBrowser.startBrowserCollector({ webRid, chromePath: settings.chromePath || '', onEvent, onStatus })
-      : douyinBullet.startCollector({
-        webRid, signServiceUrl: settings.signServiceUrl || '', signJsPath: settings.signJsPath || '',
-        onEvent, onStatus,
-      });
-    bulletCollectors.set(task.id, entry);
-    audit('AI直播', '启动真实弹幕采集', task.name + '（' + kernel + ' 内核，房间 ' + webRid + '）');
-  } catch (e) {
-    entry.status = 'error: ' + e.message;
-    bulletCollectors.set(task.id, entry);
-  }
+    base = withTenant(tenantId || PLATFORM_TENANT, () => (DB && DB.settings && DB.settings.__sigBase) || '');
+  } catch (e) {}
+  return String(base || process.env.OMNI_SECRET_KEY || 'zhixun-barrage-secret');
 }
 
-function stopBulletCollector(taskId) {
-  const entry = bulletCollectors.get(taskId);
-  if (!entry) return;
-  try { if (entry.handle) entry.handle.stop(); } catch (e) {}
-  bulletCollectors.delete(taskId);
+function barrageToken(tenantId, taskId) {
+  const payload = Buffer.from(String(tenantId || '') + '|' + String(taskId || ''), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', barrageSecret(tenantId)).update('barrage|' + payload).digest('hex').slice(0, 24);
+  return payload + '.' + sig;
 }
 
-function bulletCollectorStats() {
-  const out = {};
-  for (const [taskId, e] of bulletCollectors) {
-    out[taskId] = {
-      kernel: e.kernel, status: e.status, lastOnline: e.lastOnline,
-      startedAt: e.startedAt, stats: e.handle ? e.handle.stats : null,
-    };
-  }
-  return out;
+function verifyBarrageToken(tok) {
+  const s = String(tok || '').trim();
+  const dot = s.indexOf('.');
+  if (dot <= 0) return null;
+  const payload = s.slice(0, dot);
+  const sig = s.slice(dot + 1);
+  let tenantId = '';
+  let taskId = '';
+  try {
+    const raw = Buffer.from(payload, 'base64url').toString('utf8');
+    const bar = raw.indexOf('|');
+    if (bar <= 0) return null;
+    tenantId = raw.slice(0, bar);
+    taskId = raw.slice(bar + 1);
+  } catch (e) { return null; }
+  const expected = crypto.createHmac('sha256', barrageSecret(tenantId)).update('barrage|' + payload).digest('hex').slice(0, 24);
+  const ba = Buffer.from(sig, 'utf8');
+  const bb = Buffer.from(expected, 'utf8');
+  if (ba.length !== bb.length || !crypto.timingSafeEqual(ba, bb)) return null;
+  return { tenantId, taskId };
 }
 
 /**
@@ -723,6 +875,7 @@ function bulletCollectorStats() {
  */
 function buildProductStream(prod) {
   const p = prod || {};
+  const pid = p.id || '';
   const points = (Array.isArray(p.sellingPoints) ? p.sellingPoints : [])
     .map((x) => String(x).replace(/^[0-9]+[.、]\s*/, '')).filter(Boolean);
   const p1 = points[0] || '品质有保障';
@@ -735,29 +888,39 @@ function buildProductStream(prod) {
 
   return [
     {
-      key: 'p1', name: '开场暖场', minutes: 2,
+      key: (pid ? pid + '_' : '') + 'p1', productId: pid, name: name + '·开场暖场', minutes: 2,
       text: '欢迎来到直播间，新来的朋友先点个关注，右下角点亮粉丝灯牌，' +
         '今天这场主推' + name + '，' + priceLine + '，先别急着划走，我给你讲清楚值不值。',
     },
     {
-      key: 'p2', name: '卖点讲解', minutes: 3,
+      key: (pid ? pid + '_' : '') + 'p2', productId: pid, name: name + '·卖点讲解', minutes: 3,
       text: name + '一共三个我特别想说的点：第一，' + p1 + '；第二，' + p2 + '；第三，' + p3 +
         '。' + (p.params ? '参数是这样的：' + p.params + '。' : '') +
         '有想了解的地方，公屏上打字，我一个个回。',
     },
     {
-      key: 'p3', name: '疑虑回应', minutes: 3,
+      key: (pid ? pid + '_' : '') + 'p3', productId: pid, name: name + '·疑虑回应', minutes: 3,
       text: '刚有朋友问会不会不合适、能不能退，我说清楚：' +
         (p.stock > 0 ? '现在现货 ' + p.stock + ' ' + (p.unit || '件') + '，拍了当天就能发。' : '目前排单发货。') +
         (p.notes ? p.notes + '。' : '') +
         '收到货有问题直接找客服，我们做的是长期生意，不会为了这一单砸招牌。',
     },
     {
-      key: 'p4', name: '循环卖点', minutes: 2, loop: true,
+      key: (pid ? pid + '_' : '') + 'p4', productId: pid, name: name + '·循环卖点', minutes: 2, loop: true,
       text: '再给大家说一遍，' + name + '，' + priceLine + '，' + p1 + '，' + p2 +
         '。喜欢就点小黄车，不喜欢也可以先关注，我每天这个点都在。',
     },
   ];
+}
+
+function buildQueueStream(prods) {
+  const list = Array.isArray(prods) ? prods.filter(Boolean) : [];
+  if (!list.length) return [];
+  const out = [];
+  for (const prod of list) {
+    out.push(...buildProductStream(prod));
+  }
+  return out;
 }
 
 /**
@@ -813,8 +976,8 @@ function groundReplyFromProducts(question, productId) {
  */
 const voicePoller = process.env.VOICE_POLLER === '0' ? null : startVoiceClonePoller({
   store, DB, saveDB,
-  queryClone: (voiceId, settings) => voiceClone.queryClone(voiceId, settings),
-  realCapable: (settings) => voiceClone.realCapable(settings),
+  queryClone: (voiceId, settings) => voiceClone.queryClone(voiceId, resolveTenantTtsSettings(settings)),
+  realCapable: (settings) => voiceClone.realCapable(resolveTenantTtsSettings(settings)),
   intervalMs: Number(process.env.VOICE_POLL_MS) || 20000,
   maxPolls: Number(process.env.VOICE_POLL_MAX) || 40,
   concurrency: Number(process.env.VOICE_POLL_CONCURRENCY) || 3,
@@ -840,11 +1003,6 @@ const voicePoller = process.env.VOICE_POLLER === '0' ? null : startVoiceClonePol
 const liveTicker = process.env.LIVE_TICKER === '0' ? null : require('./lib/live-ticker').startLiveTicker({
   store, DB, eng, saveDB,
   intervalMs: Number(process.env.LIVE_TICK_MS) || 5000,
-  // 播放器已连 hub 的任务由 hub 推进+落流水，ticker 跳过，避免双写播报流水
-  skipTask: (task) => {
-    const s = liveHub.sessions.get(task.id);
-    return !!(s && s.players && s.players.size > 0);
-  },
   onError: (e, t) => console.error('[live-ticker]', t ? t.name + '：' : '', e.message),
 });
 
@@ -854,19 +1012,40 @@ const ctxOf = (s) => ({
   impersonate: !!s.impersonate, ip: s.ip || ''
 });
 
-/** 把 seed() 的演示结构清空，得到一个「干净的新租户」 */
-function blankTenantData(companyName, adminUser) {
+/** 把 seed() 的演示结构清空，得到一个「干净的新租户」（含试用配额与 OEM 品牌信息） */
+function blankTenantData(companyName, adminUser, brand) {
+  const b = brand || brandLib.defaultBrand();
   const base = seed();
   Object.keys(base).forEach(k => { if (Array.isArray(base[k])) base[k] = []; });
   base.settings.platformName = companyName;
+  base.settings.brandCode = b.code || 'default';
+  if (b.slogan) base.settings.slogan = b.slogan;
   base.users = adminUser ? [adminUser] : [];
-  base.ledgers = [
-    { id: uid(), type: '算力', direction: '收入', amount: 1000, reason: '新租户赠送算力', createdAt: now() },
-    { id: uid(), type: '点数', direction: '收入', amount: 100, reason: '新租户赠送点数', createdAt: now() }
-  ];
+  base.ledgers = brandLib.trialLedgersFor(b, uid, now());
+  const trialHours = Math.max(1, Math.round((b.trial && b.trial.liveHours) || 2));
+  const trialChars = (b.trial && b.trial.ttsChars) || 20000;
+
+  if (companyName !== '平台控制台') {
+    base.voiceClones = [
+      { id: uid(), name: '晓雅（甜美女主播）', role: '主播', gender: '女声', language: '中文', dialect: '普通话', engine: '系统内置', scope: '私密', duration: '系统内置', status: '训练完成', createdAt: now() },
+      { id: uid(), name: '云帆（沉稳男助播）', role: '助播', gender: '男声', language: '中文', dialect: '普通话', engine: '系统内置', scope: '私密', duration: '系统内置', status: '训练完成', createdAt: now() }
+    ];
+    base.liveSeats = [
+      { id: uid(), name: '1号直播机位（试用）', platform: '抖音', accountName: '待绑定直播间', status: '空闲', hours: trialHours, expiry: new Date(Date.now() + ((b.trial && b.trial.days) || 3) * 86400000).toISOString().slice(0, 10), createdAt: now() }
+    ];
+    base.products = [
+      { id: uid(), name: '夏季冰丝防晒衣（示例商品）', price: 79, unit: '件', status: '在售', sellingPoints: ['UPF50+全波段防晒', '凉感透气不闷汗', '支持7天无理由退换'], notes: '点击可修改为您的真实商品', createdAt: now() }
+    ];
+    base.autoReplies = [
+      { id: uid(), type: '关键词', keyword: '多少钱|价格|优惠', reply: '亲，今天直播间专属优惠价，点左下角小黄车看规格和立减券哦~', enabled: '启用', matchType: '包含', priority: 10, minIntervalSeconds: 12, createdAt: now() },
+      { id: uid(), type: '关键词', keyword: '怎么拍|链接|在哪买', reply: '点屏幕下方购物车 1 号链接就能直接拍，现在下单优先安排发货~', enabled: '启用', matchType: '包含', priority: 8, minIntervalSeconds: 12, createdAt: now() },
+      { id: uid(), type: '关键词', keyword: '发货|快递|几天到', reply: '今天拍下的订单 48 小时内按顺序发出，支持七天无理由退换~', enabled: '启用', matchType: '包含', priority: 6, minIntervalSeconds: 15, createdAt: now() }
+    ];
+  }
+
   base.notices = [{
     id: uid(), title: '欢迎使用 ' + companyName,
-    content: '账号已开通。建议先到「系统管理 → 企业与品牌」完善信息，再到「企业画像库」录入你的业务，AI 生成会以此为参考。',
+    content: '账号已开通！已赠送 ' + trialHours + ' 小时直播时长 + ' + trialChars + ' 合成字数，并预置 2 组主播音色、1 个试用直播位和示例商品。直接点击首页「三步极速开播向导」，30 秒即可开启第一场直播。',
     read: false, createdAt: now()
   }];
   return base;
@@ -979,6 +1158,13 @@ function taskView(task) {
   const st = eng.computeState(task, t);
   const v = eng.voicePlan(task, t);
   const nextTell = eng.nextTellTimeAt(task.tellTime, t);
+  const curSeg = (task.stream || [])[st.cursor] || null;
+  const activeProd = liveSchedule.resolveActiveProduct({
+    task,
+    item: curSeg,
+    segIndex: st.cursor,
+    products: DB.products || [],
+  });
   return {
     id: task.id,
     status: task.status,
@@ -991,9 +1177,222 @@ function taskView(task) {
     totalSec: Math.round(st.timeline.totalMs / 1000),
     segments: st.timeline.items.map((i) => ({ index: i.index, name: i.name, loop: i.loop, durSec: Math.round(i.durMs / 1000), chars: i.chars })),
     voice: v,
+    activeProductId: activeProd ? activeProd.id : (task.activeProductId || task.productId || ''),
+    activeProductName: activeProd ? activeProd.name : '',
+    activeSlotId: task.activeSlotId || '',
+    productQueue: Array.isArray(task.productQueue) ? task.productQueue : [],
+    timeSlots: Array.isArray(task.timeSlots) ? task.timeSlots : [],
+    schedule: task.schedule || {},
+    schedule: task.schedule || {},
     nextTellAt: nextTell ? new Date(nextTell).toISOString() : '',
     nextTellText: nextTell ? eng.renderTellTime(task.tellTime, nextTell, { online: task.online || 0 }) : '已关闭报时',
   };
+}
+
+function applyTaskTimeSlot(t, nowMs) {
+  if (!t || !Array.isArray(t.timeSlots) || !t.timeSlots.length) return { changed: false };
+  const slot = liveSchedule.pickTimeSlot(t.timeSlots, nowMs);
+  if (!slot) return { changed: false };
+  const sid = slot.id || (String(slot.startHM || slot.start || '') + '-' + String(slot.endHM || slot.end || ''));
+  if (sid === t.activeSlotId) return { changed: false, slot };
+  t.activeSlotId = sid;
+  let updatedStream = false;
+  if (slot.scriptId) {
+    const sc = (DB.scripts || []).find((x) => x.id === slot.scriptId);
+    if (sc && sc.content) {
+      t.scriptId = sc.id;
+      t.stream = eng.splitScript(sc.content);
+      updatedStream = true;
+    }
+  }
+  if (slot.productId) {
+    const prod = (DB.products || []).find((x) => x.id === slot.productId && x.status !== '下架');
+    if (prod) {
+      t.productId = prod.id;
+      t.activeProductId = prod.id;
+      if (!updatedStream) {
+        t.stream = buildProductStream(prod);
+        updatedStream = true;
+      }
+    }
+  }
+  if (slot.anchorVoice) {
+    if (!t.voice) t.voice = { anchor: '', partners: [], rotateMinutes: 15 };
+    t.voice.anchor = slot.anchorVoice;
+  }
+  hydrateTaskPools(t);
+  t.updatedAt = now();
+  if (liveHub && typeof liveHub.reloadTask === 'function') {
+    liveHub.reloadTask(t.id, t, '分时段策略切换：' + (slot.name || sid));
+  }
+  pushPlayLog(t, { type: '时段', name: slot.name || sid, text: '自动切入时段「' + (slot.name || sid) + '」' });
+  return { changed: true, slot, updatedStream };
+}
+
+function switchTaskProductInternal(t, productId, opts) {
+  const o = opts || {};
+  const nextRes = liveSchedule.nextProductInQueue(t, DB.products || [], productId || '');
+  const prod = nextRes ? nextRes.product : null;
+  if (!prod) throw new Error('目标商品不存在或已下架');
+  t.productId = prod.id;
+  t.activeProductId = prod.id;
+  if (!Array.isArray(t.productQueue)) t.productQueue = [];
+  if (!t.productQueue.includes(prod.id)) t.productQueue.push(prod.id);
+  const segStream = buildProductStream(prod);
+  if (o.rebuildStream !== false) {
+    t.stream = segStream;
+  }
+  t.updatedAt = now();
+  if (liveHub && typeof liveHub.reloadTask === 'function') {
+    liveHub.reloadTask(t.id, t, '切换讲解商品：' + prod.name);
+    if (t.status === eng.STATUS.LIVE && segStream[0]) {
+      liveHub.pushForced(t.id, segStream[0].text, { kind: '商品切换', name: '切品：' + prod.name });
+    }
+  }
+  pushPlayLog(t, { type: '切品', name: prod.name, text: '主推切换为「' + prod.name + '」（' + prod.price + '元）' });
+  logTask('AI直播', '切换商品', t.name + ' → ' + prod.name);
+  saveDB();
+  return { product: prod, stream: t.stream };
+}
+
+function startTaskInternal(t, nowMs, opts) {
+  const ts = Number(nowMs) || Date.now();
+  const hours = balanceOf('直播时长');
+  if (hours <= 0) throw new Error('直播时长余额为 0，请先购买套餐或兑换卡密再开播');
+  if (t.status === eng.STATUS.LIVE) return { item: t, view: taskView(t), msg: '已经在直播中' };
+
+  applyTaskTimeSlot(t, ts);
+  hydrateTaskPools(t);
+  const audioMode = Number((t.audio && t.audio.mode) || 0);
+  const hasPoolAudio = Boolean(
+    (t.audio && Array.isArray(t.audio.hostPool) && t.audio.hostPool.length)
+    || (t.audio && Array.isArray(t.audio.auxPool) && t.audio.auxPool.length)
+    || (t.audio && Array.isArray(t.audio.remixPool) && t.audio.remixPool.length)
+  );
+
+  let autoScript = null;
+  if (!([3, 4, 7].includes(audioMode) && hasPoolAudio)
+      && (!Array.isArray(t.stream) || !t.stream.some((x) => x && String(x.text || '').trim()))) {
+    const queueProds = Array.isArray(t.productQueue) && t.productQueue.length
+      ? t.productQueue.map((pid) => (DB.products || []).find((x) => x.id === pid && x.status !== '下架')).filter(Boolean)
+      : [];
+    if (queueProds.length > 1) {
+      autoScript = buildQueueStream(queueProds);
+      t.stream = autoScript;
+      t.productId = queueProds[0].id;
+      t.activeProductId = queueProds[0].id;
+    } else {
+      const prod = (DB.products || []).find((x) => x.id === (t.activeProductId || t.productId) && x.status !== '下架')
+        || queueProds[0]
+        || (DB.products || []).find((x) => x.status === '在售');
+      if (prod) {
+        autoScript = buildProductStream(prod);
+        t.stream = autoScript;
+        t.productId = prod.id;
+        t.activeProductId = prod.id;
+      }
+    }
+  }
+  const r = eng.start(t, ts);
+  Object.assign(t, r.task);
+  const prefix = (opts && opts.auto) ? '定时自动开播：' : '任务开播：';
+  pushPlayLog(t, { type: '状态', name: '开播', text: prefix + t.name + (autoScript ? '（话术由商品素材自动生成）' : '') });
+  logTask('AI直播', (opts && opts.auto) ? '定时开播' : '开播', t.name);
+  saveDB();
+  return {
+    item: t, view: taskView(t),
+    autoScript: !!autoScript, stream: autoScript || undefined,
+    msg: '已开播，剩余时长 ' + hours.toFixed(1) + ' 小时' + (autoScript ? '；已按商品素材自动生成 ' + autoScript.length + ' 段话术' : ''),
+  };
+}
+
+function stopTaskInternal(t, nowMs, opts) {
+  const ts = Number(nowMs) || Date.now();
+  const usedMs = eng.elapsedMs(t, ts);
+  const startedAt = new Date(Number((t.progress || {}).startedAt) || ts).toISOString();
+  const r = eng.stop(t, ts);
+  Object.assign(t, r.task);
+  const usedMin = Math.round(usedMs / 60000);
+  const usedHours = Math.round((Math.max(1, usedMin) / 60) * 100) / 100;
+  let chargeMsg = '';
+  if (usedMs > 0) {
+    try {
+      charge('直播时长', usedHours, '开播消耗（' + Math.max(1, usedMin) + ' 分钟）');
+      chargeMsg = '本次消耗 ' + usedHours + ' 小时';
+    } catch (e) {
+      chargeMsg = '扣费失败：' + e.message;
+    }
+  }
+  if (!Array.isArray(DB.liveSessions)) DB.liveSessions = [];
+  const sessRec = {
+    id: uid(), taskId: t.id, task: t.name, platform: t.platform || '',
+    startedAt, endedAt: new Date(ts).toISOString(),
+    billedMs: usedMs, minutes: Math.max(1, usedMin), hours: usedHours,
+    status: '已结算', peakSegment: (eng.computeState(t, ts).current || {}).name || '',
+    note: chargeMsg.startsWith('扣费失败') ? chargeMsg : '',
+    createdAt: now(),
+  };
+  const rev = liveSchedule.buildSessionReview({
+    session: sessRec,
+    task: t,
+    playLogs: DB.livePlayLogs || [],
+    chats: DB.liveChats || [],
+    unmatchedBullets: DB.unmatchedBullets || [],
+    products: DB.products || [],
+  });
+  sessRec.summary = rev.metrics;
+  DB.liveSessions.unshift(sessRec);
+  if (DB.liveSessions.length > 2000) DB.liveSessions.length = 2000;
+  const prefix = (opts && opts.auto) ? '定时自动关播，' : '关播，';
+  pushPlayLog(t, { type: '状态', name: '关播', text: prefix + '本场 ' + Math.round(usedMs / 60000) + ' 分钟' });
+  logTask('AI直播', (opts && opts.auto) ? '定时关播' : '关播', t.name + '（' + Math.round(usedMs / 60000) + ' 分钟）');
+  try { liveHub.close(t.id); } catch (e) { /* ignore */ }
+  saveDB();
+  return { item: t, session: sessRec, review: rev, view: taskView(t), msg: '已关播，' + (chargeMsg || '本场未产生消耗'), balance: balanceOf('直播时长') };
+}
+
+function runLiveSchedulerTick(nowMs) {
+  const ts = Number(nowMs) || Date.now();
+  let actions = 0;
+  try {
+    store.forEachTenant((tenantId) => {
+      const tenantRec = store.getTenant(tenantId);
+      if (tenantRec && tenantRec.status !== '正常') return;
+      let dirty = false;
+      for (const t of (DB.liveTasks || [])) {
+        if (!t) continue;
+        // 1) 定时开播 / 关播
+        const ev = liveSchedule.evaluateAutoSchedule(t, ts);
+        if (ev.action === 'start') {
+          try {
+            if (!t.schedule) t.schedule = {};
+            if (ev.marker) Object.assign(t.schedule, ev.marker);
+            startTaskInternal(t, ts, { auto: true });
+            dirty = true;
+            actions++;
+          } catch (e) { /* 余额为0或状态冲突跳过 */ }
+        } else if (ev.action === 'stop') {
+          try {
+            if (!t.schedule) t.schedule = {};
+            if (ev.marker) Object.assign(t.schedule, ev.marker);
+            stopTaskInternal(t, ts, { auto: true });
+            dirty = true;
+            actions++;
+          } catch (e) { /* ignore */ }
+        }
+        // 2) 运行中或待开播任务的分时段话术策略切换
+        if (t.status === eng.STATUS.LIVE || t.status === eng.STATUS.PAUSED) {
+          const slotRes = applyTaskTimeSlot(t, ts);
+          if (slotRes.changed) {
+            dirty = true;
+            actions++;
+          }
+        }
+      }
+      if (dirty) saveDB();
+    });
+  } catch (e) { console.error('[live-schedule] tick: ' + e.message); }
+  return actions;
 }
 function completeAcq(task) {
   itemStatusDone(task);
@@ -1007,9 +1406,7 @@ function completeAcq(task) {
 function itemStatusDone(item) { if (item) { item.status = '已完成'; item.finishedAt = now(); } }
 function recoverPending() {
   store.forEachTenant(() => {
-    // 只补偿演示/内置音色：真实复刻的「训练中」必须留给轮询器查服务商状态，
-    // 重启时无条件标「训练完成」会让未就绪的 providerVoiceId 被当成可用音色去合成。
-    (DB.voiceClones || []).forEach(v => { if (v.status === '训练中' && v.mode !== 'real') { v.status = '训练完成'; v.finishedAt = now(); } });
+    (DB.voiceClones || []).forEach(v => { if (v.status === '训练中') { v.status = '训练完成'; v.finishedAt = now(); } });
     (DB.acqTasks || []).forEach(t => { if (t.status === '执行中') completeAcq(t); });
     (DB.videoGenTasks || []).forEach(v => { if (v.status === '合成中') { v.status = '已完成'; v.finishedAt = now(); } });
     (DB.identity || []).forEach(v => { if (v.status === '审核中') v.status = '已认证'; });
@@ -1024,12 +1421,103 @@ function json(res, code, obj) {
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type,Authorization', 'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS' });
   res.end(JSON.stringify(obj));
 }
-function body(req) {
-  return new Promise((resolve) => {
-    let s = '';
-    req.on('data', (c) => { s += c; if (s.length > 10e6) req.destroy(); });
-    req.on('end', () => { try { resolve(s ? JSON.parse(s) : {}); } catch (e) { resolve({}); } });
+function body(req, maxBytes) {
+  const limit = Number(maxBytes) > 0 ? Number(maxBytes) : 10e6;
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    let tooLarge = false;
+    req.on('data', (c) => {
+      total += c.length;
+      if (total > limit) {
+        tooLarge = true;
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => {
+      if (tooLarge) return reject(Object.assign(new Error('请求体过大（超过 ' + Math.round(limit / 1048576) + 'MB 限制）'), { status: 413 }));
+      const s = Buffer.concat(chunks).toString('utf8');
+      try { resolve(s ? JSON.parse(s) : {}); } catch (e) { resolve({}); }
+    });
+    req.on('error', () => { if (!tooLarge) resolve({}); });
   });
+}
+
+function serveAudioFile(req, res, fp, cacheHeader) {
+  const ext = path.extname(fp).toLowerCase();
+  const mime = MIME[ext] || 'application/octet-stream';
+  let stat;
+  try { stat = fs.statSync(fp); } catch (e) { return json(res, 404, { code: 404, msg: '音频不存在' }); }
+  const total = stat.size;
+  const range = String((req && req.headers && req.headers.range) || '');
+  const m = range.match(/^bytes=(\d*)-(\d*)$/);
+  if (m && total > 0) {
+    let start = m[1] ? Number(m[1]) : 0;
+    let end = m[2] ? Number(m[2]) : total - 1;
+    if (isNaN(start) || isNaN(end) || start > end || start >= total) {
+      res.writeHead(416, { 'Content-Range': 'bytes */' + total });
+      return res.end();
+    }
+    end = Math.min(end, total - 1);
+    res.writeHead(206, {
+      'Content-Type': mime,
+      'Content-Range': 'bytes ' + start + '-' + end + '/' + total,
+      'Accept-Ranges': 'bytes',
+      'Content-Length': end - start + 1,
+      'Cache-Control': cacheHeader || 'public, max-age=3600',
+    });
+    return fs.createReadStream(fp, { start, end }).pipe(res);
+  }
+  const qs = (() => {
+    try { return new URL(String((req && req.url) || '/'), 'http://127.0.0.1').searchParams; } catch (e) { return null; }
+  })();
+  const dlName = (qs && qs.get('download') === '1')
+    ? (path.basename(qs.get('name') || path.basename(fp)) || path.basename(fp))
+    : '';
+  const headers = {
+    'Content-Type': mime,
+    'Accept-Ranges': 'bytes',
+    'Content-Length': total,
+    'Cache-Control': cacheHeader || 'public, max-age=3600',
+  };
+  if (dlName) {
+    headers['Content-Disposition'] = "attachment; filename*=UTF-8''" + encodeURIComponent(dlName);
+  }
+  res.writeHead(200, headers);
+  return fs.createReadStream(fp).pipe(res);
+}
+
+function fragmentUrl(tenantId, poolId, file) {
+  const t = path.basename(String(tenantId || PLATFORM_TENANT));
+  const p = path.basename(String(poolId || ''));
+  const f = path.basename(String(file || ''));
+  const sig = sampleSig('frag|' + t + '|' + p + '|' + f);
+  return '/api/live/fragments/' + encodeURIComponent(t) + '/' + encodeURIComponent(p) + '/' + encodeURIComponent(f) + '?sig=' + sig;
+}
+
+function hydrateTaskPools(task) {
+  if (!task || !task.audio) return;
+  const tid = (store.context() && store.context().dataTenant) || PLATFORM_TENANT;
+  const pools = DB.audioFragments || [];
+  const bindOne = (idKey, arrKey) => {
+    const pid = String(task.audio[idKey] || '').trim();
+    if (!pid) return;
+    const pool = pools.find((x) => x.id === pid);
+    if (!pool || !Array.isArray(pool.slices)) return;
+    task.audio[arrKey] = pool.slices.map((sl) => ({
+      id: sl.id,
+      name: sl.name || sl.file,
+      durSec: Number(sl.durSec) || Math.round(((Number(sl.durMs) || 8000) / 1000) * 10) / 10,
+      durMs: Number(sl.durMs) || Math.round((Number(sl.durSec) || 8) * 1000),
+      text: sl.text || '',
+      url: fragmentUrl(tid, pool.id, sl.file),
+    }));
+  };
+  bindOne('hostPoolId', 'hostPool');
+  bindOne('auxPoolId', 'auxPool');
+  bindOne('remixPoolId', 'remixPool');
 }
 
 // ---------- 抖音开放平台 OAuth 适配器 ----------
@@ -1186,6 +1674,21 @@ async function ingestChat(p = {}) {
   DB.liveChats.unshift(item);
   if (direction !== '收到') { saveDB(); return { item }; }
 
+  // 0) 四维屏蔽前置检测（主播自发回避 / 屏蔽用户 / 问题关键词屏蔽）
+  const cfg0 = DB.settings || {};
+  const guards = {
+    blockedQuestionWords: cfg0.blockedQuestionWords || [],
+    blockedReplyWords: cfg0.blockedReplyWords || [],
+    blockedUsers: cfg0.blockedUsers || [],
+    hostNicknames: cfg0.hostNicknames || [],
+  };
+  const guardRes = live.checkBarrageGuard({ nickname: user, content, guards });
+  if (!guardRes.pass) {
+    item.filtered = { pass: false, layer: guardRes.layer, reason: guardRes.reason };
+    saveDB();
+    return { item, filtered: { layer: guardRes.layer, label: live.layerLabel(guardRes.layer), reason: guardRes.reason } };
+  }
+
   // 1) 七层过滤。这里不传 keywords：关键词改由规则引擎判定，便于回报命中了哪条、是否冷却中
   const f = live.filterText(content, {
     dupScope: 'chat|' + tenant + '|' + room + '|' + user,
@@ -1254,9 +1757,37 @@ async function ingestChat(p = {}) {
   if (!reply) {
     if (kw.gated.length) {
       item.filtered.note = '规则「' + kw.gated[0].keyword + '」冷却中，还需 ' + Math.ceil(kw.gated[0].waitMs / 1000) + ' 秒';
+    } else if (content.trim().length >= 2) {
+      // 未命中任何规则的观众真实问题，自动沉淀到「公屏未收录词库」供商户一键加入自动回复
+      if (!Array.isArray(DB.unmatchedBullets)) DB.unmatchedBullets = [];
+      const norm = live.normalizeText(content);
+      if (norm && norm.length >= 2) {
+        const hit = DB.unmatchedBullets.find((x) => x.norm === norm);
+        if (hit) {
+          hit.hits = (Number(hit.hits) || 1) + 1;
+          hit.lastUser = user;
+          hit.lastRoom = room;
+          hit.lastSeenAt = now();
+        } else {
+          DB.unmatchedBullets.unshift({
+            id: uid(), text: content.trim().slice(0, 120), norm,
+            hits: 1, lastUser: user, lastRoom: room, adopted: false,
+            createdAt: now(), lastSeenAt: now(),
+          });
+          if (DB.unmatchedBullets.length > 100) DB.unmatchedBullets.length = 100;
+        }
+      }
     }
     saveDB();
     return Object.assign(out, { filtered: null, reply: '' });
+  }
+
+  // 出站回复词屏蔽检查
+  const rg = live.checkReplyGuard({ reply, guards });
+  if (!rg.pass) {
+    item.filtered.note = rg.reason;
+    saveDB();
+    return Object.assign(out, { filtered: { layer: 'blockedReply', label: '回复词屏蔽', reason: rg.reason }, reply: '' });
   }
 
   // 平台没有公屏文字位：只给语音播报稿，不写「自动回复」记录
@@ -1320,16 +1851,15 @@ async function handleAction(action, p, req) {
       DB.scripts.unshift(item); saveDB();
       return { content: r.content, source: r.source, item, risk: audit, notice: live.riskReport(audit) };
     }
-    /* ---- 借鉴「智讯语音」的直播话术与合规能力（本地可用，不耗算力）---- */
+    /* ---- 借鉴「智讯语音」与「小魔推」的深度直播话术引擎（支持行业模板+大模型双模）---- */
     case 'generateScriptPro': {
       const sceneMap = { '带货直播': 'goods', '团购直播': 'groupbuy', '普通直播': 'normal', '私域引流': 'private_ai' };
-      const platMap = { '抖音': 'douyin', '视频号': 'shipinhao', '快手': 'kuaishou', '小红书': 'xiaohongshu' };
+      const platMap = { '抖音': 'douyin', '视频号': 'shipinhao', '快手': 'kuaishou', '小红书': 'xiaohongshu', '美团': 'meituan' };
       /**
        * 商品素材库优先：传 productId 时，卖点 / 价格 / 参数全部取自 products，
        * 对应小魔推的「依据商品信息自动生成讲解内容」。
        */
       const prod = p.productId ? (DB.products || []).find((x) => x.id === p.productId) : null;
-      // 卖点去掉序号后用中文顿号串联，避免生成稿里出现「1. 2. 3.」这种机器感
       const prodSelling = prod
         ? (prod.sellingPoints || [])
             .map((x) => String(x).replace(/^[0-9]+[.、)]\s*/, '').trim())
@@ -1341,32 +1871,143 @@ async function handleAction(action, p, req) {
         scene: sceneMap[p.scene] || 'goods',
         platform: platMap[p.platform] || 'douyin',
         product: (prod && prod.name) || p.product || '',
-        // 末尾不留句号：模板会把卖点嵌进句子中间，留句号会出现「。，」这种双标点
         selling: [prodSelling ? '核心卖点：' + prodSelling : '', prodParams ? prodParams.replace(/[。；;]+$/, '') : '',
           prod && prod.notes ? '话术注意：' + String(prod.notes).replace(/[。；;]+$/, '') : '', p.selling || '']
           .filter(Boolean).join('。'),
         price: prod ? (Number(prod.price) + '元' + (prod.unit ? '/' + prod.unit : '')) : (p.price || ''),
-        group: p.group || '粉丝群', industry: p.industry || '',
-        seed: (p.product || '') + '|' + (p.selling || '')
+        group: p.group || '粉丝群',
+        industry: p.industry || (prod && prod.category) || '',
+        style: p.style || '',
+        customerPrompt: p.customerPrompt || '',
+        useAi: p.useAi !== false && p.useAi !== 'false',
+        seed: (p.product || '') + '|' + (p.selling || '') + '|' + (p.industry || '')
       };
       const count = Math.max(1, Math.min(Number(p.count) || 3, 5));
-      const list = live.variants(brief, count);
+      const gen = await liveAi.generateStructuredScriptWithAI({ brief, product: prod, count, ai });
+      const list = gen.versions || [];
       const risks = list.map(v => live.auditText(v.paras.map(x => x.text).join('\n')));
-      const worst = risks.slice(1).reduce((a, b) => (b.hardCount > a.hardCount ? b : a), risks[0]);
-      const modeName = { whole: '整篇', sentence: '逐句过渡', random: '中段重排' };
+      const worst = risks.slice(1).reduce((a, b) => (b.hardCount > a.hardCount ? b : a), risks[0] || { level: 'ok' });
+      const modeName = { ai: '大模型直出', whole: '整篇深度', sentence: '逐句过渡', random: '中段重排' };
       const content = list.map(v =>
-        '【版本 ' + v.version + '｜' + (modeName[v.mode] || v.mode) + '｜' + v.chars + ' 字】\n' + live.scriptToText(v.paras)
+        '【版本 ' + v.version + '｜' + (v.styleLabel ? v.styleLabel + '·' : '') + (modeName[v.mode] || v.mode) + '｜' + v.chars + ' 字】\n' + live.scriptToText(v.paras)
       ).join('\n\n──────────\n\n');
       const item = {
-        id: uid(), scene: p.scene || '带货直播', product: p.product || '', type: '结构化话术',
-        content, source: 'local', versions: list.length, riskLevel: worst.level, createdAt: now()
+        id: uid(), scene: p.scene || '带货直播', product: brief.product || '', industry: brief.industry || '通用电商',
+        type: '结构化话术', content, source: gen.source || 'local', versions: list.length, riskLevel: worst.level, createdAt: now()
       };
       DB.scripts.unshift(item); saveDB();
+      const sourceNote = gen.source === 'ai'
+        ? '✨ 本次已使用您配置的「云端大模型」深度生成 ' + (gen.aiCount || list.length) + ' 版主播逐字稿（已自动过滤敏感词）'
+        : '📚 本次由「' + (brief.industry || '通用电商') + '行业深度模板引擎」生成（在 系统设置 配置大模型 Key 后可开启 AI 专属直出）';
       return {
-        content, versions: list, risk: risks, item,
-        notice: risks.map((r, i) => '版本 ' + (i + 1) + '：' + r.summary).join('\n') +
-          '\n\n分段结构可直接当提词器用；点「话术合规自检」可再查一遍红线表述。'
+        content, versions: list, risk: risks, item, source: gen.source || 'local',
+        notice: sourceNote + '\n\n' + risks.map((r, i) => '版本 ' + (i + 1) + '：' + r.summary).join('\n') +
+          '\n\n分段结构可直接用于提词器、逐段试听或导出开播。'
       };
+    }
+    case 'scriptAssets': {
+      return {
+        industries: live.listIndustries(),
+        styles: live.listStyles(),
+        snippets: live.listSnippetBank(),
+        platforms: Object.keys(live.PLATFORMS).map((k) => ({ key: k, label: live.PLATFORMS[k].label, style: live.PLATFORMS[k].style })),
+        scenes: Object.keys(live.SCENES).map((k) => ({ key: k, label: live.SCENES[k].label, hint: live.SCENES[k].hint })),
+        aiConfigured: ai.configured(),
+      };
+    }
+    case 'fixScriptCompliance': {
+      let text = String(p.text || '');
+      let rec = null;
+      if (!text && p.id) {
+        rec = (DB.scripts || []).find((x) => x.id === p.id);
+        text = rec ? rec.content : '';
+      }
+      if (!text.trim()) throw new Error('请先输入或选择要合规改写的话术内容');
+      const fixed = live.autoFixCompliance(text);
+      if (rec && p.save !== false) {
+        rec.content = fixed.text;
+        rec.riskLevel = fixed.afterAudit.level;
+        saveDB();
+      }
+      return {
+        text: fixed.text,
+        fixedCount: fixed.fixedCount,
+        changes: fixed.changes,
+        beforeAudit: fixed.beforeAudit,
+        afterAudit: fixed.afterAudit,
+        saved: !!(rec && p.save !== false),
+        notice: fixed.fixedCount > 0
+          ? '已完成一键洗白，自动替换 ' + fixed.fixedCount + ' 处风险/施压词：' + fixed.changes.map((c) => c.from + '→' + c.to).slice(0, 6).join('、')
+          : '未发现需要自动替换的违禁词（可人工查看提示明细）。',
+      };
+    }
+    case 'generalizeScript': {
+      let text = String(p.text || '').trim();
+      if (!text && p.id) {
+        const rec = (DB.scripts || []).find((x) => x.id === p.id);
+        text = rec ? String(rec.content || '').trim() : '';
+      }
+      if (!text) throw new Error('请提供要进行防重泛化的话术片段');
+      const prod = p.productId ? (DB.products || []).find((x) => x.id === p.productId) : null;
+      const count = Math.max(2, Math.min(5, Number(p.count) || 3));
+      const res = await liveAi.generalizeWithAI({ text, count, product: prod, ai });
+      return {
+        source: res.source || 'local',
+        variants: res.variants || [],
+        pooledText: res.pooledText || '',
+        count: (res.variants || []).length,
+        notice: '已生成 ' + (res.variants || []).length + ' 组同义防重变体（' + (res.source === 'ai' ? '云端大模型' : '本地泛化引擎') + '）。用 ||| 连接存入直播段落后，每轮播报将自动随机抽不同说法，显著降低复读判重风险。',
+      };
+    }
+    case 'getBarrageGuards': {
+      const s = DB.settings || {};
+      return {
+        blockedQuestionWords: Array.isArray(s.blockedQuestionWords) ? s.blockedQuestionWords : [],
+        blockedReplyWords: Array.isArray(s.blockedReplyWords) ? s.blockedReplyWords : [],
+        blockedUsers: Array.isArray(s.blockedUsers) ? s.blockedUsers : [],
+        hostNicknames: Array.isArray(s.hostNicknames) ? s.hostNicknames : [],
+      };
+    }
+    case 'saveBarrageGuards': {
+      const normArr = (v) => Array.isArray(v)
+        ? v.map((x) => String(x || '').trim()).filter(Boolean)
+        : String(v || '').split(/[,，\n;|]+/).map((x) => x.trim()).filter(Boolean);
+      const patch = {
+        blockedQuestionWords: normArr(p.blockedQuestionWords),
+        blockedReplyWords: normArr(p.blockedReplyWords),
+        blockedUsers: normArr(p.blockedUsers),
+        hostNicknames: normArr(p.hostNicknames),
+      };
+      mergeSettings(patch);
+      saveDB();
+      return patch;
+    }
+    case 'unmatchedBullets': {
+      const list = (DB.unmatchedBullets || []).slice().sort((a, b) => (Number(b.hits) || 1) - (Number(a.hits) || 1));
+      return { list: list.slice(0, 60), total: list.length };
+    }
+    case 'adoptUnmatchedBullet': {
+      const id = String(p.id || '');
+      const rec = (DB.unmatchedBullets || []).find((x) => x.id === id);
+      const keyword = String(p.keyword || (rec && rec.text) || '').trim().slice(0, 40);
+      const reply = String(p.reply || '').trim();
+      if (!keyword || !reply) throw new Error('请填写要收录的关键词和对应的自动回复内容');
+      const rule = {
+        id: uid(),
+        type: p.type || '关键词回复',
+        keyword,
+        reply,
+        matchType: p.matchType || '包含',
+        priority: Number(p.priority) || 5,
+        minIntervalSeconds: Number(p.minIntervalSeconds) || 5,
+        enabled: '启用',
+        createdAt: now(),
+      };
+      if (!Array.isArray(DB.autoReplies)) DB.autoReplies = [];
+      DB.autoReplies.unshift(rule);
+      if (rec) rec.adopted = true;
+      saveDB();
+      return { rule, adopted: true };
     }
     case 'auditScriptText': {
       let text = String(p.text || '');
@@ -1506,7 +2147,7 @@ async function handleAction(action, p, req) {
      * - 真实模式下 providerVoiceId 可直接用于 TTS 的 voice 参数
      */
     case 'trainVoice': {
-      const settings = DB.settings || {};
+      const settings = resolveTenantTtsSettings(DB.settings || {});
       const cap = voiceClone.describe(settings);
 
       let sampleFile = '', sampleBytes = 0, sampleUrlPath = '';
@@ -1545,8 +2186,7 @@ async function handleAction(action, p, req) {
       item.requestId = r.requestId || '';
       if (r.ok) {
         item.providerVoiceId = r.voiceId || '';
-        // 演示模式没有真实音色：状态标「演示就绪」与真实「训练完成」区分，避免展示层误判
-        item.status = r.mode === 'demo' ? '演示就绪' : (r.status || '训练中');
+        item.status = r.mode === 'demo' ? '训练完成' : (r.status || '训练中');
         item.statusMessage = r.reason || (r.mode === 'real' ? '已提交云端复刻，通常 1–3 分钟完成' : '');
         if (item.status === '训练完成') item.trainedAt = now();
       } else {
@@ -1568,7 +2208,7 @@ async function handleAction(action, p, req) {
       const item = (DB.voiceClones || []).find((x) => x.id === p.id);
       if (!item) throw new Error('音色不存在');
       if (item.mode === 'real' && item.providerVoiceId) {
-        const q = await voiceClone.queryClone(item.providerVoiceId, DB.settings || {});
+        const q = await voiceClone.queryClone(item.providerVoiceId, resolveTenantTtsSettings(DB.settings || {}));
         if (q && q.status) {
           item.status = q.status;
           if (q.status === '训练完成' && !item.trainedAt) item.trainedAt = now();
@@ -1586,7 +2226,7 @@ async function handleAction(action, p, req) {
       const item = DB.voiceClones[i];
       let remote = { ok: false };
       if (item.mode === 'real' && item.providerVoiceId) {
-        remote = await voiceClone.deleteClone(item.providerVoiceId, DB.settings || {});
+        remote = await voiceClone.deleteClone(item.providerVoiceId, resolveTenantTtsSettings(DB.settings || {}));
       }
       DB.voiceClones.splice(i, 1); saveDB();
       audit('删除音色', item.name, remote.ok ? '远端已删' : '仅本地');
@@ -1601,10 +2241,18 @@ async function handleAction(action, p, req) {
       const text = String(p.text || '欢迎来到直播间，今天给大家带来一款特别好用的东西。').slice(0, 200);
       const voice = item ? (item.providerVoiceId || item.id) : String((DB.settings || {}).ttsVoice || '');
       const cur = store.context() || {};
-      const r = await synthesizeFor(text, { voice, tenantId: cur.dataTenant || cur.tenantId });
+      const r = await synthesizeFor(text, {
+        voice,
+        language: p.language || (item && item.language) || '中文',
+        dialect: p.dialect || (item && item.dialect) || '普通话',
+        polyphoneRules: p.polyphoneRules || '',
+        tenantId: cur.dataTenant || cur.tenantId,
+      });
       return {
         ok: !!r, text, voice,
         url: r ? r.url : '', provider: r ? r.provider : '',
+        cached: r ? !!r.cached : false,
+        billableChars: r ? (Number(r.billableChars) || 0) : 0,
         mode: r ? 'audio' : 'text-only',
         reason: r ? '' : '未生成音频，前端用浏览器朗读兜底',
       };
@@ -1676,11 +2324,12 @@ async function handleAction(action, p, req) {
       saveDB(); return { item: task };
     }
     case 'recharge': {
-      // 管理员限定（见 ADMIN_ONLY_ACTIONS）：无支付网关时这是管理员手工入账通道，普通用户不可自充
-      const amount = Number(p.amount);
-      if (!Number.isFinite(amount) || amount <= 0) throw new Error('充值金额必须大于 0');
-      const type = String(p.type || '算力').trim() || '算力';
-      DB.ledgers.unshift({ id: uid(), type, direction: '收入', amount, reason: p.reason || '账户充值', createdAt: now() });
+      const cx = store.context() || {};
+      const canAdjust = cx.tenantId === PLATFORM_TENANT || cx.impersonate || process.env.ALLOW_DEMO_RECHARGE === '1';
+      if (!canAdjust) throw new Error('自助充值请通过「在线购买套餐」下单或兑换卡密');
+      const amt = Number(p.amount) || 0;
+      if (!amt) throw new Error('充值数量不能为 0');
+      DB.ledgers.unshift({ id: uid(), type: p.type || '算力', direction: amt >= 0 ? '收入' : '支出', amount: Math.abs(amt), reason: p.reason || '平台调账', createdAt: now() });
       saveDB(); return { ok: true };
     }
     case 'readAllNotices': { DB.notices.forEach(n => n.read = true); saveDB(); return { ok: true }; }
@@ -1692,14 +2341,7 @@ async function handleAction(action, p, req) {
       DB.users = keepUsers;
       saveDB(); return { ok: true };
     }
-    case 'exportAll': {
-      // 管理员限定（见 ADMIN_ONLY_ACTIONS）；导出前脱敏：不带密码哈希与密钥明文（与 bootstrap 同口径）
-      const safe = JSON.parse(JSON.stringify(DB));
-      safe.settings = maskSettings(safe.settings);
-      (safe.socialAccounts || []).forEach(a => { if (a.accessToken) a.accessToken = '******'; if (a.refreshToken) a.refreshToken = '******'; });
-      (safe.users || []).forEach(x => { delete x.password; });
-      return { data: safe };
-    }
+    case 'exportAll': { return { data: JSON.parse(JSON.stringify(DB)) }; }
     case 'importAll': {
       if (!p.data || typeof p.data !== 'object') throw new Error('数据格式错误');
       const keepUsers = DB.users;
@@ -1929,6 +2571,14 @@ async function handleAction(action, p, req) {
         DB.liveTasks.unshift(task);
       }
       let tl = eng.buildTimeline(task.stream || []);
+      hydrateTaskPools(task);
+
+      const audioMode = Number((task.audio && task.audio.mode) || 0);
+      const hasPoolAudio = Boolean(
+        (task.audio && Array.isArray(task.audio.hostPool) && task.audio.hostPool.length)
+        || (task.audio && Array.isArray(task.audio.auxPool) && task.audio.auxPool.length)
+        || (task.audio && Array.isArray(task.audio.remixPool) && task.audio.remixPool.length)
+      );
 
       /**
        * P2：没填话术但有商品素材时，保存阶段就按素材补一份 4 段话术。
@@ -1936,16 +2586,35 @@ async function handleAction(action, p, req) {
        */
       let generatedFromProduct = false;
       if (!tl.items.length) {
-        const prod = (DB.products || []).find((x) => x.id === task.productId && x.status !== '下架')
-          || (DB.products || []).find((x) => x.status === '在售');
-        if (prod) {
-          task.stream = buildProductStream(prod);
-          task.productId = prod.id;
+        const qList = Array.isArray(task.productQueue) && task.productQueue.length
+          ? task.productQueue.map((pid) => (DB.products || []).find((x) => x.id === pid && x.status !== '下架')).filter(Boolean)
+          : [];
+        if (qList.length > 1) {
+          task.stream = buildQueueStream(qList);
+          task.productId = task.productId || qList[0].id;
+          task.activeProductId = task.activeProductId || task.productId;
           generatedFromProduct = true;
           tl = eng.buildTimeline(task.stream);
+        } else {
+          const prod = (DB.products || []).find((x) => x.id === (task.activeProductId || task.productId) && x.status !== '下架')
+            || qList[0]
+            || (DB.products || []).find((x) => x.status === '在售');
+          if (prod) {
+            task.stream = buildProductStream(prod);
+            task.productId = prod.id;
+            task.activeProductId = task.activeProductId || prod.id;
+            generatedFromProduct = true;
+            tl = eng.buildTimeline(task.stream);
+          }
         }
       }
-      if (!tl.items.length) throw new Error('话术为空：请选择一份话术、先建一条商品素材，或粘贴文案由系统自动分段');
+      if (task.productId && !task.activeProductId) task.activeProductId = task.productId;
+      if (Array.isArray(task.timeSlots) && task.timeSlots.length) {
+        applyTaskTimeSlot(task, Date.now());
+        tl = eng.buildTimeline(task.stream || []);
+      }
+      const pureAudioMode = [3, 4, 7].includes(audioMode) && hasPoolAudio;
+      if (!tl.items.length && !pureAudioMode) throw new Error('话术为空：请选择一份话术、绑定碎音频池、先建一条商品素材，或粘贴文案由系统自动分段');
 
       // 音色默认：没指定就从音色库里挑一个主播 + 若干助播（助播最多 10 个）
       const voices = DB.voiceClones || [];
@@ -1978,37 +2647,18 @@ async function handleAction(action, p, req) {
 
     case 'startLiveTask': {
       const t = mustTask(p.id);
-      const hours = balanceOf('直播时长');
-      if (hours <= 0) throw new Error('直播时长余额为 0，请先到「卡密兑换」兑换时长再开播');
-      if (t.status === eng.STATUS.LIVE) return { view: taskView(t), item: t, msg: '已经在直播中' };
-
-      // P2：没写话术但有商品素材 → 开播前按素材生成 4 段口播，避免「开着播却不出声」
-      let autoScript = null;
-      if (!Array.isArray(t.stream) || !t.stream.some((x) => x && String(x.text || '').trim())) {
-        const prod = (DB.products || []).find((x) => x.id === t.productId && x.status !== '下架')
-          || (DB.products || []).find((x) => x.status === '在售');
-        if (prod) {
-          autoScript = buildProductStream(prod);
-          t.stream = autoScript;
-          t.productId = prod.id;
+      const cxStart = store.context() || {};
+      const tenantRec = store.getTenant(cxStart.dataTenant);
+      if (tenantRec) {
+        if (tenantRec.status !== '正常') throw new Error('企业账号已停用，无法开播');
+        if (tenantRec.plan === '试用' && tenantRec.trialEndsAt && new Date(tenantRec.trialEndsAt) < new Date()) {
+          throw new Error('试用期已到期，请先购买正式套餐或兑换卡密后再开播');
+        }
+        if (tenantRec.expireAt && new Date(tenantRec.expireAt) < new Date()) {
+          throw new Error('企业服务有效期已到期，请续费后再开播');
         }
       }
-      const r = eng.start(t, Date.now());
-      Object.assign(t, r.task);
-      pushPlayLog(t, { type: '状态', name: '开播', text: '任务开播：' + t.name + (autoScript ? '（话术由商品素材自动生成）' : '') });
-      logTask('AI直播', '开播', t.name);
-      saveDB();
-      // 真实弹幕采集随开播启动（任务里手动开启才生效，默认模拟弹幕）
-      let bulletMsg = '';
-      if (t.bulletSource === 'douyin') {
-        startBulletCollector(t, (store.context() || {}).dataTenant || PLATFORM_TENANT);
-        bulletMsg = bulletCollectors.has(t.id) ? '；真实弹幕采集已启动' : '；真实弹幕未启动（未绑直播间地址）';
-      }
-      return {
-        item: t, view: taskView(t),
-        autoScript: !!autoScript, stream: autoScript || undefined,
-        msg: '已开播，剩余时长 ' + hours.toFixed(1) + ' 小时' + (autoScript ? '；已按商品素材自动生成 ' + autoScript.length + ' 段话术' : '') + bulletMsg,
-      };
+      return startTaskInternal(t, Date.now());
     }
 
     case 'pauseLiveTask': {
@@ -2016,8 +2666,8 @@ async function handleAction(action, p, req) {
       const r = eng.pause(t, Date.now());
       Object.assign(t, r.task);
       pushPlayLog(t, { type: '状态', name: '暂停', text: '暂停播放' });
+      try { liveHub.pause(t.id); } catch (e) { /* ignore */ }
       saveDB();
-      liveHub.pause(t.id); // 同步暂停 WS 播放器（无会话时无操作）
       return { item: t, view: taskView(t), msg: '已暂停' };
     }
 
@@ -2026,47 +2676,85 @@ async function handleAction(action, p, req) {
       const r = eng.resume(t, Date.now());
       Object.assign(t, r.task);
       pushPlayLog(t, { type: '状态', name: '恢复', text: '恢复播放' });
+      try { liveHub.resume(t.id); } catch (e) { /* ignore */ }
       saveDB();
-      liveHub.resume(t.id);
       return { item: t, view: taskView(t), msg: '已恢复' };
     }
 
     case 'stopLiveTask': {
       const t = mustTask(p.id);
-      const nowMs = Date.now();
-      const usedMs = eng.elapsedMs(t, nowMs);
-      const startedAt = new Date(Number((t.progress || {}).startedAt) || nowMs).toISOString();
-      const r = eng.stop(t, nowMs);
-      Object.assign(t, r.task);
-      // 按分钟计费，折算成小时（保留两位）：不足 1 分钟按 1 分钟算
-      const usedMin = Math.round(usedMs / 60000);
-      const usedHours = Math.round((Math.max(1, usedMin) / 60) * 100) / 100;
-      let chargeMsg = '';
-      if (usedMs > 0) {
-        try {
-          charge('直播时长', usedHours, '开播消耗（' + Math.max(1, usedMin) + ' 分钟）');
-          chargeMsg = '本次消耗 ' + usedHours + ' 小时';
-        } catch (e) {
-          chargeMsg = '扣费失败：' + e.message;
-        }
-      }
-      // 落一条场次记录：对账报表按它汇总，缺了就只能看流水猜
-      if (!Array.isArray(DB.liveSessions)) DB.liveSessions = [];
-      DB.liveSessions.unshift({
-        id: uid(), taskId: t.id, task: t.name, platform: t.platform || '',
-        startedAt, endedAt: new Date(nowMs).toISOString(),
-        billedMs: usedMs, minutes: Math.max(1, usedMin), hours: usedHours,
-        status: '已结算', peakSegment: (eng.computeState(t, nowMs).current || {}).name || '',
-        note: chargeMsg.startsWith('扣费失败') ? chargeMsg : '',
-        createdAt: now(),
+      return stopTaskInternal(t, Date.now());
+    }
+
+    case 'switchTaskProduct': {
+      const t = mustTask(p.id);
+      const resSwitch = switchTaskProductInternal(t, p.productId || '', {
+        rebuildStream: p.rebuildStream !== false && p.rebuildStream !== '否',
       });
-      if (DB.liveSessions.length > 2000) DB.liveSessions.length = 2000;
-      pushPlayLog(t, { type: '状态', name: '关播', text: '关播，本场 ' + Math.round(usedMs / 60000) + ' 分钟' });
-      liveHub.close(t.id); // 同步关掉 WS 会话，播放器收到 closet 停播
-      stopBulletCollector(t.id); // 真实弹幕采集随关播停止
-      logTask('AI直播', '关播', t.name + '（' + Math.round(usedMs / 60000) + ' 分钟）');
+      return {
+        item: t,
+        product: resSwitch.product,
+        view: taskView(t),
+        msg: '已切换讲解商品：' + resSwitch.product.name,
+      };
+    }
+
+    case 'sessionReview': {
+      const sess = (DB.liveSessions || []).find((x) => x.id === p.id);
+      if (!sess) throw new Error('场次记录不存在');
+      const task = (DB.liveTasks || []).find((x) => x.id === sess.taskId) || null;
+      const review = liveSchedule.buildSessionReview({
+        session: sess,
+        task,
+        playLogs: DB.livePlayLogs || [],
+        chats: DB.liveChats || [],
+        unmatchedBullets: DB.unmatchedBullets || [],
+        products: DB.products || [],
+      });
+      return { review };
+    }
+
+    case 'replaySession': {
+      const sess = (DB.liveSessions || []).find((x) => x.id === p.id);
+      if (!sess) throw new Error('场次记录不存在');
+      const orig = (DB.liveTasks || []).find((x) => x.id === sess.taskId);
+      const base = eng.defaultTask({ id: uid(), createdAt: now() });
+      const clonePatch = orig ? {
+        name: (orig.name || sess.task || '复播任务').replace(/（复播.*）$/, '') + '（复播）',
+        seatId: orig.seatId || '',
+        platform: orig.platform || sess.platform || '抖音',
+        liveUrl: orig.liveUrl || '',
+        roomId: orig.roomId || '',
+        scriptId: orig.scriptId || '',
+        productId: orig.productId || '',
+        activeProductId: orig.activeProductId || orig.productId || '',
+        productQueue: Array.isArray(orig.productQueue) ? orig.productQueue.slice() : [],
+        timeSlots: Array.isArray(orig.timeSlots) ? JSON.parse(JSON.stringify(orig.timeSlots)) : [],
+        language: orig.language || '中文',
+        dialect: orig.dialect || '普通话',
+        customerPrompt: orig.customerPrompt || '',
+        voice: orig.voice ? JSON.parse(JSON.stringify(orig.voice)) : base.voice,
+        audio: orig.audio ? JSON.parse(JSON.stringify(orig.audio)) : base.audio,
+        tellTime: orig.tellTime ? JSON.parse(JSON.stringify(orig.tellTime)) : base.tellTime,
+        insert: orig.insert ? JSON.parse(JSON.stringify(orig.insert)) : base.insert,
+        stream: Array.isArray(orig.stream) ? JSON.parse(JSON.stringify(orig.stream)) : [],
+        status: eng.STATUS.IDLE,
+      } : {
+        name: (sess.task || '复播任务') + '（复播）',
+        platform: sess.platform || '抖音',
+        stream: eng.splitScript('欢迎回到直播间，今天继续为大家带来精选好物。'),
+        status: eng.STATUS.IDLE,
+      };
+      const cloned = Object.assign(base, clonePatch);
+      hydrateTaskPools(cloned);
+      DB.liveTasks.unshift(cloned);
+      logTask('AI直播', '一键复播', cloned.name);
       saveDB();
-      return { item: t, view: taskView(t), msg: '已关播，' + (chargeMsg || '本场未产生消耗'), balance: balanceOf('直播时长') };
+      if (p.autoStart === true || p.autoStart === '是') {
+        const started = startTaskInternal(cloned, Date.now());
+        return Object.assign({}, started, { clonedFrom: sess.id, started: true });
+      }
+      return { item: cloned, view: taskView(cloned), clonedFrom: sess.id, started: false, msg: '已复制场次配置并生成新任务「' + cloned.name + '」' };
     }
 
     /* 播控：下一句 / 跳过 / 指定段 */
@@ -2088,9 +2776,18 @@ async function handleAction(action, p, req) {
       const v = eng.voicePlan(t, t0);
       const st2 = eng.computeState(t, t0);
       if (st2.current) pushPlayLog(t, { type: '话术', name: st2.current.name, text: st2.current.text, chars: st2.current.chars }, v.voiceId);
+      if (st2.current && st2.current.text && liveHub.sessions.get(t.id)) {
+        try {
+          await liveHub.pushForced(t.id, {
+            kind: '切段插播',
+            text: st2.current.text,
+            source: '中控切段',
+            key: st2.current.key,
+            name: st2.current.name,
+          });
+        } catch (e) { /* ignore */ }
+      }
       saveDB();
-      // 有播放器连着 hub 时，同步发 nextaudio 让它跳过当前条（此前该帧从不发送）
-      if (mode === 'skip' || mode === 'next') liveHub.skipCurrent(t.id);
       return { item: t, view: taskView(t), msg: (r.events[0] && r.events[0].text) || '已切换' };
     }
 
@@ -2150,18 +2847,37 @@ async function handleAction(action, p, req) {
       const c = (DB.cardKeys || []).find((x) => String(x.code).toUpperCase() === code);
       if (!c) throw new Error('卡密不存在，请核对后重试');
       if (c.status === '已使用') throw new Error('该卡密已于 ' + fmtLocal(c.usedAt) + ' 使用');
+      let boundSeat = null;
+      if (p.seatId) {
+        boundSeat = (DB.liveSeats || []).find((s) => s.id === p.seatId || s.name === p.seatId);
+        if (!boundSeat) throw new Error('指定的直播位不存在');
+      }
       const me = store.context() || {};
       c.status = '已使用';
       c.usedAt = now();
       c.usedBy = me.username || '';
-      DB.ledgers.unshift({ id: uid(), type: c.product, direction: '收入', amount: c.quota, reason: '卡密兑换 ' + c.code, createdAt: now() });
+      if (boundSeat) {
+        c.seatId = boundSeat.id;
+        c.seatName = boundSeat.name;
+        boundSeat.status = '已激活';
+        if (c.product === '直播时长') {
+          boundSeat.hours = Number(boundSeat.hours || 0) + Number(c.quota || 0);
+        } else {
+          boundSeat.ttsChars = Number(boundSeat.ttsChars || 0) + Number(c.quota || 0);
+        }
+        const curExp = boundSeat.expiry ? Math.max(Date.now(), new Date(boundSeat.expiry).getTime()) : Date.now();
+        boundSeat.expiry = new Date(curExp + 30 * 86400000).toISOString().slice(0, 10);
+      }
+      const reason = boundSeat ? (`卡密兑换 ${c.code}（绑定席位：${boundSeat.name}）`) : ('卡密兑换 ' + c.code);
+      DB.ledgers.unshift({ id: uid(), type: c.product, direction: '收入', amount: c.quota, reason, createdAt: now() });
       const cx2 = store.context() || {};
-      store.audit(cx2, '直播位卡', '兑换卡密', c.code, c.quota + c.unit + ' ' + c.product, cx2.ip);
+      store.audit(cx2, '直播位卡', '兑换卡密', c.code, c.quota + c.unit + ' ' + c.product + (boundSeat ? (' -> ' + boundSeat.name) : ''), cx2.ip);
       saveDB();
       return {
         item: c,
+        seat: boundSeat,
         balance: balanceOf(c.product),
-        content: '兑换成功：' + c.quota + c.unit + c.product + '\n当前余额：' + balanceOf(c.product) + c.unit,
+        content: '兑换成功：' + c.quota + c.unit + c.product + (boundSeat ? ('（已绑定直播位：' + boundSeat.name + '）') : '') + '\n当前余额：' + balanceOf(c.product) + c.unit,
       };
     }
 
@@ -2170,14 +2886,7 @@ async function handleAction(action, p, req) {
       if (!room) throw new Error('直播间不存在');
       const cmd = p.command || '开播';
       if (cmd === '开播') { room.status = '直播中'; room.startedAt = now(); }
-      else if (cmd === '停播') {
-        room.status = '已停播'; room.stoppedAt = now();
-        // 真停播：关掉该直播间关联任务的 hub 会话（按 seatId / roomId 匹配），
-        // 播放器会收到 closet 帧停播；无关联会话时仅更新房间状态记录。
-        (DB.liveTasks || [])
-          .filter((t) => t.seatId === room.id || (room.roomId && t.roomId === room.roomId))
-          .forEach((t) => { try { liveHub.close(t.id); stopBulletCollector(t.id); } catch (e) { /* 无会话忽略 */ } });
-      }
+      else if (cmd === '停播') { room.status = '已停播'; room.stoppedAt = now(); }
       else if (cmd === '重进') { room.status = '直播中'; room.rejoinedAt = now(); }
       else if (cmd === '定时播报') { room.status = '定时等待'; room.planTime = p.time || ''; }
       else throw new Error('未知直播指令');
@@ -2186,35 +2895,99 @@ async function handleAction(action, p, req) {
     }
     case 'sendLiveChat': return await ingestChat(p);
     case 'generateSyntheticAudio': {
-      const script = (DB.scripts || []).find(x => x.id === p.id);
-      const text = script ? script.content : (p.content || '');
-      if (!String(text).trim()) throw new Error('没有可合成的话术内容');
-      const chars = String(text).length;
-      const title = p.title || (script ? script.scene + '-合成音频' : '合成音频');
-      // 真合成：走与播控同一条 TTS 链路（synthesizeFor）。未配 TTS 时如实标「未配置TTS」，
-      // 不再按字数估时长冒充「合成完成」。
-      const ctx0 = store.context() || {};
-      const a = await synthesizeFor(String(text), { tenantId: ctx0.dataTenant || ctx0.tenantId, voice: p.voiceId || '' });
-      let item;
-      if (a && a.ok) {
-        const sec = Math.max(1, Math.round((Number(a.durationMs) || 0) / 1000));
-        item = {
-          id: uid(), title, script: script ? script.scene : '', chars,
-          duration: Math.floor(sec / 60) + '分' + (sec % 60) + '秒',
-          durationMs: Number(a.durationMs) || 0, durationReal: !!a.durationReal,
-          url: a.url, file: a.file, provider: a.provider || '', bytes: Number(a.bytes) || 0,
-          status: '合成完成', createdAt: now(),
+      const script = (DB.scripts || []).find((x) => x.id === (p.scriptId || p.id));
+      const text = String(p.content || (script ? script.content : '') || '').trim();
+      if (!text) throw new Error('请填写要合成的文案或选择一份话术');
+      const chars = text.length;
+      const title = String(p.title || (script ? (script.scene + '-合成音频') : '合成音频')).slice(0, 80);
+      const voice = String(p.voice || ((DB.settings || {}).ttsVoice) || '');
+      const settings = resolveTenantTtsSettings(DB.settings || {});
+      const estSec = Math.max(1, Math.round(tts.estDurationMs(text, Number(p.speed) || 1) / 1000));
+      const durText = Math.floor(estSec / 60) > 0
+        ? (Math.floor(estSec / 60) + '分' + (estSec % 60) + '秒')
+        : (estSec + '秒');
+
+      if (!tts.configured(settings)) {
+        const item = {
+          id: uid(), title, script: script ? script.scene : text.slice(0, 80),
+          chars, duration: durText, status: '未配置TTS', voice,
+          file: '', url: '', provider: '', billableChars: 0, parts: 0, createdAt: now(),
         };
-      } else {
-        item = {
-          id: uid(), title, script: script ? script.scene : '', chars,
-          duration: '', durationMs: 0, durationReal: false, url: '', file: '', provider: '',
-          status: '未配置TTS', note: '无法合成音频：自有与平台语音合成均未配置，或平台合成字数余额不足；可到「系统与管理 → 语音合成与音色复刻」配置自有服务商，或兑换合成字数卡密后重试',
-          createdAt: now(),
+        DB.syntheticLedgers.unshift(item);
+        saveDB();
+        return {
+          ok: false, configured: false, item,
+          msg: '未配置云端 TTS 密钥，未能生成可下载音频。请在「系统配置 → 语音合成 TTS」填写 API Key 后重试。',
         };
       }
-      DB.syntheticLedgers.unshift(item); logTask('AI直播', '音频合成', item.title + '，' + chars + ' 字，' + item.status);
-      saveDB(); return { item };
+
+      const curChars = balanceOf('合成字数');
+      if (curChars <= 0) throw new Error('合成字数余额为 0，请先购买套餐或兑换卡密');
+
+      const chunks = splitForTtsChunks(text, 1400);
+      const curCtx = store.context() || {};
+      const tid = curCtx.dataTenant || curCtx.tenantId || PLATFORM_TENANT;
+      const ext = String(settings.ttsFormat || 'mp3').replace(/^\./, '') || 'mp3';
+      const files = [];
+      let totalBillable = 0;
+      let providerUsed = '';
+
+      for (const chunk of chunks) {
+        const resTts = await synthesizeFor(chunk, {
+          voice,
+          speed: Number(p.speed) || 1,
+          language: p.language || '中文',
+          dialect: p.dialect || '普通话',
+          polyphoneRules: p.polyphoneRules || '',
+          tenantId: tid,
+          skipLedger: true,
+        });
+        if (!resTts || !resTts.ok || !resTts.file) {
+          const failItem = {
+            id: uid(), title, script: script ? script.scene : text.slice(0, 80),
+            chars, duration: durText, status: '合成失败', voice,
+            file: '', url: '', provider: settings.ttsProvider || '', billableChars: 0, parts: files.length, createdAt: now(),
+          };
+          DB.syntheticLedgers.unshift(failItem);
+          saveDB();
+          return { ok: false, configured: true, item: failItem, msg: 'TTS 合成调用失败，请检查密钥、音色与网络配置' };
+        }
+        files.push(resTts.file);
+        providerUsed = resTts.provider || providerUsed;
+        if (!resTts.cached) totalBillable += Number(resTts.billableChars) || chunk.length;
+      }
+
+      const mergedFile = mergeAudioChunksToFile(files, ext);
+      if (!mergedFile) throw new Error('合成音频写入失败');
+      const sig = sampleSig(mergedFile);
+      const playUrl = '/api/live/audio/' + encodeURIComponent(mergedFile) + '?sig=' + sig;
+      const dlName = (title.replace(/[^\w\u4e00-\u9fa5-]+/g, '_') || 'synthetic') + '.' + ext;
+      const downloadUrl = playUrl + '&download=1&name=' + encodeURIComponent(dlName);
+
+      let charged = 0;
+      if (totalBillable > 0 && curChars > 0) {
+        charged = Math.min(curChars, totalBillable);
+        DB.ledgers.unshift({
+          id: uid(), type: '合成字数', direction: '支出', amount: charged,
+          reason: '音频合成 ' + title + '（' + (providerUsed || 'tts') + ' · ' + totalBillable + ' 字符）',
+          createdAt: now(),
+        });
+      }
+
+      const item = {
+        id: uid(), title, script: script ? script.scene : text.slice(0, 80),
+        chars, duration: durText, status: '合成完成',
+        file: mergedFile, url: playUrl, voice, provider: providerUsed,
+        billableChars: totalBillable, parts: files.length, createdAt: now(),
+      };
+      DB.syntheticLedgers.unshift(item);
+      logTask('AI直播', '音频合成', item.title + '，' + chars + ' 字（实扣 ' + charged + ' 字）');
+      saveDB();
+      return {
+        ok: true, configured: true, item, url: playUrl, downloadUrl,
+        charged, balance: balanceOf('合成字数'),
+        msg: '音频合成完成（' + files.length + ' 段，实扣 ' + charged + ' 字）',
+      };
     }
     case 'issueSeatCard': {
       const item = { id: uid(), code: 'LIVE-' + new Date().getFullYear() + '-' + String(1000 + rand(8999)), source: p.source || '上级派发', quota: Number(p.quota) || 100, status: '未使用', createdAt: now() };
@@ -2243,14 +3016,10 @@ async function handleAction(action, p, req) {
       const amount = Number(p.amount) || 0;
       if (amount <= 0) throw new Error('兑换数量必须大于 0');
       const from = p.from || '算力', to = p.to || '余额';
-      const rate = Number(p.rate) || 1;
-      if (!(rate > 0)) throw new Error('兑换比例必须大于 0');
-      // 先校验余额再落账，避免透支成负数；入账按 rate 折算，与 balanceExchange 记录一致
-      charge(from, amount, '兑换为' + to);
-      const credited = amount * rate;
-      DB.ledgers.unshift({ id: uid(), type: to, direction: '收入', amount: credited, reason: '由' + from + '兑换', createdAt: now() });
-      DB.balanceExchange.unshift({ id: uid(), from, to, amount, rate, createdAt: now() });
-      saveDB(); return { ok: true, credited };
+      DB.ledgers.unshift({ id: uid(), type: from, direction: '支出', amount, reason: '兑换为' + to, createdAt: now() });
+      DB.ledgers.unshift({ id: uid(), type: to, direction: '收入', amount, reason: '由' + from + '兑换', createdAt: now() });
+      DB.balanceExchange.unshift({ id: uid(), from, to, amount, rate: Number(p.rate) || 1, createdAt: now() });
+      saveDB(); return { ok: true };
     }
     case 'verifyIdentity': {
       const rec = (DB.identity || [])[0] || {};
@@ -2470,7 +3239,7 @@ async function handleAction(action, p, req) {
     case 'purchaseVoiceSlot': {
       const n = Math.max(1, Number(p.slots) || 1);
       const cost = n * 50;
-      charge('算力', cost, '购买 ' + n + ' 个声音槽位');
+      DB.ledgers.unshift({ id: uid(), type: '算力', direction: '支出', amount: cost, reason: '购买 ' + n + ' 个声音槽位', createdAt: now() });
       DB.settings.voiceSlots = Number(DB.settings.voiceSlots || 0) + n;
       logTask('声音克隆', '购买槽位', n + ' 个，消耗 ' + cost + ' 算力');
       saveDB(); return { slots: DB.settings.voiceSlots, cost };
@@ -2482,6 +3251,365 @@ async function handleAction(action, p, req) {
       words.forEach(w => platforms.forEach(pl => created.push({ id: uid(), word: w.word, platform: pl, status: Math.random() > 0.4 ? '已收录' : '未收录', queryTime: now(), mode: '自动查收录' })));
       DB.indexingTasks.unshift(...created); logTask('AI查收录', '自动查收录', words.length + ' 词 × ' + platforms.length + ' 平台');
       saveDB(); return { items: created, count: created.length };
+    }
+    case 'saveTaskAdvanced': {
+      const t = mustTask(p.id);
+      const patch = Object.assign({}, p);
+      delete patch.id;
+      delete patch.createdAt;
+      delete patch.status;
+      const r = mergeRecord(t, patch, schemaOf('liveTasks'));
+      Object.assign(t, r.record, { updatedAt: now() });
+      hydrateTaskPools(t);
+      if (t.productId && !t.activeProductId) t.activeProductId = t.productId;
+      if (Array.isArray(t.timeSlots) && t.timeSlots.length) {
+        applyTaskTimeSlot(t, Date.now());
+      }
+      if (liveHub && typeof liveHub.reloadTask === 'function') {
+        liveHub.reloadTask(t.id, t, '高级播控配置热更新');
+      }
+      logTask('AI直播', '更新高级播控配置', t.name);
+      saveDB();
+      return { item: t, view: taskView(t), msg: '高级播控配置已保存' };
+    }
+    case 'runScheduleTick': {
+      const ts = p.at ? new Date(String(p.at)).getTime() : Date.now();
+      const count = runLiveSchedulerTick(Number.isFinite(ts) ? ts : Date.now());
+      return { ok: true, count };
+    }
+
+    /** 零消耗 AI 五档链路探测 */
+    case 'aiProbe': {
+      return await ai.probe({ quick: !!p.quick });
+    }
+
+    /** 商品链接 / 分享口令智能解析（支持抖音/美团/淘宝/拼多多/快手文本口令） */
+    case 'parseProductLink': {
+      const raw = String(p.raw || p.url || p.text || '').trim();
+      if (!raw) throw new Error('请粘贴商品链接、团购链接或分享口令');
+      let platform = '综合电商';
+      if (/douyin|iesdouyin|jinritemai|抖音|精选联盟/i.test(raw)) platform = '抖音小店';
+      else if (/meituan|dpurl|dianping|美团|大众点评/i.test(raw)) platform = '美团团购';
+      else if (/taobao|tmall|tb\.cn|淘宝|天猫/i.test(raw)) platform = '淘宝天猫';
+      else if (/pinduoduo|yangkeduo|拼多多/i.test(raw)) platform = '拼多多';
+      else if (/kuaishou|kwaixiaodian|快手/i.test(raw)) platform = '快手小店';
+      else if (/jd\.com|3\.cn|京东/i.test(raw)) platform = '京东';
+      else if (/xiaohongshu|xhslink|小红书/i.test(raw)) platform = '小红书';
+
+      // 提取价格与原价
+      const priceMatches = [...raw.matchAll(/(?:到手|现价|特价|活动价|只要|低至|￥|¥)\s*(\d+(?:\.\d{1,2})?)|(\d+(?:\.\d{1,2})?)\s*元/gi)]
+        .map((m) => Number(m[1] || m[2])).filter((n) => Number.isFinite(n) && n > 0 && n < 1000000);
+      const originMatch = raw.match(/(?:原价|吊牌价|划线价|门市价)[：:\s￥¥]*(\d+(?:\.\d{1,2})?)/i);
+      const price = priceMatches.length ? Math.min(...priceMatches) : 0;
+      const originPrice = originMatch ? Number(originMatch[1]) : (priceMatches.length > 1 ? Math.max(...priceMatches) : 0);
+
+      // 提取标题：去除 URL、口令噪点符号
+      const cleanLine = raw
+        .replace(/https?:\/\/[^\s]+/gi, ' ')
+        .replace(/[【\[](?:抖音|淘宝|拼多多|美团|快手|小红书|京东|推荐|好物)[^】\]]*[】\]]/g, ' ')
+        .replace(/(?:复制此口令|打开.*?查看|长按复制|戳链接|￥|¥|\d+(?:\.\d+)?元)[^\n]*/g, ' ')
+        .replace(/\s+/g, ' ').trim();
+      let name = cleanLine.split(/[，。！|｜]/)[0].trim().slice(0, 60);
+      if (!name) name = platform + '精选好物';
+
+      let category = /套餐|双人|单人|门票|到店|团购|代金券|美团/i.test(raw) ? '本地生活团购'
+        : (/防晒|精华|面霜|护肤|口红|粉底/i.test(raw) ? '美妆护肤'
+        : (/衣|裤|裙|鞋|帽|包/i.test(raw) ? '服饰鞋包'
+        : (/零食|牛奶|咖啡|茶|糕|肉/i.test(raw) ? '食品饮料' : '精选带货')));
+
+      let sellingPoints = [];
+      const chunks = raw.replace(/https?:\/\/[^\s]+/gi, '').split(/[，,；;。\n|｜]+/)
+        .map((s) => s.trim()).filter((s) => s.length >= 4 && s.length <= 42 && s !== name);
+      sellingPoints = chunks.slice(0, 5);
+      if (!sellingPoints.length) {
+        sellingPoints = [
+          price ? ('限时福利价 ' + price + ' 元') : '官方直供品质保障',
+          category === '本地生活团购' ? '随时退过期自动退' : '七天无理由售后保障',
+          '现货直发拍下优先安排',
+        ];
+      }
+
+      let aiUsed = false;
+      if (ai.configured()) {
+        try {
+          const out = await ai.chat({
+            system: '你是电商选品解析助手。从商品分享文案中提取JSON：{"name":"","category":"","price":0,"originPrice":0,"sellingPoints":["","",""],"params":""}。只返回合法JSON。',
+            user: raw.slice(0, 800),
+            temperature: 0.2,
+            maxTokens: 320,
+            timeout: 8000,
+          });
+          if (out) {
+            const m = out.match(/\{[\s\S]*\}/);
+            if (m) {
+              const parsed = JSON.parse(m[0]);
+              if (parsed.name) name = String(parsed.name).slice(0, 60);
+              if (parsed.category) category = String(parsed.category).slice(0, 30);
+              if (Array.isArray(parsed.sellingPoints) && parsed.sellingPoints.length) {
+                sellingPoints = parsed.sellingPoints.map((x) => String(x).trim()).filter(Boolean).slice(0, 6);
+              }
+              aiUsed = true;
+            }
+          }
+        } catch (e) { /* 解析降级使用本地启发式结果 */ }
+      }
+
+      return {
+        ok: true, aiUsed,
+        product: {
+          name, category, price, originPrice,
+          stock: 100, unit: category === '本地生活团购' ? '份' : '件',
+          status: '在售', sellingPoints,
+          params: '来源渠道：' + platform + (price ? ('；活动价 ' + price + ' 元') : ''),
+          notes: raw.slice(0, 500),
+        },
+      };
+    }
+
+    /** 开播前 8 项每日自检卡片读写 */
+    case 'getPreflight': {
+      const dayKey = new Date().toISOString().slice(0, 10);
+      const map = (DB.settings && DB.settings.preflightByDay) || {};
+      const defaults = [
+        { id: 'pf_audio', title: '声卡 / 播放器出声自检（含 VB-CABLE 通道）', done: false },
+        { id: 'pf_mic', title: '真人麦克风与避让阈值（Ducking）测试', done: false },
+        { id: 'pf_bgm', title: '背景音乐 BGM 音量比例调试（不盖过人声）', done: false },
+        { id: 'pf_product', title: '主推商品价格 / 库存 / 排队顺序核对', done: false },
+        { id: 'pf_compliance', title: '话术敏感词一键洗白扫描通过', done: false },
+        { id: 'pf_barrage', title: '四维屏蔽词与高意向问答口径确认', done: false },
+        { id: 'pf_voice', title: '主播与助播轮换音色试听确认', done: false },
+        { id: 'pf_schedule', title: '定时开关播 / 分时段策略确认', done: false },
+      ];
+      const saved = map[dayKey] || {};
+      const items = defaults.map((d) => Object.assign({}, d, { done: !!saved[d.id] }));
+      return { day: dayKey, items, doneCount: items.filter((x) => x.done).length, totalCount: items.length };
+    }
+    case 'savePreflight': {
+      const dayKey = String(p.day || new Date().toISOString().slice(0, 10)).slice(0, 16);
+      if (!DB.settings) DB.settings = {};
+      if (!DB.settings.preflightByDay || typeof DB.settings.preflightByDay !== 'object') DB.settings.preflightByDay = {};
+      const next = {};
+      if (Array.isArray(p.items)) {
+        p.items.forEach((x) => { if (x && x.id) next[x.id] = !!x.done; });
+      } else if (p.checks && typeof p.checks === 'object') {
+        Object.keys(p.checks).forEach((k) => { next[k] = !!p.checks[k]; });
+      }
+      // 保留最近 7 天记录即可
+      const keys = Object.keys(DB.settings.preflightByDay).sort();
+      while (keys.length > 7) delete DB.settings.preflightByDay[keys.shift()];
+      DB.settings.preflightByDay[dayKey] = next;
+      saveDB();
+      const doneCount = Object.values(next).filter(Boolean).length;
+      return { ok: true, day: dayKey, checks: next, doneCount };
+    }
+
+    /** 场次模板（P2 一键保存/复用任务整套配置） */
+    case 'saveSessionTemplate': {
+      if (!Array.isArray(DB.sessionTemplates)) DB.sessionTemplates = [];
+      let srcTask = null;
+      if (p.taskId) srcTask = (DB.liveTasks || []).find((x) => x.id === p.taskId);
+      const item = {
+        id: p.id || uid(),
+        name: String(p.name || (srcTask ? (srcTask.name + '·模板') : '场次模板')).slice(0, 80),
+        platform: p.platform || (srcTask && srcTask.platform) || '抖音',
+        productId: p.productId || (srcTask && srcTask.productId) || '',
+        productQueue: Array.isArray(p.productQueue) ? p.productQueue : (srcTask && Array.isArray(srcTask.productQueue) ? srcTask.productQueue : []),
+        scriptId: p.scriptId || (srcTask && srcTask.scriptId) || '',
+        stream: Array.isArray(p.stream) ? p.stream : (srcTask && Array.isArray(srcTask.stream) ? JSON.parse(JSON.stringify(srcTask.stream)) : []),
+        audio: p.audio || (srcTask && srcTask.audio ? JSON.parse(JSON.stringify(srcTask.audio)) : { mode: '0' }),
+        voice: p.voice || (srcTask && srcTask.voice ? JSON.parse(JSON.stringify(srcTask.voice)) : {}),
+        tellTime: p.tellTime || (srcTask && srcTask.tellTime ? JSON.parse(JSON.stringify(srcTask.tellTime)) : {}),
+        insert: p.insert || (srcTask && srcTask.insert ? JSON.parse(JSON.stringify(srcTask.insert)) : {}),
+        timeSlots: Array.isArray(p.timeSlots) ? p.timeSlots : (srcTask && Array.isArray(srcTask.timeSlots) ? JSON.parse(JSON.stringify(srcTask.timeSlots)) : []),
+        schedule: p.schedule || (srcTask && srcTask.schedule ? JSON.parse(JSON.stringify(srcTask.schedule)) : {}),
+        semiAutoReply: p.semiAutoReply != null ? !!p.semiAutoReply : !!(srcTask && srcTask.semiAutoReply),
+        note: String(p.note || '').slice(0, 300),
+        createdAt: now(),
+      };
+      const existIdx = DB.sessionTemplates.findIndex((x) => x.id === item.id);
+      if (existIdx >= 0) DB.sessionTemplates[existIdx] = Object.assign({}, DB.sessionTemplates[existIdx], item);
+      else DB.sessionTemplates.unshift(item);
+      saveDB();
+      return { item };
+    }
+    case 'applySessionTemplate': {
+      const tpl = (DB.sessionTemplates || []).find((x) => x.id === (p.templateId || p.id));
+      if (!tpl) throw new Error('场次模板不存在');
+      const t = {
+        id: uid(),
+        name: String(p.name || (tpl.name + ' (' + new Date().toLocaleTimeString('zh-CN', { hour12: false }).slice(0, 5) + ')')).slice(0, 80),
+        platform: p.platform || tpl.platform || '抖音',
+        productId: tpl.productId || '',
+        activeProductId: tpl.productId || '',
+        productQueue: Array.isArray(tpl.productQueue) ? JSON.parse(JSON.stringify(tpl.productQueue)) : [],
+        scriptId: tpl.scriptId || '',
+        stream: Array.isArray(tpl.stream) ? JSON.parse(JSON.stringify(tpl.stream)) : [],
+        audio: tpl.audio ? JSON.parse(JSON.stringify(tpl.audio)) : { mode: '0' },
+        voice: tpl.voice ? JSON.parse(JSON.stringify(tpl.voice)) : {},
+        tellTime: tpl.tellTime ? JSON.parse(JSON.stringify(tpl.tellTime)) : {},
+        insert: tpl.insert ? JSON.parse(JSON.stringify(tpl.insert)) : {},
+        timeSlots: Array.isArray(tpl.timeSlots) ? JSON.parse(JSON.stringify(tpl.timeSlots)) : [],
+        schedule: tpl.schedule ? JSON.parse(JSON.stringify(tpl.schedule)) : {},
+        semiAutoReply: !!tpl.semiAutoReply,
+        status: '待开播',
+        createdAt: now(),
+      };
+      if (!t.stream.length && t.scriptId) {
+        const sc = (DB.scripts || []).find((x) => x.id === t.scriptId);
+        if (sc) t.stream = buildQueueStream(sc.content, t.productId);
+      }
+      DB.liveTasks.unshift(t);
+      if (p.autoStart) startTaskInternal(t, Date.now(), { templateId: tpl.id });
+      saveDB();
+      return { item: t, view: taskView(t), msg: p.autoStart ? '已套用模板并开播' : '已按场次模板创建任务' };
+    }
+    case 'deleteSessionTemplate': {
+      const idx = (DB.sessionTemplates || []).findIndex((x) => x.id === (p.id || p.templateId));
+      if (idx < 0) throw new Error('模板不存在');
+      DB.sessionTemplates.splice(idx, 1);
+      saveDB();
+      return { ok: true };
+    }
+
+    /** 批量弹幕建议队列（接入 lib/live-assist.js suggestBatch） */
+    case 'barrageBatchSuggest': {
+      const lines = Array.isArray(p.lines)
+        ? p.lines
+        : String(p.text || p.content || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+      if (!lines.length) throw new Error('请粘贴至少一条弹幕（一行一条）');
+      const items = lines.slice(0, 12).map((line, i) => {
+        const parts = line.split(/[:：]/);
+        return parts.length >= 2 && parts[0].length <= 12
+          ? { id: 'b_' + i, kind: 'chat', nickname: parts[0].trim(), question: parts.slice(1).join('：').trim() }
+          : { id: 'b_' + i, kind: 'chat', nickname: '观众' + (i + 1), question: line };
+      });
+      const task = p.taskId ? (DB.liveTasks || []).find((x) => x.id === p.taskId) : null;
+      const prod = (p.productId && (DB.products || []).find((x) => x.id === p.productId))
+        || (task && liveSchedule.resolveActiveProduct({ task, products: DB.products || [] }))
+        || (DB.products || [])[0] || {};
+      const faq = (DB.autoReplies || [])
+        .filter((r) => r.enabled === '启用' && r.keyword && r.reply)
+        .map((r) => ({ q: r.keyword, a: r.reply }));
+      const ctxInfo = {
+        product: prod.name || '本店精选商品',
+        price: prod.price ? (prod.price + '元') : '',
+        selling: Array.isArray(prod.sellingPoints) ? prod.sellingPoints.join('，') : (prod.params || ''),
+        faq,
+        scope: (store.context() && store.context().dataTenant) || 'local',
+      };
+      const batch = live.suggestBatch(items, ctxInfo);
+      const outItems = (batch.results || []).map((r) => {
+        const isBlocked = !!(r.filtered && r.filtered.pass === false);
+        return Object.assign({}, r, {
+          text: r.question || '',
+          blocked: isBlocked,
+          reason: (r.filtered && r.filtered.reason) || r.note || '',
+        });
+      });
+      return { ok: true, count: outItems.length, items: outItems, product: prod.name || '', note: batch.note || '' };
+    }
+
+    /** 远程触发播放器音效垫音（ding / countdown / applause / rush / bell） */
+    case 'triggerSoundFx': {
+      const tid = String(p.taskId || p.id || '');
+      const task = tid ? (DB.liveTasks || []).find((x) => x.id === tid) : (DB.liveTasks || []).find((x) => x.status === '直播中');
+      if (!task) throw new Error('未找到直播任务');
+      const resFx = liveHub.triggerSoundFx(task.id, p.fxId || 'ding', { label: p.label, volume: p.volume });
+      return Object.assign({ taskId: task.id, taskName: task.name, fxId: p.fxId || 'ding' }, resFx);
+    }
+
+    /** 半自动待确认弹幕回复处理（approve / rewrite / skip） */
+    case 'resolvePendingReply': {
+      const tid = String(p.taskId || p.id || '');
+      if (!tid || !p.replyId) throw new Error('缺少 taskId 或 replyId');
+      const decision = p.decision || p.action || 'approve';
+      const out = await liveHub.resolvePendingReply(tid, p.replyId, decision, p.overrideText || p.text || '');
+      if (!out.ok) throw new Error(out.reason || '处理失败');
+      return out;
+    }
+
+    /** 多直播间矩阵并发监播大盘 */
+    case 'matrixOverview': {
+      const curCtx = store.context() || {};
+      const tenantId = curCtx.dataTenant || curCtx.tenantId || PLATFORM_TENANT;
+      const hubSessions = liveHub.describe().filter((s) => s.tenantId === tenantId);
+      const hubMap = new Map(hubSessions.map((s) => [s.taskId, s]));
+      const tasks = (DB.liveTasks || []).map((t) => {
+        const v = taskView(t);
+        const hs = hubMap.get(t.id) || null;
+        return {
+          id: t.id,
+          name: t.name,
+          platform: t.platform || '抖音',
+          status: t.status || '待开播',
+          semiAutoReply: !!t.semiAutoReply,
+          activeProductId: v.activeProductId || '',
+          activeProductName: v.activeProductName || '未绑定商品',
+          productQueueCount: (Array.isArray(t.productQueue) ? t.productQueue.length : 0),
+          currentIndex: v.currentIndex || 0,
+          segmentCount: (v.segments && v.segments.length) || 0,
+          currentSegment: v.currentSegment ? v.currentSegment.name : '',
+          players: hs ? hs.players : 0,
+          linkStatus: hs ? hs.status : 'idle',
+          pendingCount: hs && Array.isArray(hs.pendingReplies) ? hs.pendingReplies.length : 0,
+          pendingReplies: hs && Array.isArray(hs.pendingReplies) ? hs.pendingReplies.slice(0, 5) : [],
+          stats: hs ? hs.stats : { pushed: 0, played: 0, bullets: 0, replies: 0, errors: 0 },
+          disconnectedWarn: t.status === '直播中' && (!hs || hs.players === 0),
+          elapsedMinutes: Math.round((v.elapsedMs || 0) / 60000),
+          scheduleEnabled: !!(t.schedule && t.schedule.enabled),
+        };
+      });
+      return {
+        total: tasks.length,
+        liveCount: tasks.filter((x) => x.status === '直播中').length,
+        pausedCount: tasks.filter((x) => x.status === '已暂停').length,
+        onlinePlayers: tasks.reduce((s, x) => s + x.players, 0),
+        warnCount: tasks.filter((x) => x.disconnectedWarn).length,
+        tasks,
+      };
+    }
+
+    /** 矩阵同屏批量控制（批量暂停 / 恢复 / 统一切品 / 广播垫音） */
+    case 'matrixBatchControl': {
+      const cmd = String(p.command || '').trim();
+      const targetIds = Array.isArray(p.taskIds) && p.taskIds.length
+        ? new Set(p.taskIds)
+        : null;
+      const targets = (DB.liveTasks || []).filter((t) => !targetIds || targetIds.has(t.id));
+      const ts = Date.now();
+      let affected = 0;
+      const results = [];
+      for (const t of targets) {
+        try {
+          if (cmd === 'pause' && t.status === '直播中') {
+            const r = eng.pause(t, ts);
+            Object.assign(t, r.task);
+            liveHub.pause(t.id);
+            pushPlayLog(t, { type: '状态', name: '矩阵暂停', text: '多房间矩阵批量暂停' });
+            affected++;
+            results.push({ id: t.id, ok: true, action: 'paused' });
+          } else if (cmd === 'resume' && t.status === '已暂停') {
+            const r = eng.resume(t, ts);
+            Object.assign(t, r.task);
+            liveHub.resume(t.id);
+            pushPlayLog(t, { type: '状态', name: '矩阵恢复', text: '多房间矩阵批量恢复' });
+            affected++;
+            results.push({ id: t.id, ok: true, action: 'resumed' });
+          } else if (cmd === 'switchProduct' && (t.status === '直播中' || t.status === '已暂停' || p.includeAll)) {
+            const sw = switchTaskProductInternal(t, p.productId || '', { reason: '矩阵批量切品' });
+            affected++;
+            results.push({ id: t.id, ok: true, action: 'switched', product: sw.product.name });
+          } else if (cmd === 'soundfx' && t.status === '直播中') {
+            const r = liveHub.triggerSoundFx(t.id, p.fxId || 'ding', { label: p.label });
+            if (r.ok) affected++;
+            results.push({ id: t.id, ok: !!r.ok, action: 'soundfx' });
+          }
+        } catch (e) {
+          results.push({ id: t.id, ok: false, error: e.message });
+        }
+      }
+      if (affected > 0) saveDB();
+      return { ok: true, command: cmd, affected, results };
     }
     default: throw new Error('未知操作：' + action);
   }
@@ -2583,15 +3711,20 @@ const ipOf = (req) => {
 };
 const ADMIN_ROLES = ['平台超管', '超级管理员', '企业管理员'];
 const isAdmin = (role) => ADMIN_ROLES.includes(String(role || ''));
-const ADMIN_ONLY_ACTIONS = new Set(['createUser', 'toggleUser', 'resetUserPassword', 'resetDemo', 'importAll', 'exportAll', 'generateCardKeys', 'recharge']);
+const ADMIN_ONLY_ACTIONS = new Set(['createUser', 'toggleUser', 'resetUserPassword', 'resetDemo', 'importAll', 'generateCardKeys']);
 const ADMIN_ONLY_COLLS = new Set(['users']);
 
 function maskSettings(s) {
   const o = Object.assign({}, s || {});
-  // 与 lib/secretbox.js 的 SECRET_FIELDS.settings 保持一致：落盘加密的字段，出接口一律掩码
-  for (const k of ['douyinClientSecret', 'aiApiKey', 'ttsApiKey', 'smtpPassword', 'webhookSecret']) {
-    if (o[k]) o[k] = '******';
-  }
+  if (o.douyinClientSecret) o.douyinClientSecret = '******';
+  if (o.aiApiKey) o.aiApiKey = '******';
+  if (o.ttsApiKey) o.ttsApiKey = '******';
+  if (o.payPrivateKey) o.payPrivateKey = '******';
+  if (o.payWebhookSecret) o.payWebhookSecret = '******';
+  if (o.barrageSignApiKey) o.barrageSignApiKey = '******';
+  if (o.barrageBiliCookie) o.barrageBiliCookie = '******';
+  if (o.smtpPassword) o.smtpPassword = '******';
+  if (o.webhookSecret) o.webhookSecret = '******';
   return o;
 }
 
@@ -2642,14 +3775,20 @@ function sanitizeColl(coll, rows) {
   return rows;
 }
 
-/** 前端启动所需的上下文：租户、当前用户、额度、AI 状态 */
-function clientMeta() {
+/** 前端启动所需的上下文：租户、当前用户、额度、AI 状态、当前品牌 */
+function clientMeta(req) {
   const ctx = store.context();
   const t = store.getTenant(ctx.dataTenant);
   const daysLeft = t && t.trialEndsAt ? Math.ceil((new Date(t.trialEndsAt) - Date.now()) / 86400000) : null;
+  const trialExpired = !!(t && t.plan === '试用' && t.trialEndsAt && new Date(t.trialEndsAt) < new Date());
   const me = (DB.users || []).find(x => x.id === ctx.userId);
+  const brand = currentBrand(req, { tenantId: ctx.dataTenant });
   return {
-    tenant: t ? { id: t.id, name: t.name, plan: t.plan, status: t.status, trialEndsAt: t.trialEndsAt, daysLeft } : null,
+    tenant: t ? {
+      id: t.id, name: t.name, plan: t.plan, status: t.status,
+      brandId: t.brandId || '', trialEndsAt: t.trialEndsAt, expireAt: t.expireAt || '', daysLeft, trialExpired
+    } : null,
+    brand: brandLib.publicBrandView(brand),
     user: {
       id: ctx.userId, username: ctx.username, name: me ? me.name : ctx.username, role: ctx.role,
       impersonate: ctx.impersonate,
@@ -2657,12 +3796,84 @@ function clientMeta() {
       pwdChangedAt: me ? (me.pwdChangedAt || '') : '',
       pwdAgeDays: me ? pol.passwordAgeDays(me.pwdChangedAt, Date.now()) : null
     },
-    balances: { 算力: balanceOf('算力'), 点数: balanceOf('点数'), 余额: balanceOf('余额'), 直播时长: balanceOf('直播时长'), 合成字数: balanceOf('合成字数') },
+    balances: {
+      算力: balanceOf('算力'),
+      点数: balanceOf('点数'),
+      余额: balanceOf('余额'),
+      直播时长: balanceOf('直播时长'),
+      合成字数: balanceOf('合成字数'),
+    },
     aiConfigured: ai.configured(),
-    // 平台统一充：平台配了 TTS 时，未自配的商家自动走平台合成（按字数扣费）
-    platformTts: (() => { try { return tts.configured(tenantSettings(PLATFORM_TENANT)); } catch (e) { return false; } })(),
+    aiSourceMode: ai.resolveConfig().sourceMode,
+    ttsConfigured: tts.configured(resolveTenantTtsSettings(DB.settings || {})),
+    ttsSourceMode: resolveTenantTtsSettings(DB.settings || {})._ttsSourceMode || 'none',
+    hostedAiAvailable: (() => { const ps = getPlatformHostedSettings(); return !!(ps.aiProvider && ps.aiProvider !== 'local' && ps.aiApiKey); })(),
+    hostedTtsAvailable: tts.configured(getPlatformHostedSettings()),
+    hasFfmpeg: audioFrag.hasFfmpeg(),
     isPlatform: ctx.tenantId === PLATFORM_TENANT
   };
+}
+
+function loadPlatformBrands() {
+  try {
+    return withTenant(PLATFORM_TENANT, () => Array.isArray(DB.brands) ? JSON.parse(JSON.stringify(DB.brands)) : []);
+  } catch (e) { return []; }
+}
+
+function currentBrand(req, opts) {
+  const o = opts || {};
+  const brands = loadPlatformBrands();
+  const host = req && req.headers ? (req.headers['x-forwarded-host'] || req.headers.host || '') : '';
+  let brandId = o.brandId || '';
+  if (!brandId && o.tenantId) {
+    const t = store.getTenant(o.tenantId);
+    if (t && t.brandId) brandId = t.brandId;
+  }
+  return brandLib.resolveBrand(brands, { brandId, code: o.code, host });
+}
+
+function publicBaseUrl(req) {
+  if (process.env.PUBLIC_BASE_URL) return String(process.env.PUBLIC_BASE_URL).replace(/\/+$/, '');
+  const h = req && req.headers ? (req.headers['x-forwarded-host'] || req.headers.host || ('127.0.0.1:' + PORT)) : ('127.0.0.1:' + PORT);
+  const proto = (req && req.headers && req.headers['x-forwarded-proto']) ? String(req.headers['x-forwarded-proto']).split(',')[0].trim() : 'http';
+  return proto + '://' + h;
+}
+
+function getPlatformPaySettings() {
+  try {
+    return withTenant(PLATFORM_TENANT, () => Object.assign({}, DB.settings || {}));
+  } catch (e) { return {}; }
+}
+
+function findOrderGlobally(orderNo) {
+  const target = String(orderNo || '').trim();
+  if (!target) return null;
+  for (const t of store.listTenants()) {
+    const hit = withTenant(t.id, () => (DB.orders || []).find((o) => o.orderNo === target || o.id === target));
+    if (hit) return { tenantId: t.id, orderId: hit.id };
+  }
+  return null;
+}
+
+function settleOrderInTenant(tenantId, orderNo, tradeNo, channel) {
+  return withTenant(tenantId, () => {
+    const ord = (DB.orders || []).find((o) => o.orderNo === orderNo || o.id === orderNo);
+    if (!ord) throw new Error('订单不存在');
+    if (tradeNo) ord.tradeNo = String(tradeNo).slice(0, 100);
+    if (channel) ord.channel = String(channel).slice(0, 30);
+    if (!Array.isArray(DB.ledgers)) DB.ledgers = [];
+    const tenant = store.getTenant(tenantId);
+    const out = payLib.fulfillOrder({ order: ord, ledgers: DB.ledgers, tenant, uidFn: uid, nowIso: now() });
+    if (!out.alreadyPaid) {
+      saveDB();
+      if (out.tenantPatch && tenantId !== PLATFORM_TENANT) {
+        store.updateTenant(tenantId, out.tenantPatch);
+      }
+      store.audit({ tenantId, userId: ord.userId || 'pay', username: ord.username || 'pay', role: '支付回调' },
+        '财务', '订单核销', ord.orderNo, `${ord.title} ¥${ord.amountYuan} (${ord.channel})`, 'callback');
+    }
+    return { order: JSON.parse(JSON.stringify(ord)), alreadyPaid: out.alreadyPaid, granted: out.granted };
+  });
 }
 
 /** 在指定租户上下文里执行（平台代操作、注册初始化用） */
@@ -2756,7 +3967,16 @@ async function doLogin(req, res, data) {
   });
 }
 
+const registerThrottle = new Map();   // ip -> { n, resetAt }
+
 async function doRegister(req, res, data) {
+  const ip = ipOf(req);
+  const regMax = Math.max(1, Number(process.env.REGISTER_IP_LIMIT) || 8);
+  const rth = registerThrottle.get(ip);
+  if (rth && rth.n >= regMax && Date.now() < rth.resetAt) {
+    return json(res, 429, { code: 429, msg: '同一网络注册过于频繁，请稍后再试' });
+  }
+
   const name = String(data.companyName || '').trim();
   const username = String(data.username || '').trim();
   const password = String(data.password || '');
@@ -2767,21 +3987,35 @@ async function doRegister(req, res, data) {
   if (!chk.ok) throw new Error('密码不符合要求：' + pol.explain(chk));
   if (store.usernameTaken(username)) throw new Error('该账号已被占用，请换一个');
 
-  const tenant = store.createTenant({ name, plan: '试用', days: 14, contact: String(data.phone || '') });
+  const brand = currentBrand(req, { code: data.brandCode || '' });
+  const trialDays = Math.max(1, Number((brand.trial && brand.trial.days) || 3));
+  const brandIdToBind = brand && brand.id && brand.id !== 'brand_default' ? brand.id : '';
+
+  const tenant = store.createTenant({ name, plan: '试用', days: trialDays, contact: String(data.phone || ''), brandId: brandIdToBind });
   const admin = makeAdmin(username, password, String(data.contactName || '').trim() || (name + ' 管理员'), '企业管理员');
   admin.pwdChangedAt = now();
   admin.pwdMustChange = false;      // 自己设的口令，不需要再强制改
-  const payload = blankTenantData(name, admin);
+  const payload = blankTenantData(name, admin, brand);
   payload.settings.contact = String(data.phone || '');
-  payload.settings.serviceExpire = new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10);
+  payload.settings.serviceExpire = new Date(Date.now() + trialDays * 86400000).toISOString().slice(0, 10);
   Object.keys(payload).forEach(k => store.writeColl(tenant.id, k, payload[k]));
 
-  const token = store.createSession({ userId: admin.id, tenantId: tenant.id, ip: ipOf(req) });
+  const cur = (rth && Date.now() < rth.resetAt) ? rth : { n: 0, resetAt: Date.now() + 3600 * 1000 };
+  cur.n++;
+  registerThrottle.set(ip, cur);
+
+  const token = store.createSession({ userId: admin.id, tenantId: tenant.id, ip });
   store.audit({ tenantId: tenant.id, userId: admin.id, username, role: '企业管理员' },
-    '认证', '注册开通', name, '试用 14 天', ipOf(req));
+    '认证', '注册开通', name, `试用 ${trialDays} 天 / 品牌 ${brand.code}`, ip);
   return json(res, 200, {
     code: 200, msg: '开通成功',
-    data: { token, user: publicUser(admin), tenant: { id: tenant.id, name: tenant.name, plan: tenant.plan } }
+    data: {
+      token,
+      user: publicUser(admin),
+      tenant: { id: tenant.id, name: tenant.name, plan: tenant.plan, brandId: tenant.brandId || '', trialEndsAt: tenant.trialEndsAt },
+      brand: brandLib.publicBrandView(brand),
+      trial: brand.trial,
+    }
   });
 }
 
@@ -2790,7 +4024,7 @@ function requirePlatform() {
   if (!ctx || ctx.tenantId !== PLATFORM_TENANT) { const e = new Error('需要平台管理员权限'); e.status = 403; throw e; }
 }
 
-/** 平台侧建租户：一次事务写完租户行 + 初始数据 + 管理员 */
+/** 平台侧建租户：一次事务写完租户行 + 初始数据 + 管理员（支持指定天数与绑定 OEM 品牌） */
 function platformCreateTenant(data) {
   const name = String(data.name || '').trim();
   const username = String(data.adminUsername || '').trim();
@@ -2803,10 +4037,21 @@ function platformCreateTenant(data) {
   if (!chk.ok) throw new Error('初始密码不符合要求：' + pol.explain(chk));
   if (store.usernameTaken(username)) throw new Error('该账号已被占用');
 
+  const plan = data.plan || '标准';
+  const brandId = String(data.brandId || '').trim();
+  const brand = currentBrand(null, { brandId });
+  const daysNum = Number(data.days);
+  const effectiveDays = Number.isFinite(daysNum) && daysNum > 0 ? daysNum : (plan === '试用' ? Number((brand.trial && brand.trial.days) || 3) : 0);
+  const trialEndsAt = (plan === '试用' && effectiveDays > 0) ? new Date(Date.now() + effectiveDays * 86400000).toISOString() : '';
+  const expireAt = data.expireAt || ((plan !== '试用' && effectiveDays > 0) ? new Date(Date.now() + effectiveDays * 86400000).toISOString().slice(0, 10) : '');
+
   const tenant = 't_' + uid();
-  store.ensureTenant({ id: tenant, name, plan: data.plan || '标准', status: '正常', trialEndsAt: '', expireAt: data.expireAt || '' });
+  store.ensureTenant({ id: tenant, name, plan, status: '正常', trialEndsAt, expireAt, brandId });
   const admin = makeAdmin(username, password, data.adminName || (name + ' 管理员'), '企业管理员');
-  const payload = blankTenantData(name, admin);
+  const payload = blankTenantData(name, admin, brand);
+  if (expireAt || trialEndsAt) {
+    payload.settings.serviceExpire = (expireAt || trialEndsAt).slice(0, 10);
+  }
 
   if (data.demo) {
     const demo = seed();
@@ -2857,7 +4102,17 @@ const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://localhost');
   const p = u.pathname;
 
-  if (req.method === 'OPTIONS') return json(res, 204, {});
+  if (req.method === 'OPTIONS') {
+    if (p === '/api/barrage/ingest') {
+      res.writeHead(204, {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'POST, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+      });
+      return res.end();
+    }
+    return json(res, 204, {});
+  }
 
   /* -------- 健康检查：公开、无敏感信息，供反代/负载均衡/监控探活 -------- */
   if (p === '/api/health') {
@@ -2911,11 +4166,159 @@ const server = http.createServer(async (req, res) => {
 
   let data = {};
   try {
-    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) data = await body(req);
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+      const maxBytes = p === '/api/live/fragments/upload' ? 50e6 : 10e6;
+      data = await body(req, maxBytes);
+    }
 
     /* -------- 公开接口 -------- */
     if (p === '/api/login' && req.method === 'POST') return await doLogin(req, res, data);
     if (p === '/api/register' && req.method === 'POST') return await doRegister(req, res, data);
+
+    // 公开白标品牌 & 客户端下载包（登录页/落地页/打包脚本直接拉取，不含敏感密钥）
+    if (p === '/api/brand' && req.method === 'GET' && !req.headers.authorization) {
+      const br = currentBrand(req, { code: u.searchParams.get('brand') || '' });
+      return json(res, 200, { code: 200, data: brandLib.publicBrandView(br) });
+    }
+    if (p === '/api/client/downloads' && req.method === 'GET') {
+      const br = currentBrand(req, { code: u.searchParams.get('brand') || '' });
+      const manifest = clientPackager.buildClientManifest({ baseUrl: publicBaseUrl(req), brand: br, rootDir: ROOT });
+      return json(res, 200, { code: 200, data: manifest });
+    }
+    if (p === '/api/client/android-config.kt' && req.method === 'GET') {
+      const br = currentBrand(req, { code: u.searchParams.get('brand') || '' });
+      const bodyKt = clientPackager.renderAndroidShellConfig({ baseUrl: publicBaseUrl(req), brand: br });
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Disposition': 'attachment; filename="ShellConfig.kt"' });
+      return res.end(bodyKt);
+    }
+    if (p === '/api/client/ios-config.swift' && req.method === 'GET') {
+      const br = currentBrand(req, { code: u.searchParams.get('brand') || '' });
+      const bodySw = clientPackager.renderIosShellConfig({ baseUrl: publicBaseUrl(req), brand: br });
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Disposition': 'attachment; filename="ShellConfig.swift"' });
+      return res.end(bodySw);
+    }
+    if (p === '/api/client/vb-cable-helper.ps1' && req.method === 'GET') {
+      const br = currentBrand(req, { code: u.searchParams.get('brand') || '' });
+      const bodyPs = clientPackager.renderVbCableScript({ baseUrl: publicBaseUrl(req), brand: br });
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Disposition': 'attachment; filename="Setup-VirtualMic.ps1"' });
+      return res.end('\uFEFF' + bodyPs);
+    }
+
+    // 支付平台异步回调：无需 Bearer Token，必须通过 RSA2 / HMAC-SHA256 验签与金额强校验
+    if (p === '/api/pay/callback' && req.method === 'POST') {
+      const payCfg = getPlatformPaySettings();
+      const v = payLib.verifyCallback({ headers: req.headers, body: data, config: payCfg });
+      if (!v.ok) return json(res, 403, { code: 403, msg: v.reason || '支付回调验签失败' });
+      const found = findOrderGlobally(v.orderNo);
+      if (!found) return json(res, 404, { code: 404, msg: '订单不存在：' + v.orderNo });
+      const checkOrder = withTenant(found.tenantId, () => (DB.orders || []).find((o) => o.orderNo === v.orderNo || o.id === v.orderNo));
+      if (!checkOrder) return json(res, 404, { code: 404, msg: '订单不存在' });
+      if (Number(v.amountCents) !== Number(checkOrder.amountCents)) {
+        return json(res, 400, { code: 400, msg: `回调金额校验失败：预期 ${checkOrder.amountCents} 分，实收 ${v.amountCents} 分` });
+      }
+      const settled = settleOrderInTenant(found.tenantId, v.orderNo, v.tradeNo, v.channel);
+      return json(res, 200, { code: 200, msg: settled.alreadyPaid ? '订单已核销（幂等跳过）' : '订单核销成功', data: settled });
+    }
+
+    // 浏览器弹幕伴侣脚本 & 本地桥接器：预签名上报接口（支持跨域 CORS）
+    if (p === '/api/barrage/ingest' && req.method === 'POST') {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+      const authTok = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+      const authSess = authTok ? store.getSession(authTok) : null;
+      const verified = verifyBarrageToken(data.collectorToken || u.searchParams.get('token') || '');
+      let tenantId = '';
+      let taskId = String(data.taskId || '');
+      if (verified) {
+        if (taskId && verified.taskId !== taskId) {
+          return json(res, 403, { code: 403, msg: '采集令牌与任务不匹配' });
+        }
+        tenantId = verified.tenantId;
+        taskId = verified.taskId;
+      } else if (authSess && taskId) {
+        tenantId = authSess.impersonate || authSess.tenantId;
+      } else {
+        return json(res, 401, { code: 401, msg: '缺少有效采集令牌或登录态' });
+      }
+      const events = Array.isArray(data.events) ? data.events : (data.event ? [data.event] : []);
+      const out = await barrageHub.ingestEvents({
+        tenantId, taskId, platform: data.platform || 'douyin', events,
+      });
+      return json(res, 200, { code: 200, data: out });
+    }
+
+    if ((p === '/api/barrage/companion.user.js' || p === '/api/barrage/extension.zip') && req.method === 'GET') {
+      const qTok = u.searchParams.get('token') || '';
+      const qTask = u.searchParams.get('taskId') || '';
+      const authTok = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+      const authSess = authTok ? store.getSession(authTok) : null;
+      const verified = verifyBarrageToken(qTok);
+      let taskId = qTask;
+      let tenantId = '';
+      if (verified) {
+        tenantId = verified.tenantId;
+        taskId = verified.taskId;
+      } else if (authSess && taskId) {
+        tenantId = authSess.impersonate || authSess.tenantId;
+      } else {
+        return json(res, 401, { code: 401, msg: '无效的伴侣脚本签名' });
+      }
+      const cTok = barrageToken(tenantId, taskId);
+      const br = currentBrand(req, { tenantId, code: u.searchParams.get('brand') || '' });
+      const safeId = String(taskId || 'live').replace(/[^a-zA-Z0-9_-]/g, '') || 'live';
+      const opt = {
+        ingestUrl: publicBaseUrl(req) + '/api/barrage/ingest',
+        collectorToken: cTok,
+        taskId,
+        brandName: (br && br.name) || '智讯云播',
+      };
+      if (p === '/api/barrage/extension.zip') {
+        const zipBuf = barrageCol.buildChromeExtensionZip(opt);
+        res.writeHead(200, {
+          'Content-Type': 'application/zip',
+          'Content-Length': String(zipBuf.length),
+          'Content-Disposition': `attachment; filename="barrage-extension-${safeId}.zip"`,
+        });
+        return res.end(zipBuf);
+      }
+      const script = barrageCol.renderCompanionScript(opt);
+      res.writeHead(200, {
+        'Content-Type': 'application/javascript; charset=utf-8',
+        'Content-Disposition': `attachment; filename="barrage-companion-${safeId}.user.js"`,
+      });
+      return res.end(script);
+    }
+
+    // HMAC 签名直出音频：服务商拉音色样本 + 浏览器 <audio> 标签播放 TTS/碎音频都走这里
+    if (req.method === 'GET' && u.searchParams.get('sig')) {
+      const sig = u.searchParams.get('sig');
+      const sM = p.match(/^\/api\/voice\/sample\/(.+)$/);
+      if (sM && sig === sampleSig(decodeURIComponent(sM[1]))) {
+        const f0 = path.basename(decodeURIComponent(sM[1]));
+        const fp0 = path.join(voiceClone.sampleDir(DATA_DIR), f0);
+        if (!fp0.startsWith(voiceClone.sampleDir(DATA_DIR)) || !fs.existsSync(fp0)) return json(res, 404, { code: 404, msg: '样本不存在' });
+        return serveAudioFile(req, res, fp0, 'private, max-age=600');
+      }
+      const aM = p.match(/^\/api\/live\/audio\/(.+)$/);
+      if (aM && sig === sampleSig(decodeURIComponent(aM[1]))) {
+        const f1 = path.basename(decodeURIComponent(aM[1]));
+        const fp1 = path.join(TTS_CACHE_DIR, f1);
+        if (!fp1.startsWith(TTS_CACHE_DIR) || !fs.existsSync(fp1)) return json(res, 404, { code: 404, msg: '音频不存在' });
+        return serveAudioFile(req, res, fp1, 'public, max-age=3600');
+      }
+      const fM = p.match(/^\/api\/live\/fragments\/([^/]+)\/([^/]+)\/([^/]+)$/);
+      if (fM) {
+        const tid0 = path.basename(decodeURIComponent(fM[1]));
+        const pid0 = path.basename(decodeURIComponent(fM[2]));
+        const fn0 = path.basename(decodeURIComponent(fM[3]));
+        if (sig === sampleSig('frag|' + tid0 + '|' + pid0 + '|' + fn0)) {
+          const baseDir = audioFrag.fragmentDir(DATA_DIR);
+          const fp2 = path.join(baseDir, tid0, pid0, fn0);
+          if (!fp2.startsWith(baseDir) || !fs.existsSync(fp2)) return json(res, 404, { code: 404, msg: '碎音频片段不存在' });
+          return serveAudioFile(req, res, fp2, 'private, max-age=3600');
+        }
+      }
+    }
 
     // 抖音回调：浏览器跳转不带 header，靠 state 定位租户
     if (p === '/api/douyin/callback' && req.method === 'GET') {
@@ -2968,7 +4371,11 @@ const server = http.createServer(async (req, res) => {
         }
 
         if (p === '/api/logout' && req.method === 'POST') { store.deleteSession(token); return json(res, 200, { code: 200, msg: '已退出' }); }
-        if (p === '/api/me') return json(res, 200, { code: 200, data: clientMeta() });
+        if (p === '/api/me') return json(res, 200, { code: 200, data: clientMeta(req) });
+        if (p === '/api/brand' && req.method === 'GET') {
+          const br = currentBrand(req, { tenantId: ctx.dataTenant, code: u.searchParams.get('brand') || '' });
+          return json(res, 200, { code: 200, data: brandLib.publicBrandView(br) });
+        }
 
         /* -------- 改密（强制改密时唯一放行的写接口） -------- */
         if ((p === '/api/change-password' || p === '/api/security/change-password') && req.method === 'POST') {
@@ -3025,7 +4432,7 @@ const server = http.createServer(async (req, res) => {
           safe.settings = maskSettings(safe.settings);
           (safe.socialAccounts || []).forEach(a => { if (a.accessToken) a.accessToken = '******'; if (a.refreshToken) a.refreshToken = '******'; });
           (safe.users || []).forEach(x => { delete x.password; });
-          safe.__ctx = clientMeta();
+          safe.__ctx = clientMeta(req);
           return json(res, 200, { code: 200, data: safe });
         }
 
@@ -3035,11 +4442,90 @@ const server = http.createServer(async (req, res) => {
           if (patch.douyinClientSecret === '******') delete patch.douyinClientSecret;
           if (patch.aiApiKey === '******') delete patch.aiApiKey;
           if (patch.ttsApiKey === '******') delete patch.ttsApiKey;
+          if (patch.payPrivateKey === '******') delete patch.payPrivateKey;
+          if (patch.payWebhookSecret === '******') delete patch.payWebhookSecret;
+          if (patch.barrageSignApiKey === '******') delete patch.barrageSignApiKey;
+          if (patch.barrageBiliCookie === '******') delete patch.barrageBiliCookie;
           if (patch.smtpPassword === '******') delete patch.smtpPassword;
           if (patch.webhookSecret === '******') delete patch.webhookSecret;
           const r = mergeSettings(patch); saveDB();
           store.audit(ctx, '系统', '修改配置', '', mergeSummary(r).slice(0, 300) || Object.keys(data).join(','), ctx.ip);
           return json(res, 200, { code: 200, data: maskSettings(DB.settings), ignored: r.ignored });
+        }
+
+        /* -------- 商业化套餐 / 在线订单 / 支付配置 -------- */
+        if (p === '/api/pay/packages' && req.method === 'GET') {
+          const br = currentBrand(req, { tenantId: ctx.dataTenant });
+          const payCfg = getPlatformPaySettings();
+          return json(res, 200, { code: 200, data: {
+            brand: brandLib.publicBrandView(br),
+            packages: br.packages || brandLib.DEFAULT_PACKAGES,
+            pay: payLib.describePay(payCfg),
+            orders: (DB.orders || []).slice(0, 50),
+          } });
+        }
+        if (p === '/api/pay/orders' && req.method === 'GET') {
+          return json(res, 200, { code: 200, data: { items: (DB.orders || []).slice(0, 100) } });
+        }
+        if (p === '/api/pay/orders' && req.method === 'POST') {
+          const br = currentBrand(req, { tenantId: ctx.dataTenant });
+          const pkgId = String(data.packageId || '').trim();
+          const pkg = (br.packages || brandLib.DEFAULT_PACKAGES).find((x) => x.id === pkgId);
+          if (!pkg) return json(res, 400, { code: 400, msg: '所选套餐不存在' });
+          const payCfg = getPlatformPaySettings();
+          const payInfo = payLib.describePay(payCfg);
+          const reqChannel = String(data.channel || '').trim().toLowerCase();
+          const channel = ['mock', 'webhook', 'alipay'].includes(reqChannel) ? reqChannel : payInfo.provider;
+          const order = payLib.createOrder({
+            tenantId: ctx.dataTenant,
+            userId: ctx.userId,
+            username: ctx.username,
+            pkg,
+            channel,
+            brandCode: br.code,
+            baseUrl: publicBaseUrl(req),
+            notifyUrl: payCfg.payNotifyUrl || '',
+          });
+          if (!Array.isArray(DB.orders)) DB.orders = [];
+          DB.orders.unshift(order);
+          saveDB();
+          store.audit(ctx, '财务', '购买下单', order.orderNo, `${order.title} ¥${order.amountYuan} (${channel})`, ctx.ip);
+          return json(res, 200, { code: 200, msg: '订单已创建', data: { order, pay: payInfo } });
+        }
+        if (p === '/api/pay/mock/confirm' && req.method === 'POST') {
+          const payCfg = getPlatformPaySettings();
+          const realPay = payLib.payConfigured(payCfg);
+          if (realPay && payCfg.payMockEnabled === false) {
+            return json(res, 403, { code: 403, msg: '平台已启用真实支付通道，禁止模拟付款确认' });
+          }
+          const orderNo = String(data.orderNo || data.id || '').trim();
+          if (!orderNo) return json(res, 400, { code: 400, msg: '缺少 orderNo' });
+          const settled = settleOrderInTenant(ctx.dataTenant, orderNo, 'MOCK_' + uid().toUpperCase(), 'mock');
+          return json(res, 200, { code: 200, msg: settled.alreadyPaid ? '订单已核销' : '演示支付成功，已实时入账', data: settled });
+        }
+        if (p === '/api/pay/config' && req.method === 'GET') {
+          requirePlatform();
+          const s = DB.settings || {};
+          return json(res, 200, { code: 200, data: Object.assign(payLib.describePay(s), {
+            payProvider: s.payProvider || 'mock',
+            payAppId: s.payAppId || '',
+            payPublicKey: s.payPublicKey || '',
+            payPrivateKey: s.payPrivateKey ? '******' : '',
+            payWebhookSecret: s.payWebhookSecret ? '******' : '',
+            payNotifyUrl: s.payNotifyUrl || '',
+            payMockEnabled: s.payMockEnabled !== false,
+          }) });
+        }
+        if (p === '/api/pay/config' && req.method === 'POST') {
+          requirePlatform();
+          const patch = {};
+          ['payProvider', 'payAppId', 'payPublicKey', 'payPrivateKey', 'payWebhookSecret', 'payNotifyUrl', 'payMockEnabled']
+            .forEach((k) => { if (k in data) patch[k] = data[k]; });
+          if (patch.payPrivateKey === '******') delete patch.payPrivateKey;
+          if (patch.payWebhookSecret === '******') delete patch.payWebhookSecret;
+          const r = mergeSettings(patch); saveDB();
+          store.audit(ctx, '平台', '支付配置', patch.payProvider || '', mergeSummary(r).slice(0, 200), ctx.ip);
+          return json(res, 200, { code: 200, msg: '支付配置已保存', data: payLib.describePay(DB.settings) });
         }
 
         /* -------- AI 配置 -------- */
@@ -3059,6 +4545,10 @@ const server = http.createServer(async (req, res) => {
           return json(res, 200, { code: 200, msg: 'AI 配置已保存', data: { configured: ai.configured() }, ignored: r.ignored });
         }
         if (p === '/api/ai/test' && req.method === 'POST') return json(res, 200, { code: 200, data: await ai.test() });
+        if (p === '/api/ai/probe' && (req.method === 'GET' || req.method === 'POST')) {
+          const quick = u.searchParams.get('quick') === '1' || !!(data && data.quick);
+          return json(res, 200, { code: 200, data: await ai.probe({ quick }) });
+        }
 
         /* -------- 直播平台能力表 / 平台运行配置 -------- */
         if (p === '/api/platform-caps' && req.method === 'GET') {
@@ -3082,18 +4572,21 @@ const server = http.createServer(async (req, res) => {
 
         /* -------- 云播控：WS 指令流 / 会话 / 互动语 -------- */
         if (p === '/api/live/protocol' && req.method === 'GET') {
+          const resolvedTts = resolveTenantTtsSettings(DB.settings || {});
           return json(res, 200, { code: 200, data: {
             protocol: protocol.describe(),
             interaction: interaction.describe(),
-            tts: tts.describe(DB.settings || {}),
-            voiceClone: voiceClone.describe(DB.settings || {}),
+            tts: Object.assign({}, tts.describe(resolvedTts), { sourceMode: resolvedTts._ttsSourceMode || 'none' }),
+            voiceClone: Object.assign({}, voiceClone.describe(resolvedTts), { sourceMode: resolvedTts._ttsSourceMode || 'none' }),
+            aiConfigured: ai.configured(),
+            aiSourceMode: ai.resolveConfig().sourceMode,
+            hasFfmpeg: audioFrag.hasFfmpeg(),
             hub: liveHub.stats(),
           } });
         }
         if (p === '/api/live/sessions' && req.method === 'GET') {
           return json(res, 200, { code: 200, data: {
             sessions: liveHub.describe(), stats: liveHub.stats(),
-            bullets: bulletCollectorStats(),
             playerPath: '/player.html',
           } });
         }
@@ -3108,16 +4601,121 @@ const server = http.createServer(async (req, res) => {
           const file = path.basename(decodeURIComponent(audioM[1]));
           const fp = path.join(TTS_CACHE_DIR, file);
           if (!fp.startsWith(TTS_CACHE_DIR) || !fs.existsSync(fp)) return json(res, 404, { code: 404, msg: '音频不存在' });
-          const ext = path.extname(fp).toLowerCase();
-          res.writeHead(200, {
-            'Content-Type': MIME[ext] || 'application/octet-stream',
-            'Cache-Control': 'public, max-age=3600', 'Accept-Ranges': 'bytes'
+          return serveAudioFile(req, res, fp, 'public, max-age=3600');
+        }
+
+        /* -------- 碎音频切片库 & 二次创作 -------- */
+        if (p === '/api/live/fragments' && req.method === 'GET') {
+          const rows = (DB.audioFragments || []).map((pool) => {
+            const copy = Object.assign({}, pool);
+            copy.slices = (pool.slices || []).map((sl) => Object.assign({}, sl, {
+              url: fragmentUrl(ctx.dataTenant, pool.id, sl.file),
+            }));
+            return copy;
           });
-          return res.end(fs.readFileSync(fp));
+          return json(res, 200, { code: 200, data: { items: rows, hasFfmpeg: audioFrag.hasFfmpeg() } });
+        }
+        if (p === '/api/live/fragments/upload' && req.method === 'POST') {
+          const b64 = String(data.dataBase64 || '').replace(/^data:[^;]+;base64,/, '');
+          if (!b64) return json(res, 400, { code: 400, msg: '缺少音频内容（dataBase64）' });
+          const rawBuf = Buffer.from(b64, 'base64');
+          if (!rawBuf.length) return json(res, 400, { code: 400, msg: '音频内容无效' });
+          const poolId = 'pool_' + uid();
+          const poolDir = path.join(audioFrag.fragmentDir(DATA_DIR), path.basename(ctx.dataTenant), poolId);
+          const sliced = audioFrag.sliceUploadedAudio({
+            buffer: rawBuf,
+            filename: String(data.filename || 'upload.wav'),
+            outDir: poolDir,
+            chunkSec: Number(data.chunkSec) || 12,
+            jitter: Number(data.jitter) || 0.2,
+            silenceDb: Number(data.silenceDb) || -36,
+          });
+          if (!sliced.ok) return json(res, 400, { code: 400, msg: sliced.error || '切片失败' });
+          const item = {
+            id: poolId,
+            name: String(data.name || sliced.sourceName || '碎音频池').slice(0, 60),
+            role: ['host', 'aux', 'remix'].includes(data.role) ? data.role : 'host',
+            sourceName: String(data.filename || 'upload.wav').slice(0, 80),
+            chunkSec: Number(data.chunkSec) || 12,
+            count: sliced.count,
+            totalSec: sliced.totalSec,
+            slices: sliced.slices.map((sl) => Object.assign({}, sl, {
+              url: fragmentUrl(ctx.dataTenant, poolId, sl.file),
+            })),
+            createdAt: now(),
+          };
+          if (!Array.isArray(DB.audioFragments)) DB.audioFragments = [];
+          DB.audioFragments.unshift(item);
+          saveDB();
+          store.audit(ctx, 'AI直播', '上传碎音频切片', item.name, item.count + '片/' + item.totalSec + 's', ctx.ip);
+          return json(res, 200, { code: 200, data: { item, hasFfmpeg: audioFrag.hasFfmpeg() } });
+        }
+        if (p === '/api/live/fragments/remix' && req.method === 'POST') {
+          const srcId = String(data.poolId || data.id || '');
+          const src = (DB.audioFragments || []).find((x) => x.id === srcId);
+          if (!src) return json(res, 404, { code: 404, msg: '原碎音频池不存在' });
+          const srcDir = path.join(audioFrag.fragmentDir(DATA_DIR), path.basename(ctx.dataTenant), src.id);
+          const outId = 'pool_' + uid();
+          const outDir = path.join(audioFrag.fragmentDir(DATA_DIR), path.basename(ctx.dataTenant), outId);
+          const remixed = audioFrag.createRemixPool({
+            srcSlices: src.slices || [],
+            srcDir,
+            outDir,
+            skipWords: data.skipWords || '',
+            maxSlices: Number(data.maxSlices) || 40,
+          });
+          if (!remixed.ok) return json(res, 400, { code: 400, msg: remixed.error || '二创混音失败' });
+          const item = {
+            id: outId,
+            name: String(data.name || (src.name + '·二创')).slice(0, 60),
+            role: 'remix',
+            sourceName: src.name,
+            chunkSec: src.chunkSec || 12,
+            count: remixed.count,
+            totalSec: remixed.totalSec,
+            slices: remixed.slices.map((sl) => Object.assign({}, sl, {
+              url: fragmentUrl(ctx.dataTenant, outId, sl.file),
+            })),
+            createdAt: now(),
+          };
+          DB.audioFragments.unshift(item);
+          saveDB();
+          store.audit(ctx, 'AI直播', '碎音频二创', item.name, item.count + '片', ctx.ip);
+          return json(res, 200, { code: 200, data: { item } });
+        }
+        if (p === '/api/live/fragments/delete' && req.method === 'POST') {
+          const pid = String(data.id || '');
+          const idx = (DB.audioFragments || []).findIndex((x) => x.id === pid);
+          if (idx < 0) return json(res, 404, { code: 404, msg: '碎音频池不存在' });
+          const removed = DB.audioFragments.splice(idx, 1)[0];
+          try {
+            const dir = path.join(audioFrag.fragmentDir(DATA_DIR), path.basename(ctx.dataTenant), path.basename(removed.id));
+            if (dir.startsWith(audioFrag.fragmentDir(DATA_DIR)) && fs.existsSync(dir)) {
+              fs.rmSync(dir, { recursive: true, force: true });
+            }
+          } catch (e) { /* ignore disk cleanup error */ }
+          saveDB();
+          store.audit(ctx, 'AI直播', '删除碎音频池', removed.name || pid, '', ctx.ip);
+          return json(res, 200, { code: 200, ok: true });
+        }
+        const fragFileM = p.match(/^\/api\/live\/fragments\/([^/]+)\/([^/]+)\/([^/]+)$/);
+        if (fragFileM && req.method === 'GET') {
+          const tid0 = path.basename(decodeURIComponent(fragFileM[1]));
+          if (tid0 !== path.basename(ctx.dataTenant) && ctx.tenantId !== PLATFORM_TENANT) {
+            return json(res, 403, { code: 403, msg: '无权访问该碎音频' });
+          }
+          const pid0 = path.basename(decodeURIComponent(fragFileM[2]));
+          const fn0 = path.basename(decodeURIComponent(fragFileM[3]));
+          const baseDir = audioFrag.fragmentDir(DATA_DIR);
+          const fp2 = path.join(baseDir, tid0, pid0, fn0);
+          if (!fp2.startsWith(baseDir) || !fs.existsSync(fp2)) return json(res, 404, { code: 404, msg: '碎音频片段不存在' });
+          return serveAudioFile(req, res, fp2, 'private, max-age=3600');
         }
         /** 音色复刻能力（前端据此显示「真实复刻 / 演示模式」徽章） */
         if (p === '/api/voice/capabilities' && req.method === 'GET') {
-          return json(res, 200, { code: 200, data: Object.assign({}, voiceClone.describe(DB.settings || {}), {
+          const resolvedTts = resolveTenantTtsSettings(DB.settings || {});
+          return json(res, 200, { code: 200, data: Object.assign({}, voiceClone.describe(resolvedTts), {
+            sourceMode: resolvedTts._ttsSourceMode || 'none',
             publicBaseUrl: publicBaseUrl(req),
             activeVoices: (DB.voiceClones || []).filter((x) => x.mode !== 'demo').length,
           }) });
@@ -3174,15 +4772,143 @@ const server = http.createServer(async (req, res) => {
         if (p === '/api/live/hub' && req.method === 'POST') {
           const taskId = String(data.taskId || '');
           const op = String(data.op || '');
+          const tRef = (DB.liveTasks || []).find((x) => x.id === taskId);
           let out;
-          if (op === 'pause') out = liveHub.pause(taskId);
-          else if (op === 'resume') out = liveHub.resume(taskId);
-          else if (op === 'close') out = liveHub.close(taskId);
-          else if (op === 'push') out = await liveHub.pushForced(taskId, {
-            kind: '手动插播', text: String(data.text || '').slice(0, 500), source: '控制台',
-          });
+          if (op === 'pause') {
+            if (tRef && tRef.status === eng.STATUS.LIVE) {
+              Object.assign(tRef, eng.pause(tRef, Date.now()).task);
+              pushPlayLog(tRef, { type: '状态', name: '暂停', text: '云播控暂停' });
+              saveDB();
+            }
+            out = liveHub.pause(taskId);
+          } else if (op === 'resume') {
+            if (tRef && tRef.status === eng.STATUS.PAUSED) {
+              Object.assign(tRef, eng.resume(tRef, Date.now()).task);
+              pushPlayLog(tRef, { type: '状态', name: '恢复', text: '云播控恢复' });
+              saveDB();
+            }
+            out = liveHub.resume(taskId);
+          } else if (op === 'close') {
+            if (tRef && (tRef.status === eng.STATUS.LIVE || tRef.status === eng.STATUS.PAUSED)) {
+              stopTaskInternal(tRef, Date.now());
+              out = { ok: true };
+            } else {
+              out = liveHub.close(taskId);
+            }
+          } else if (op === 'push') {
+            let text = String(data.text || '').slice(0, 500);
+            const sess = liveHub.sessions.get(taskId);
+            const lang = (sess && sess.cfg && sess.cfg.language) || '';
+            if (text && (data.translate || liveAi.isForeignLanguage(lang))) {
+              const tr = await liveAi.translateForLive({ text, targetLanguage: lang || '英语', ai });
+              if (tr && tr.text) text = tr.text;
+            }
+            out = await liveHub.pushForced(taskId, {
+              kind: '手动插播', text, source: '控制台',
+            });
+          }
           else return json(res, 400, { code: 400, msg: '未知操作：' + op });
           store.audit(ctx, 'AI直播', '云播控' + op, taskId, String(data.text || '').slice(0, 60), ctx.ip);
+          return json(res, 200, { code: 200, data: out });
+        }
+
+        /* -------- 多平台实时弹幕直连采集（Batch 3 + 扩展增强） -------- */
+        if (p === '/api/barrage/catalog' && req.method === 'GET') {
+          const st = DB.settings || {};
+          return json(res, 200, { code: 200, data: {
+            platforms: barrageCol.catalogSummary(),
+            config: {
+              barrageSignApiUrl: st.barrageSignApiUrl || '',
+              barrageSignApiKey: st.barrageSignApiKey ? '******' : '',
+              barrageBiliCookie: st.barrageBiliCookie ? '******' : '',
+              barrageAutoReply: st.barrageAutoReply !== false,
+              signConfigured: !!st.barrageSignApiUrl,
+              biliCookieConfigured: !!st.barrageBiliCookie,
+            },
+          } });
+        }
+        if (p === '/api/barrage/config' && req.method === 'POST') {
+          if (!isAdmin(ctx.role)) return json(res, 403, { code: 403, msg: '仅管理员可修改弹幕采集配置' });
+          const patch = {
+            barrageSignApiUrl: data.barrageSignApiUrl !== undefined ? String(data.barrageSignApiUrl || '').trim() : undefined,
+            barrageSignApiKey: (data.barrageSignApiKey && data.barrageSignApiKey !== '******') ? String(data.barrageSignApiKey) : undefined,
+            barrageBiliCookie: (data.barrageBiliCookie && data.barrageBiliCookie !== '******') ? String(data.barrageBiliCookie).trim() : undefined,
+            barrageAutoReply: data.barrageAutoReply !== undefined ? !!data.barrageAutoReply : undefined,
+          };
+          Object.keys(patch).forEach((k) => { if (patch[k] === undefined) delete patch[k]; });
+          const r = mergeSettings(patch);
+          saveDB();
+          store.audit(ctx, 'AI直播', '更新弹幕网关配置', patch.barrageSignApiUrl || '', '', ctx.ip);
+          return json(res, 200, { code: 200, msg: '弹幕采集配置已保存', ignored: r.ignored });
+        }
+        if (p === '/api/barrage/parse-url' && req.method === 'POST') {
+          const parsed = await barrageCol.resolveShareUrl(data.url || data.shareUrl || '', data.platform || '');
+          return json(res, parsed.ok ? 200 : 400, { code: parsed.ok ? 200 : 400, msg: parsed.error || 'ok', data: parsed });
+        }
+        if (p === '/api/barrage/status' && req.method === 'GET') {
+          const taskId = u.searchParams.get('taskId') || '';
+          const tasks = DB.liveTasks || [];
+          const list = barrageHub.list(ctx.dataTenant);
+          const tok = taskId ? barrageToken(ctx.dataTenant, taskId) : (tasks[0] ? barrageToken(ctx.dataTenant, tasks[0].id) : '');
+          const refId = taskId || (tasks[0] ? tasks[0].id : '');
+          const base = publicBaseUrl(req);
+          return json(res, 200, { code: 200, data: {
+            collectors: list,
+            active: taskId ? barrageHub.get(taskId) : (list[0] || null),
+            collectorToken: tok,
+            ingestUrl: base + '/api/barrage/ingest',
+            companionUrl: refId ? (`${base}/api/barrage/companion.user.js?taskId=${encodeURIComponent(refId)}&token=${encodeURIComponent(tok)}`) : '',
+            extensionZipUrl: refId ? (`${base}/api/barrage/extension.zip?taskId=${encodeURIComponent(refId)}&token=${encodeURIComponent(tok)}`) : '',
+          } });
+        }
+        if (p === '/api/barrage/start' && req.method === 'POST') {
+          const taskId = String(data.taskId || '').trim();
+          if (!taskId) return json(res, 400, { code: 400, msg: '请选择需要接入弹幕的直播任务' });
+          const task = (DB.liveTasks || []).find((x) => x.id === taskId);
+          if (!task) return json(res, 404, { code: 404, msg: '直播任务不存在' });
+          const st = DB.settings || {};
+          const sess = await barrageHub.startCollector({
+            tenantId: ctx.dataTenant,
+            taskId,
+            platform: data.platform || task.platform || 'douyin',
+            roomId: data.roomId || '',
+            shareUrl: data.shareUrl || data.url || '',
+            mode: data.mode || 'auto',
+            signApiUrl: st.barrageSignApiUrl || '',
+            signApiKey: st.barrageSignApiKey || '',
+            biliCookie: st.barrageBiliCookie || '',
+          });
+          const tok = barrageToken(ctx.dataTenant, taskId);
+          const base = publicBaseUrl(req);
+          store.audit(ctx, 'AI直播', '启动弹幕直连', taskId, `${sess.platform}:${sess.mode}`, ctx.ip);
+          return json(res, 200, { code: 200, data: Object.assign({}, sess, {
+            collectorToken: tok,
+            ingestUrl: base + '/api/barrage/ingest',
+            companionUrl: `${base}/api/barrage/companion.user.js?taskId=${encodeURIComponent(taskId)}&token=${encodeURIComponent(tok)}`,
+            extensionZipUrl: `${base}/api/barrage/extension.zip?taskId=${encodeURIComponent(taskId)}&token=${encodeURIComponent(tok)}`,
+            cliCommand: `node scripts/barrage-bridge.js --ingest=${base}/api/barrage/ingest --task=${taskId} --token=${tok} --url=${sess.shareUrl || 'https://live.bilibili.com/' + (sess.roomId || '房间号')}`,
+          }) });
+        }
+        if (p === '/api/barrage/stop' && req.method === 'POST') {
+          const taskId = String(data.taskId || '').trim();
+          const out = barrageHub.stopCollector(taskId);
+          store.audit(ctx, 'AI直播', '停止弹幕直连', taskId, '', ctx.ip);
+          return json(res, 200, { code: 200, data: out });
+        }
+        if (p === '/api/barrage/test-simulate' && req.method === 'POST') {
+          const taskId = String(data.taskId || '').trim();
+          if (!taskId) return json(res, 400, { code: 400, msg: '缺少 taskId' });
+          const events = Array.isArray(data.events) ? data.events : [{
+            kind: String(data.kind || 'reply'),
+            nickname: String(data.nickname || '测试观众'),
+            content: String(data.content || '这件衣服怎么洗，会缩水吗？'),
+            giftName: String(data.giftName || '小星星'),
+            giftCount: Number(data.giftCount) || 1,
+            online: Number(data.online) || 128,
+          }];
+          const out = await barrageHub.ingestEvents({
+            tenantId: ctx.dataTenant, taskId, platform: data.platform || 'douyin', events,
+          });
           return json(res, 200, { code: 200, data: out });
         }
 
@@ -3214,9 +4940,88 @@ const server = http.createServer(async (req, res) => {
         /* -------- 平台控制台 -------- */
         if (p === '/api/platform/overview' && req.method === 'GET') {
           requirePlatform();
+          const brands = Array.isArray(DB.brands) && DB.brands.length ? DB.brands : [brandLib.defaultBrand()];
           return json(res, 200, { code: 200, data: {
-            stats: store.stats(), tenants: store.listTenants(), audit: store.listAudit({ limit: 50 })
+            stats: store.stats(), tenants: store.listTenants(), audit: store.listAudit({ limit: 50 }),
+            brands, pay: payLib.describePay(DB.settings || {}),
           } });
+        }
+        /* -------- 平台托管全局 AI / TTS 密钥池（供新租户零配置开箱即用） -------- */
+        if (p === '/api/platform/hosted-keys' && req.method === 'GET') {
+          requirePlatform();
+          const s = DB.settings || {};
+          return json(res, 200, { code: 200, data: {
+            aiProvider: s.aiProvider || 'local',
+            aiBaseUrl: s.aiBaseUrl || '',
+            aiModel: s.aiModel || '',
+            aiApiKey: s.aiApiKey ? '******' : '',
+            aiReady: !!(s.aiProvider && s.aiProvider !== 'local' && s.aiApiKey),
+            ttsProvider: s.ttsProvider || '',
+            ttsBaseUrl: s.ttsBaseUrl || '',
+            ttsModel: s.ttsModel || '',
+            ttsVoice: s.ttsVoice || '',
+            ttsFormat: s.ttsFormat || 'mp3',
+            ttsApiKey: s.ttsApiKey ? '******' : '',
+            voiceCloneTargetModel: s.voiceCloneTargetModel || tts.DEFAULT_ALIYUN_MODEL,
+            ttsReady: tts.configured(s),
+          } });
+        }
+        if (p === '/api/platform/hosted-keys' && req.method === 'POST') {
+          requirePlatform();
+          const patch = {};
+          [
+            'aiProvider', 'aiBaseUrl', 'aiModel', 'aiApiKey',
+            'ttsProvider', 'ttsBaseUrl', 'ttsModel', 'ttsVoice', 'ttsFormat', 'ttsApiKey', 'voiceCloneTargetModel',
+          ].forEach((k) => { if (k in data) patch[k] = data[k]; });
+          if (patch.aiApiKey === '******') delete patch.aiApiKey;
+          if (patch.ttsApiKey === '******') delete patch.ttsApiKey;
+          const r = mergeSettings(patch);
+          saveDB();
+          store.audit(ctx, '平台', '托管密钥池配置', patch.ttsProvider || patch.aiProvider || '', mergeSummary(r).slice(0, 200), ctx.ip);
+          return json(res, 200, { code: 200, msg: '平台托管密钥池已更新（密钥加密落盘，租户不可见）', data: {
+            aiReady: ai.configured(DB.settings || {}),
+            ttsReady: tts.configured(DB.settings || {}),
+          } });
+        }
+        /* -------- 平台白标 OEM 品牌管理 -------- */
+        if (p === '/api/platform/brands' && req.method === 'GET') {
+          requirePlatform();
+          const brands = Array.isArray(DB.brands) ? DB.brands : [];
+          return json(res, 200, { code: 200, data: { items: brands, defaultBrand: brandLib.defaultBrand() } });
+        }
+        if (p === '/api/platform/brands' && req.method === 'POST') {
+          requirePlatform();
+          if (!Array.isArray(DB.brands)) DB.brands = [];
+          const br = brandLib.normalizeBrand(data);
+          if (DB.brands.some((x) => x.code === br.code)) {
+            return json(res, 400, { code: 400, msg: '品牌编码已存在：' + br.code });
+          }
+          DB.brands.unshift(br);
+          saveDB();
+          store.audit(ctx, '平台', '新增OEM品牌', br.name, `${br.code} / ${br.domain || '-'}`, ctx.ip);
+          return json(res, 200, { code: 200, msg: 'OEM 品牌已创建', data: br });
+        }
+        const brMatch = p.match(/^\/api\/platform\/brands\/([^/]+)$/);
+        if (brMatch) {
+          requirePlatform();
+          const bid = decodeURIComponent(brMatch[1]);
+          if (!Array.isArray(DB.brands)) DB.brands = [];
+          const idx = DB.brands.findIndex((x) => x.id === bid || x.code === bid);
+          if (idx < 0) return json(res, 404, { code: 404, msg: 'OEM 品牌不存在' });
+          if (req.method === 'PATCH') {
+            const updated = brandLib.normalizeBrand(data, DB.brands[idx]);
+            DB.brands[idx] = updated;
+            saveDB();
+            store.audit(ctx, '平台', '修改OEM品牌', updated.name, updated.code, ctx.ip);
+            return json(res, 200, { code: 200, msg: 'OEM 品牌已更新', data: updated });
+          }
+          if (req.method === 'DELETE') {
+            const removed = DB.brands.splice(idx, 1)[0];
+            saveDB();
+            store.audit(ctx, '平台', '删除OEM品牌', removed.name, removed.code, ctx.ip);
+            return json(res, 200, { code: 200, msg: '已删除' });
+          }
+          return json(res, 405, { code: 405, msg: '方法不支持' });
         }
         if (p === '/api/platform/tenants' && req.method === 'POST') {
           requirePlatform();
@@ -3233,7 +5038,7 @@ const server = http.createServer(async (req, res) => {
 
           if (!sub && req.method === 'PATCH') {
             const patch = {};
-            ['name', 'plan', 'status', 'trialEndsAt', 'expireAt', 'note', 'contact'].forEach(k => { if (k in data) patch[k] = data[k]; });
+            ['name', 'plan', 'status', 'brandId', 'trialEndsAt', 'expireAt', 'note', 'contact'].forEach(k => { if (k in data) patch[k] = data[k]; });
             if (tid === PLATFORM_TENANT && 'status' in patch && patch.status !== '正常') throw new Error('平台租户不可停用');
             const out = store.updateTenant(tid, patch);
             store.audit(ctx, '平台', '调整租户', out.name, JSON.stringify(patch).slice(0, 200), ctx.ip);
@@ -3362,6 +5167,12 @@ const hubTicker = setInterval(() => {
   liveHub.tick().catch(e => console.error('[live-hub] tick: ' + e.message));
 }, Number(process.env.LIVE_HUB_TICK_MS) || 5000);
 if (hubTicker.unref) hubTicker.unref();
+
+/** 自动排班 & 分时段话术策略巡检：每 15 秒扫一次 */
+const scheduleTicker = setInterval(() => {
+  runLiveSchedulerTick(Date.now());
+}, Number(process.env.LIVE_SCHEDULE_TICK_MS) || 15000);
+if (scheduleTicker.unref) scheduleTicker.unref();
 
 // 每日自动备份（独立子进程，默认 03:00；BACKUP_ENABLED=0 可关）
 const backupJob = startBackupScheduler();

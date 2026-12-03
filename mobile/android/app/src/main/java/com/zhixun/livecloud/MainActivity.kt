@@ -2,11 +2,15 @@ package com.zhixun.livecloud
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.WindowManager
 import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
@@ -32,8 +36,10 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var web: WebView
     private var pendingAudioPermission: PermissionRequest? = null
+    private var floatActionReceiver: BroadcastReceiver? = null
 
     private val REQ_AUDIO = 2001
+    private val REQ_OVERLAY = 2003
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -122,6 +128,20 @@ class MainActivity : AppCompatActivity() {
 
         web.loadUrl(ShellConfig.entryUrl)
 
+        floatActionReceiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                val cmd = intent?.getStringExtra(FloatingControlService.EXTRA_CMD) ?: return
+                val payload = "{\"type\":\"floatAction\",\"action\":\"$cmd\"}"
+                web.evaluateJavascript("window.ZX_SHELL_CALLBACK && window.ZX_SHELL_CALLBACK('$payload')", null)
+            }
+        }
+        val filter = IntentFilter(FloatingControlService.BROADCAST_ACTION)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(floatActionReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(floatActionReceiver, filter)
+        }
+
         // Android 13+ 通知权限（不申请则通知栏不显示）
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
@@ -157,6 +177,30 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** 开启 / 关闭悬浮提词控场球（首次自动跳转授予 SYSTEM_ALERT_WINDOW） */
+    fun setFloatingBall(on: Boolean, text: String) {
+        runOnUiThread {
+            if (!on) {
+                startService(Intent(this, FloatingControlService::class.java).apply {
+                    action = FloatingControlService.ACTION_HIDE
+                })
+                return@runOnUiThread
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+                Toast.makeText(this, "请开启悬浮窗权限以便跨应用提词控场", Toast.LENGTH_LONG).show()
+                startActivityForResult(
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")),
+                    REQ_OVERLAY
+                )
+                return@runOnUiThread
+            }
+            startService(Intent(this, FloatingControlService::class.java).apply {
+                action = FloatingControlService.ACTION_SHOW
+                putExtra(FloatingControlService.EXTRA_TEXT, text)
+            })
+        }
+    }
+
     override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, perms, results)
         if (code == REQ_AUDIO) {
@@ -172,20 +216,26 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onPause() {
+        super.onPause()
+        // 注意：这里不能 destroy WebView，否则直播队列会断；开启悬浮球时保持 WebView 定时器运行以便跨应用切句
+        web.onPause()
+        if (!FloatingControlService.isRunning) {
+            web.pauseTimers()   // 省电；音频由前台 Service 维持
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        web.onResume()
+        web.resumeTimers()
         // 回到前台时通知 H5 重新申请常亮（浏览器会在后台回收 wakelock）
         web.evaluateJavascript("window.ZX_SHELL_CALLBACK && window.ZX_SHELL_CALLBACK('{\"type\":\"resume\"}')", null)
     }
 
-    override fun onPause() {
-        super.onPause()
-        // 注意：这里不能 destroy WebView，否则直播队列会断
-        web.onPause()
-        web.pauseTimers()   // 省电；音频由前台 Service 维持
-    }
-
     override fun onDestroy() {
+        floatActionReceiver?.let { unregisterReceiver(it) }
+        stopService(Intent(this, FloatingControlService::class.java))
         stopService(Intent(this, LiveService::class.java))
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         super.onDestroy()

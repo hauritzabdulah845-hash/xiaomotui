@@ -172,6 +172,31 @@ test('话术分段：没有小标题时按句号切，每 3 句一段', () => {
   assert.equal(blocks[0].text, '第一句。第二句。第三句。');
 });
 
+test('话术分段：自动截取多版本第1版并剥离排版线/时长标记/可换提示', () => {
+  const multiVer = [
+    '【版本 1｜整篇原样】',
+    '【第1段 · 开场】0-2分',
+    '欢迎新朋友进直播间，点个关注！',
+    '（可换：点关注进粉丝群 / 点左下角看详情）',
+    '',
+    '【第2段 · 核心卖点循环】3-5分',
+    '夏季冰丝防晒衣今天只要79元。',
+    '',
+    '──────────',
+    '',
+    '【版本 2｜逐句加过渡】',
+    '【第1段 · 开场】0-2分',
+    '版本二不要被播报出来。'
+  ].join('\n');
+  const blocks = eng.splitScript(multiVer);
+  assert.equal(blocks.length, 2);
+  assert.equal(blocks[0].name, '开场');
+  assert.equal(blocks[0].text, '欢迎新朋友进直播间，点个关注！');
+  assert.equal(blocks[1].name, '核心卖点循环');
+  assert.equal(blocks[1].text, '夏季冰丝防晒衣今天只要79元。');
+  assert.equal(blocks[1].loop, true);
+});
+
 test('话术分段：空文本返回空数组', () => {
   assert.deepEqual(eng.splitScript('   '), []);
 });

@@ -7,10 +7,7 @@
 <style>
   :root{
     --bg:#f4f6fb; --card:#fff; --line:#e3e8f2; --text:#182337; --sub:#6b7893;
-    --brand:#3457d5; --ok:#0e9f6e; --warn:#d98b0b; --err:#d94b4b; --soft:#eef2ff;
-  }
-  html[data-theme="dark"]{
-    --bg:#0d1220; --card:#161d33; --line:#2a3654; --text:#eef2ff; --sub:#93a3c4; --soft:#1e2c52;
+    --brand:#2f6bff; --ok:#1a7f4b; --warn:#b8860b; --err:#d94b4b; --soft:#eef3ff;
   }
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--text);
@@ -33,20 +30,20 @@
   .now{font-size:22px;line-height:1.55;min-height:96px;font-weight:600;
        background:var(--soft);border-radius:12px;padding:18px 20px;word-break:break-word}
   .now.empty{color:var(--sub);font-weight:400;font-size:15px}
-  .bar{height:8px;background:var(--line);border-radius:99px;overflow:hidden;margin:16px 0 8px}
-  .bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--brand),#6f8bf0);transition:width .25s}
+  .bar{height:8px;background:#e9eef8;border-radius:99px;overflow:hidden;margin:16px 0 8px}
+  .bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#2f6bff,#6d9bff);transition:width .25s}
   .kv{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:12px}
-  .kv div{background:var(--soft);border:1px solid var(--line);border-radius:9px;padding:9px 11px}
+  .kv div{background:#f7f9fd;border:1px solid var(--line);border-radius:9px;padding:9px 11px}
   .kv b{display:block;font-size:15px;margin-top:2px}
   .kv span{font-size:11px;color:var(--sub)}
   .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
-  button{border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:9px;
+  button{border:1px solid var(--line);background:#fff;color:var(--text);border-radius:9px;
          padding:8px 14px;font-size:13px;cursor:pointer;font-family:inherit}
   button:hover{border-color:var(--brand);color:var(--brand)}
   button.primary{background:var(--brand);border-color:var(--brand);color:#fff}
   button.primary:hover{opacity:.9;color:#fff}
   button:disabled{opacity:.45;cursor:not-allowed}
-  input,select{border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:inherit;background:var(--card);color:var(--text)}
+  input,select{border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:inherit;background:#fff;color:var(--text)}
   .login{margin-top:14px;padding:14px;border:1px dashed var(--brand);border-radius:10px;background:var(--soft)}
   .login p{margin:0 0 9px;font-size:12px;color:var(--sub)}
   .queue{list-style:none;margin:0;padding:0;max-height:180px;overflow:auto}
@@ -54,7 +51,7 @@
   .queue li:last-child{border:0}
   .queue b{color:var(--text);font-weight:600}
   .stats{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
-  .stats div{background:var(--soft);border:1px solid var(--line);border-radius:9px;padding:9px 11px}
+  .stats div{background:#f7f9fd;border:1px solid var(--line);border-radius:9px;padding:9px 11px}
   .stats b{display:block;font-size:17px}
   .stats span{font-size:11px;color:var(--sub)}
   .log{background:#101728;color:#cfd9ef;border-radius:10px;padding:12px;font:12px/1.7 Consolas,Monaco,monospace;
@@ -63,14 +60,7 @@
   .tip{font-size:12px;color:var(--sub);margin-top:10px}
   .pill{display:inline-block;background:var(--soft);color:var(--brand);border-radius:6px;
         padding:2px 8px;font-size:11px;margin-left:6px}
-  .hidden{display:none}
-  /* 运营视图：直播时常开的屏，藏调试面板、放大当前播报 */
-  body.ops .debug-only{display:none}
-  body.ops .grid{grid-template-columns:1fr;max-width:880px;margin:0 auto}
-  body.ops .now{font-size:30px;min-height:130px}
-  body.ops .now.empty{font-size:17px}
-  body.ops .queue{max-height:120px}
-  .view-btns{margin-left:auto;display:flex;gap:8px}
+  .hidden{display:none!important}
 </style>
 </head>
 <body>
@@ -81,16 +71,16 @@
     <span class="badge"><i class="dot" id="dot"></i><span id="statusText">未连接</span></span>
     <span class="badge" id="taskBadge">任务：—</span>
     <span class="badge" id="modeBadge">模式：—</span>
-    <span class="view-btns">
-      <button id="viewBtn" title="切换运营/调试视图">调试视图</button>
-      <button id="themeBtnP" title="切换深色/浅色">深色</button>
-    </span>
   </header>
 
   <div class="grid">
     <div>
       <div class="card">
         <h2>正在播报 <span class="pill" id="kindPill">—</span></h2>
+        <div class="login hidden" id="autoplayGate" style="margin:0 0 12px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:#fff7ed;border-color:#fb923c">
+          <div style="font-size:13px;color:#9a3412"><b>🔇 浏览器拦截了自动发声：</b>首次打开独立播放器需手动点击一次授权出声。</div>
+          <button class="primary" id="btnUnlockAudio" type="button">🔊 点此立即解锁出声</button>
+        </div>
         <div class="now empty" id="nowText">等待服务端下发第一条播报…</div>
         <div class="bar"><i id="barFill"></i></div>
         <div class="kv">
@@ -105,6 +95,63 @@
           <button id="btnNext">跳过本条</button>
           <button id="btnStop">断开</button>
           <button id="btnPull">要下一条</button>
+          <button id="btnDuck">🎙️ 开启真人插话避让</button>
+        </div>
+
+        <div class="row" style="align-items:center;margin-top:10px;background:#f7f9fd;border:1px solid var(--line);border-radius:10px;padding:10px 12px">
+          <span class="pill" id="duckState">真人避让：未开启</span>
+          <label style="font-size:12px;color:var(--sub);display:flex;align-items:center;gap:6px">
+            触发阈值 <input id="duckThresh" type="range" min="-55" max="-15" value="-34" style="width:110px">
+            <span id="duckThreshVal">-34 dB</span>
+          </label>
+          <select id="duckVol" style="font-size:12px;padding:5px 8px">
+            <option value="0.08">说话时压低到 8%</option>
+            <option value="0">说话时完全静音</option>
+            <option value="0.2">说话时压低到 20%</option>
+          </select>
+          <div style="flex:1;min-width:140px">
+            <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--sub);margin-bottom:4px">
+              <span>实时电平</span>
+              <span id="duckDbLabel" style="font-family:monospace">-- dB</span>
+            </div>
+            <div id="duckMeterWrap" style="position:relative;display:grid;grid-template-columns:repeat(16,1fr);gap:2px;height:14px;padding:2px;background:#0f172a;border-radius:6px">
+              <i class="vu-seg" style="background:#23304c;border-radius:2px"></i><i class="vu-seg" style="background:#23304c;border-radius:2px"></i>
+              <i class="vu-seg" style="background:#23304c;border-radius:2px"></i><i class="vu-seg" style="background:#23304c;border-radius:2px"></i>
+              <i class="vu-seg" style="background:#23304c;border-radius:2px"></i><i class="vu-seg" style="background:#23304c;border-radius:2px"></i>
+              <i class="vu-seg" style="background:#23304c;border-radius:2px"></i><i class="vu-seg" style="background:#23304c;border-radius:2px"></i>
+              <i class="vu-seg" style="background:#23304c;border-radius:2px"></i><i class="vu-seg" style="background:#23304c;border-radius:2px"></i>
+              <i class="vu-seg" style="background:#23304c;border-radius:2px"></i><i class="vu-seg" style="background:#23304c;border-radius:2px"></i>
+              <i class="vu-seg" style="background:#23304c;border-radius:2px"></i><i class="vu-seg" style="background:#23304c;border-radius:2px"></i>
+              <i class="vu-seg" style="background:#23304c;border-radius:2px"></i><i class="vu-seg" style="background:#23304c;border-radius:2px"></i>
+              <div id="duckThreshLine" style="position:absolute;top:0;bottom:0;width:2px;left:48%;background:#fbbf24"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="row" style="align-items:center;margin-top:8px;background:#f7f9fd;border:1px solid var(--line);border-radius:10px;padding:10px 12px">
+          <button id="btnBgmToggle" type="button">🎵 开启背景音乐 BGM</button>
+          <select id="bgmPreset" style="font-size:12px;padding:5px 8px">
+            <option value="warm">温馨好物（口播自动压低）</option>
+            <option value="upbeat">促单轻快节奏</option>
+            <option value="lounge">轻商务舒缓垫音</option>
+          </select>
+          <label style="font-size:12px;color:var(--sub);display:flex;align-items:center;gap:6px">
+            BGM 音量 <input id="bgmVol" type="range" min="0" max="60" value="22" style="width:90px">
+            <span id="bgmVolVal">22%</span>
+          </label>
+          <label style="font-size:12px;color:var(--brand);cursor:pointer">
+            📁 本地音乐 <input id="bgmFile" type="file" accept="audio/*" style="display:none">
+          </label>
+          <span class="pill" id="bgmState">BGM：未开启</span>
+        </div>
+
+        <div class="row" style="align-items:center;margin-top:8px">
+          <span style="font-size:12px;color:var(--sub)">音效垫音板（快捷键 Alt+1~5）：</span>
+          <button type="button" data-fx="ding">🔔 上链接叮咚</button>
+          <button type="button" data-fx="countdown">⏱️ 3-2-1 倒计时</button>
+          <button type="button" data-fx="applause">👏 掌声欢呼</button>
+          <button type="button" data-fx="rush">🔥 抢购铃</button>
+          <button type="button" data-fx="bell">📢 敲黑板</button>
         </div>
 
         <div class="login hidden" id="loginBox">
@@ -114,7 +161,7 @@
         </div>
       </div>
 
-      <div class="card debug-only" style="margin-top:16px">
+      <div class="card" style="margin-top:16px">
         <h2>模拟直播间事件（验证五类互动语 / 等待对齐）</h2>
         <div class="row" style="margin-top:0">
           <input id="nickInput" value="小美" style="width:110px" placeholder="昵称">
@@ -150,7 +197,7 @@
           <div><span>重连次数</span><b id="stRetry">0</b></div>
         </div>
       </div>
-      <div class="card debug-only" style="margin-top:16px">
+      <div class="card" style="margin-top:16px">
         <h2>指令流日志</h2>
         <div class="log" id="logBox"></div>
         <div class="tip">协议见 <code>GET /api/live/protocol</code>；断线按 1s→2s→4s…→15s 退避重连。</div>
@@ -160,25 +207,12 @@
 </div>
 
 <audio id="audio" preload="auto"></audio>
-
+<script src="/js/ducking.js"></script>
 <script>
 (function () {
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
   var audio = $('audio');
-
-  /* 视图与主题偏好：运营视图默认（直播常开屏），调试视图看日志/模拟 */
-  var view = localStorage.getItem('player_view') || 'ops';
-  var theme = localStorage.getItem('player_theme') || 'light';
-  function applyPrefs() {
-    document.body.classList.toggle('ops', view === 'ops');
-    document.documentElement.dataset.theme = theme;
-    $('viewBtn').textContent = view === 'ops' ? '调试视图' : '运营视图';
-    $('themeBtnP').textContent = theme === 'dark' ? '浅色' : '深色';
-  }
-  $('viewBtn').onclick = function () { view = view === 'ops' ? 'debug' : 'ops'; localStorage.setItem('player_view', view); applyPrefs(); };
-  $('themeBtnP').onclick = function () { theme = theme === 'dark' ? 'light' : 'dark'; localStorage.setItem('player_theme', theme); applyPrefs(); };
-  applyPrefs();
 
   var qs = new URLSearchParams(location.search);
   var taskId = qs.get('taskId') || '';
@@ -235,13 +269,6 @@
     progressTimer = setInterval(function () {
       var pos = f.url && audio.duration ? audio.currentTime * 1000 : (Date.now() - startedAt);
       var dur = f.url && audio.duration ? audio.duration * 1000 : estMs;
-      // 碎音频片段：进度按片段区间算，播到 endMs 就收尾
-      if (f.url && Number(f.endMs) > 0) {
-        var s0 = Number(f.startMs) || 0;
-        var e0 = Number(f.endMs);
-        if (pos >= e0) { finish(f, 'ended'); return; }
-        dur = e0 - s0; pos = Math.max(0, pos - s0);
-      }
       if (dur > 0) $('barFill').style.width = Math.min(100, Math.round(pos / dur * 100)) + '%';
       if (ws && ws.readyState === 1) send({ type: 'progress', seq: f.seq, positionMs: Math.round(pos), durationMs: Math.round(dur) });
     }, 1000);
@@ -260,13 +287,56 @@
     send({ type: 'played', seq: f.seq, itemId: f.itemId || '', playedMs: Date.now() - startedAt, reason: reason || 'ended' });
     log('播完 #' + f.seq + '（' + (reason || 'ended') + '）', 'ok');
     playing = false;
+    if (bgmMixer) bgmMixer.setSpeechActive(false);
     $('barFill').style.width = '0%';
     var wait = Math.max(0, Number(f.pauseMs) || 0);
     setTimeout(startNext, wait);
   }
 
+  function langToBcp47(l) {
+    var m = { '中文': 'zh-CN', '英语': 'en-US', '日语': 'ja-JP', '韩语': 'ko-KR', '泰语': 'th-TH', '越南语': 'vi-VN', '马来语': 'ms-MY', '印尼语': 'id-ID', '西班牙语': 'es-ES' };
+    return m[l] || (l && /^[a-z]{2}(-[A-Z]{2})?$/.test(l) ? l : 'zh-CN');
+  }
+
+  function showAutoplayGate() {
+    var gate = $('autoplayGate');
+    if (gate) gate.classList.remove('hidden');
+  }
+
+  if ($('btnUnlockAudio')) {
+    $('btnUnlockAudio').onclick = function () {
+      var gate = $('autoplayGate');
+      if (gate) gate.classList.add('hidden');
+      try {
+        if ('speechSynthesis' in window) {
+          var blank = new SpeechSynthesisUtterance('');
+          speechSynthesis.speak(blank);
+        }
+      } catch (e) {}
+      if (current && !finished) {
+        if (current.url) {
+          var p = audio.play();
+          if (p && p.catch) p.catch(function (err) { log('音频解锁失败：' + (err && err.message || err), 'err'); });
+          else log('🔊 已解锁音频播报', 'ok');
+        } else if ('speechSynthesis' in window && current.text) {
+          try {
+            var u = new SpeechSynthesisUtterance(String(current.text || ''));
+            u.lang = langToBcp47(current.language);
+            u.rate = Math.min(2, Math.max(0.5, Number(current.speed) || 1));
+            speechSynthesis.cancel();
+            speechSynthesis.speak(u);
+            log('🔊 已解锁本地语音播报', 'ok');
+          } catch (e) {}
+        }
+      } else {
+        log('🔊 播放器声音权限已解锁，等待下一条指令…', 'ok');
+      }
+    };
+  }
+
   function playItem(f) {
     current = f; finished = false; playing = true; paused = false;
+    if (bgmMixer) bgmMixer.setSpeechActive(true);
     startedAt = Date.now();
     estMs = Math.max(1200, Number(f.estMs) || 2000);
     // 每条至少占满估算时长：headless / 静音 / 未装语音包时 speechSynthesis 会
@@ -290,12 +360,6 @@
     if (f.url) {
       audio.src = f.url;
       audio.playbackRate = Math.min(2, Math.max(0.5, Number(f.speed) || 1));
-      // 碎音频片段：元数据就绪后 seek 到片段起点
-      if (Number(f.startMs) > 0) {
-        audio.onloadedmetadata = function () {
-          try { audio.currentTime = Number(f.startMs) / 1000; } catch (e) { /* ignore */ }
-        };
-      } else audio.onloadedmetadata = null;
       audio.onended = function () { finish(f, 'ended'); };
       audio.onerror = function () {
         stat.errors++; renderStats();
@@ -304,14 +368,26 @@
         finish(f, 'ended');
       };
       var pr = audio.play();
-      if (pr && pr.catch) pr.catch(function () { /* onerror 会接管 */ });
+      if (pr && pr.catch) pr.catch(function (err) {
+        if (err && (err.name === 'NotAllowedError' || String(err.message || '').indexOf('interact') >= 0)) {
+          showAutoplayGate();
+          log('浏览器阻止自动播放音频，请点击上方「点此立即解锁出声」', 'warn');
+        }
+      });
     } else if ('speechSynthesis' in window) {
       try {
         var u = new SpeechSynthesisUtterance(String(f.text || ''));
-        u.lang = 'zh-CN';
+        u.lang = langToBcp47(f.language);
         u.rate = Math.min(2, Math.max(0.5, Number(f.speed) || 1));
         u.onend = function () { /* 交给兜底 timer，保持时长节奏 */ };
-        u.onerror = function () { log('本地朗读不可用，按估算时长静默推进', 'warn'); };
+        u.onerror = function (ev) {
+          if (ev && ev.error === 'not-allowed') {
+            showAutoplayGate();
+            log('浏览器拦截了自动朗读，请点击上方「点此立即解锁出声」', 'warn');
+          } else {
+            log('本地朗读不可用，按估算时长静默推进', 'warn');
+          }
+        };
         speechSynthesis.cancel();   // 只清上一条残留，放在 speak 之前
         speechSynthesis.speak(u);
       } catch (e) { log('本地朗读不可用：' + e.message, 'warn'); }
@@ -354,11 +430,13 @@
         break;
       case 'pause':
         paused = true; audio.pause();
+        if (bgmMixer) bgmMixer.setSpeechActive(false);
         try { if ('speechSynthesis' in window) speechSynthesis.pause(); } catch (e) { /* ignore */ }
         log('服务端暂停', 'warn'); setStatus('已暂停', 'wait');
         break;
       case 'resume':
         paused = false;
+        if (bgmMixer) bgmMixer.setSpeechActive(!!playing);
         try { if ('speechSynthesis' in window) speechSynthesis.resume(); } catch (e) { /* ignore */ }
         if (current && current.url) audio.play().catch(function () {});
         log('服务端恢复', 'ok'); setStatus('直播中', 'on'); startNext();
@@ -367,6 +445,7 @@
       case 'closet':
         log('服务端关播：' + (o.reason || ''), 'warn');
         stopped = true; clearTimers(); audio.pause();
+        if (bgmMixer) bgmMixer.setSpeechActive(false);
         try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch (e) { /* ignore */ }
         setStatus('已结束', 'wait');
         if (ws) ws.close(1000, 'live ended');
@@ -376,6 +455,16 @@
         renderStats(); break;
       case 'upsuanli': log('余额更新：' + JSON.stringify(o).slice(0, 80)); break;
       case 'whatstatus': log('服务端状态：' + (o.status || '') + ' ' + (o.note || ''), o.status === 'forceRefresh' ? 'warn' : ''); break;
+      case 'soundfx':
+        if (window.LiveAudioTools && window.LiveAudioTools.playSoundEffect) {
+          window.LiveAudioTools.playSoundEffect(o.fxId || 'ding', o.volume != null ? o.volume : 0.8);
+        }
+        log('收到垫音指令：' + (o.label || o.fxId || 'ding'), 'ok');
+        break;
+      case 'pendingReply':
+        var pr = o.item || o;
+        log('半自动待确认弹幕 [' + (pr.nickname || '观众') + ']：' + String(pr.content || '').slice(0, 30), 'warn');
+        break;
       case 'sendAudio': send({ type: 'pull' }); break;
       case 'pong': break;
       case 'error': log('协议错误 ' + (o.code || '') + '：' + (o.msg || ''), 'err'); setStatus('异常', 'err'); break;
@@ -466,6 +555,120 @@
     $('loginBox').classList.add('hidden');
     attempt = 0; connect();
   };
+
+  if (window.LiveDucking) {
+    var segEls = document.querySelectorAll('#duckMeterWrap .vu-seg');
+    var paintPlayerVu = function (pct, db, enabled, threshDb) {
+      var lit = enabled ? Math.round((pct / 100) * segEls.length) : 0;
+      for (var i = 0; i < segEls.length; i++) {
+        segEls[i].style.background = i < lit ? (i >= 13 ? '#f43f5e' : (i >= 10 ? '#f59e0b' : '#10b981')) : '#23304c';
+      }
+      if ($('duckDbLabel')) $('duckDbLabel').textContent = enabled ? (db + ' dB') : '-- dB';
+      if ($('duckThreshLine') && threshDb != null) {
+        $('duckThreshLine').style.left = Math.max(0, Math.min(100, Math.round(((threshDb + 60) / 54) * 100))) + '%';
+      }
+    };
+    var duckCtrl = window.LiveDucking.createController({
+      audioEl: audio,
+      thresholdDb: -34,
+      duckVolume: 0.08,
+      onLevel: function (info) {
+        var pct = info.pct != null ? info.pct : Math.max(0, Math.min(100, Math.round(((info.db + 60) / 54) * 100)));
+        paintPlayerVu(pct, info.db, info.active, info.thresholdDb);
+      },
+      onState: function (st) {
+        if (!st.enabled) {
+          $('btnDuck').textContent = '🎙️ 开启真人插话避让';
+          $('duckState').textContent = '真人避让：未开启';
+          paintPlayerVu(0, -96, false, st.thresholdDb);
+        } else if (st.ducked) {
+          $('btnDuck').textContent = '🎙️ 关闭真人避让';
+          $('duckState').textContent = '🎙️ 检测到真人说话 · AI 已压低';
+        } else {
+          $('btnDuck').textContent = '🎙️ 关闭真人避让';
+          $('duckState').textContent = '监听中（无真人说话，正常出声）';
+        }
+      },
+    });
+    $('btnDuck').onclick = function () {
+      if (duckCtrl.isEnabled()) {
+        duckCtrl.stop();
+        log('已关闭真人插话避让');
+      } else {
+        duckCtrl.start().then(function () {
+          log('已开启麦克风真人插话避让（阈值 ' + $('duckThresh').value + ' dB）', 'ok');
+        }).catch(function (e) {
+          log('无法开启麦克风避让：' + (e && e.message || e), 'err');
+        });
+      }
+    };
+    $('duckThresh').oninput = function () {
+      $('duckThreshVal').textContent = this.value + ' dB';
+      duckCtrl.setThresholdDb(Number(this.value));
+      paintPlayerVu(0, -96, duckCtrl.isEnabled(), Number(this.value));
+    };
+    $('duckVol').onchange = function () {
+      duckCtrl.setDuckVolume(Number(this.value));
+    };
+  }
+
+  var bgmMixer = (window.LiveAudioTools && window.LiveAudioTools.createBgmMixer)
+    ? window.LiveAudioTools.createBgmMixer({ preset: 'warm', volume: 0.22, duckRatio: 0.22 })
+    : null;
+  if (bgmMixer) {
+    $('btnBgmToggle').onclick = function () {
+      if (bgmMixer.isEnabled()) {
+        bgmMixer.stop();
+        this.textContent = '🎵 开启背景音乐 BGM';
+        $('bgmState').textContent = 'BGM：未开启';
+      } else {
+        bgmMixer.start($('bgmPreset').value);
+        bgmMixer.setSpeechActive(playing && !paused);
+        this.textContent = '🔇 关闭背景音乐';
+        $('bgmState').textContent = '🎵 BGM 播放中（口播自动避让）';
+      }
+    };
+    $('bgmPreset').onchange = function () {
+      bgmMixer.setPreset(this.value);
+      if (bgmMixer.isEnabled()) $('bgmState').textContent = '🎵 BGM：' + this.options[this.selectedIndex].text;
+    };
+    $('bgmVol').oninput = function () {
+      $('bgmVolVal').textContent = this.value + '%';
+      bgmMixer.setVolume(Number(this.value) / 100);
+    };
+    $('bgmFile').onchange = function () {
+      var f = this.files && this.files[0];
+      if (!f) return;
+      var res = bgmMixer.loadCustomFile(f);
+      if (res && res.ok) {
+        if (!bgmMixer.isEnabled()) bgmMixer.start('custom');
+        bgmMixer.setSpeechActive(playing && !paused);
+        $('btnBgmToggle').textContent = '🔇 关闭背景音乐';
+        $('bgmState').textContent = '🎵 自定义 BGM：' + res.name;
+        log('已加载自定义背景音乐：' + res.name, 'ok');
+      }
+    };
+  }
+  var fxButtons = document.querySelectorAll('[data-fx]');
+  Array.prototype.forEach.call(fxButtons, function (btn) {
+    btn.onclick = function () {
+      var fx = btn.getAttribute('data-fx');
+      if (window.LiveAudioTools && window.LiveAudioTools.playSoundEffect) {
+        window.LiveAudioTools.playSoundEffect(fx, 0.85);
+        log('播放现场音效：' + btn.textContent.trim(), 'ok');
+      }
+    };
+  });
+  document.addEventListener('keydown', function (ev) {
+    if (!ev.altKey) return;
+    var map = { '1': 'ding', '2': 'countdown', '3': 'applause', '4': 'rush', '5': 'bell' };
+    var fx = map[ev.key];
+    if (fx && window.LiveAudioTools && window.LiveAudioTools.playSoundEffect) {
+      ev.preventDefault();
+      window.LiveAudioTools.playSoundEffect(fx, 0.85);
+      log('快捷键触发音效 Alt+' + ev.key + '：' + fx, 'ok');
+    }
+  });
   Array.prototype.forEach.call(document.querySelectorAll('[data-kind]'), function (b) {
     b.onclick = function () { fireBullet(b.getAttribute('data-kind')); };
   });
