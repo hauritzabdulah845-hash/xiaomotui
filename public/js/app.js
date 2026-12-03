@@ -206,7 +206,7 @@ function renderLogin() {
           '<div class="field"><label>联系人</label><input id="rn" placeholder="您的称呼"></div>' +
           '<div class="field"><label>手机号</label><input id="rp" placeholder="选填，便于平台联系"></div>' +
           '<div class="field"><label>登录账号 <i>*</i></label><input id="ru" placeholder="4-20 位字母、数字或下划线"></div>' +
-          '<div class="field"><label>密码 <i>*</i></label><input id="rw" type="password" placeholder="10 位以上（含大小写与数字）"></div>' +
+          '<div class="field"><label>密码 <i>*</i></label><input id="rw" type="password" placeholder="至少 8 位"></div>' +
           '<button class="btn primary" id="regBtn">开通试用（' + (tr.days || 3) + ' 天）</button>') +
       '<div class="tip">' + (tab === 'login' ? ('忘记密码请联系企业管理员' + (BRAND && BRAND.supportContact ? (' · 客服 ' + esc(BRAND.supportContact)) : '或平台客服。')) : ('开通即送 ' + (tr.liveHours || 2) + ' 小时直播时长 + ' + (tr.ttsChars || 20000) + ' 合成字符，' + (tr.days || 3) + ' 天免费体验。')) + '</div>' +
       '<div style="margin-top:14px;padding-top:12px;border-top:1px dashed var(--line);text-align:center">' +
@@ -272,20 +272,19 @@ async function enter(d) {
  * 后端同样拦着（4031），这里只是把界面切过去，避免用户看到一堆 403 提示。
  */
 function renderForceChange() {
-  const admin = ['平台超管', '超级管理员', '企业管理员'].includes(myRole());
-  const min = admin ? 12 : 10;
+  const min = 8;
   $('#nav').innerHTML = '';
   $('#crumb').innerHTML = '安全 / <b>设置新密码</b>';
   $('#content').innerHTML =
     '<div class="page-head"><h1>请设置新密码</h1><p>你正在使用初始口令登录。为了账号安全，修改后才能进入系统。</p></div>' +
     '<div class="panel box" style="max-width:620px">' +
     '<div class="field"><label>原密码</label><input id="fcOld" type="password" autocomplete="current-password" placeholder="初始口令"></div>' +
-    '<div class="field"><label>新密码</label><input id="fcNew" type="password" autocomplete="new-password" placeholder="至少 ' + min + ' 位，含大小写/数字/符号中的三类"></div>' +
+    '<div class="field"><label>新密码</label><input id="fcNew" type="password" autocomplete="new-password" placeholder="至少 ' + min + ' 位"></div>' +
     '<div class="field"><label>再输一次</label><input id="fcNew2" type="password" autocomplete="new-password"></div>' +
     '<div id="fcHint" class="tip">' + rulesText(min) + '</div>' +
     '<div style="margin-top:16px;display:flex;gap:10px"><button class="btn primary" id="fcSubmit">设置并进入系统</button>' +
     '<button id="fcLogout">退出登录</button></div>' +
-    '<div class="tip">管理员账号要求 ' + min + ' 位以上；不能是常见弱口令，也不能包含账号名。</div></div>';
+    '<div class="tip">密码至少 8 位；常见弱口令和包含账号名的密码不可使用。</div></div>';
   $('#avatar').textContent = USER ? (USER.name || USER.username || '管').slice(0, 1) : '管';
   $('#noticeDot').style.display = 'none';
   $('#fcSubmit').onclick = async () => {
@@ -312,7 +311,7 @@ function renderForceChange() {
   $('#fcLogout').onclick = doLogout;
 }
 function rulesText(min) {
-  return '至少 ' + min + ' 位；包含大写字母、小写字母、数字、符号中的至少三类；不能是连续键（qwer/1234）、重复片段（aaaa）、常见弱口令，也不能包含账号名。';
+  return '至少 ' + min + ' 位；不要求混合大小写、数字或符号，但不能是常见弱口令、连续键或重复字符，也不能包含账号名。';
 }
 
 /* ---------------- 布局与路由 ---------------- */
@@ -2330,14 +2329,13 @@ let OPS = null;
 function securityHTML() {
   const o = OPS;
   const me = (CTX && CTX.user) || {};
-  const admin = ['平台超管', '超级管理员', '企业管理员'].includes(myRole());
-  const min = admin ? 12 : 10;
+  const min = 8;
 
   const pwdPanel = '<div class="panel box"><h3>修改我的密码</h3>' +
     '<div class="tip">当前账号：' + esc(me.username || '') +
     (me.pwdAgeDays == null ? '（还没设置过自己的密码）' : '（距上次修改 ' + me.pwdAgeDays + ' 天）') + '</div>' +
     '<div class="field"><label>原密码</label><input id="spOld" type="password" autocomplete="current-password"></div>' +
-    '<div class="field"><label>新密码</label><input id="spNew" type="password" autocomplete="new-password" placeholder="至少 ' + min + ' 位，三类字符"></div>' +
+    '<div class="field"><label>新密码</label><input id="spNew" type="password" autocomplete="new-password" placeholder="至少 ' + min + ' 位"></div>' +
     '<div class="field"><label>再输一次</label><input id="spNew2" type="password" autocomplete="new-password"></div>' +
     '<div style="margin-top:14px"><button class="btn primary" id="spSubmit">保存新密码</button></div>' +
     '<div class="tip">' + rulesText(min) + ' 修改成功后其它设备会被强制退出登录。</div></div>';
@@ -3544,8 +3542,8 @@ async function loadTenants() {
       toast('已续期 ' + days + ' 天'); await loadTenants();
     });
     document.querySelectorAll('[data-pwd]').forEach(b => b.onclick = () => openForm('重置管理员密码 · ' + b.dataset.name,
-      [F('password', '新密码（至少 12 位）', 'password', [], true)], {}, async v => {
-        if (!v.password || v.password.length < 12) throw new Error('管理员密码至少 12 位');
+      [F('password', '新密码（至少 8 位）', 'password', [], true)], {}, async v => {
+        if (!v.password || v.password.length < 8) throw new Error('密码至少 8 位');
         const r = await api('/api/platform/tenants/' + b.dataset.pwd + '/reset-admin', 'POST', { password: v.password });
         toast(r.msg || '已重置'); await loadTenants();
       }));
@@ -3606,7 +3604,7 @@ function openTenantForm() {
   ], { plan: '试用', days: 3, brandCode: '', demo: '空数据（正式使用）' }, async v => {
     if (!v.name || v.name.length < 2) throw new Error('请填写企业名称');
     if (!/^[a-zA-Z0-9_]{4,20}$/.test(v.adminUsername || '')) throw new Error('账号需为 4-20 位字母、数字或下划线');
-    if (!v.adminPassword || v.adminPassword.length < 10) throw new Error('初始密码至少 10 位（含大小写与数字）');
+    if (!v.adminPassword || v.adminPassword.length < 8) throw new Error('初始密码至少 8 位');
     const hitBrand = (PLATFORM.brands || []).find(b => b.code === v.brandCode);
     const r = await api('/api/platform/tenants', 'POST', {
       name: v.name.trim(), adminName: v.adminName, adminUsername: v.adminUsername.trim(),

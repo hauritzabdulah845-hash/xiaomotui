@@ -3034,7 +3034,7 @@ async function handleAction(action, p, req) {
       if (DB.users.some(u => u.username === p.username)) throw new Error('账号已存在');
       const chk = pol.analyzePassword(p.password, {
         username: p.username, role: p.role, brand: (DB.settings || {}).platformName || '',
-        minLength: pol.isAdminRole(p.role) ? 12 : 10
+        minLength: 8
       });
       if (!chk.ok) throw new Error('初始密码不符合要求：' + pol.explain(chk));
       const item = {
@@ -3056,7 +3056,7 @@ async function handleAction(action, p, req) {
       if (!p.password) throw new Error('请填写新密码（不再使用默认口令）');
       const chk = pol.analyzePassword(p.password, {
         username: u.username, role: u.role, brand: (DB.settings || {}).platformName || '',
-        minLength: pol.isAdminRole(u.role) ? 12 : 10
+        minLength: 8
       });
       if (!chk.ok) throw new Error('新密码不符合要求：' + pol.explain(chk));
       u.password = hashPwd(p.password);
@@ -3074,7 +3074,7 @@ async function handleAction(action, p, req) {
       const chk = pol.analyzePassword(p.newPassword, {
         username: u.username, role: u.role, oldPassword: p.oldPassword,
         brand: (DB.settings || {}).platformName || '',
-        minLength: pol.isAdminRole(u.role) ? 12 : 10
+        minLength: 8
       });
       if (!chk.ok) throw new Error('新密码不符合要求：' + pol.explain(chk));
       u.password = hashPwd(p.newPassword);
@@ -3982,8 +3982,8 @@ async function doRegister(req, res, data) {
   const password = String(data.password || '');
   if (name.length < 2) throw new Error('请填写企业名称（至少 2 个字）');
   if (!/^[a-zA-Z0-9_]{4,20}$/.test(username)) throw new Error('登录账号需为 4-20 位字母、数字或下划线');
-  // 自助注册口令由用户自己定，按普通账号强度要求（10 位 + 三类字符，挡住 123456 这类）
-  const chk = pol.analyzePassword(password, { username, brand: name, minLength: 10 });
+  // 所有账号统一至少 8 位；仍拦截常见弱口令与账号/企业名相关口令。
+  const chk = pol.analyzePassword(password, { username, brand: name, minLength: 8 });
   if (!chk.ok) throw new Error('密码不符合要求：' + pol.explain(chk));
   if (store.usernameTaken(username)) throw new Error('该账号已被占用，请换一个');
 
@@ -4031,9 +4031,8 @@ function platformCreateTenant(data) {
   const password = String(data.adminPassword || '');
   if (name.length < 2) throw new Error('请填写企业名称');
   if (!/^[a-zA-Z0-9_]{4,20}$/.test(username)) throw new Error('管理员账号需为 4-20 位字母、数字或下划线');
-  // 平台代开的初始口令是「平台知道、客户不知道」的口令，强度要求可以略低（客户首登必改），
-  // 但仍要挡住 123456 / admin123 这类，否则等于没有门槛。
-  const chk = pol.analyzePassword(password, { username, brand: name, minLength: 10 });
+  // 平台代开的初始口令也统一至少 8 位，并拦截常见弱口令。
+  const chk = pol.analyzePassword(password, { username, brand: name, minLength: 8 });
   if (!chk.ok) throw new Error('初始密码不符合要求：' + pol.explain(chk));
   if (store.usernameTaken(username)) throw new Error('该账号已被占用');
 
@@ -5056,7 +5055,7 @@ const server = http.createServer(async (req, res) => {
               return admin ? JSON.parse(JSON.stringify(admin)) : null;
             });
             if (!target) throw new Error('该租户还没有管理员账号');
-            const chk = pol.analyzePassword(pwd, { username: target.username, brand: t.name, minLength: 12 });
+            const chk = pol.analyzePassword(pwd, { username: target.username, brand: t.name, minLength: 8 });
             if (!chk.ok) throw new Error('新密码不符合要求：' + pol.explain(chk));
             const done = withTenant(tid, () => {
               const admin = (DB.users || []).find(x => x.id === target.id);

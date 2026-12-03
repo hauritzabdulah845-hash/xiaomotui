@@ -214,13 +214,12 @@ function describe(u) {
 
   if (!newPassword) usage(1);
 
-  const adminRole = pol.isAdminRole(u.role);
   const chk = pol.analyzePassword(newPassword, {
-    username: u.username, role: u.role, minLength: adminRole ? 12 : 10
+    username: u.username, role: u.role, minLength: 8
   });
   if (!chk.ok) {
     console.error(C.r + '新口令不符合要求：' + pol.explain(chk) + C.x);
-    console.error(C.d + '（' + (adminRole ? '管理员 ≥12 位' : '普通账号 ≥10 位') + '，不能纯数字/纯字母/键盘连串/含账号名）' + C.x);
+    console.error(C.d + '（至少 8 位，不能使用常见弱口令、键盘连串或包含账号名）' + C.x);
     process.exit(1);
   }
 
