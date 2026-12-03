@@ -20,8 +20,8 @@ jobs:
           java-version: '17'
       - uses: android-actions/setup-android@v4
         with:
-          # Install only currently published SDK packages; the legacy `tools` package is gone.
-          packages: platform-tools
+          # Match compileSdk 34; the legacy `tools` package is no longer published.
+          packages: "platform-tools platforms;android-34 build-tools;34.0.0"
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
