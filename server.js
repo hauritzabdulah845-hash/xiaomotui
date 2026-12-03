@@ -36,6 +36,7 @@ const payLib = require('./lib/payment');
 const clientPackager = require('./lib/client-packager');
 const barrageCol = require('./lib/barrage-collector');
 const liveSchedule = require('./lib/live-schedule');
+const pwdRec = require('./lib/password-recovery');
 
 /**
  * 产品线裁剪：本版本只做「直播语音中控」。
@@ -145,7 +146,7 @@ function seed() {
   const d = {
     meta: { version: '1.2.0', createdAt: now(), name: '智讯云播 Zhixun LiveCloud · 直播语音版' },
     users: [
-      { id: uid(), username: 'admin', password: hashPwd(INITIAL_ADMIN_PASSWORD), name: '系统管理员', role: '超级管理员', status: '启用', createdAt: now(), pwdChangedAt: '', pwdMustChange: true }
+      { id: uid(), username: 'admin', password: hashPwd(INITIAL_ADMIN_PASSWORD), name: '系统管理员', role: '超级管理员', status: '启用', phone: '', email: '', recoveryCodeHashes: [], recoveryCodesUpdatedAt: '', createdAt: now(), pwdChangedAt: '', pwdMustChange: true }
     ],
     settings: {
       platformName: '智讯云播', slogan: '智讯云播 · 让每场直播都成为增长引擎', domain: '', contact: '',
@@ -379,6 +380,7 @@ function seed() {
       { id: uid(), type: '隐私政策', content: '本系统不上传任何业务数据；抖音授权令牌仅用于本地适配器调用。', updatedAt: now() }
     ],
     socialAccounts: [],
+    pwdResetRequests: [],
     notices: [
       { id: uid(), title: '服务有效期提醒', content: '您的服务有效期至 ' + day(365) + '，请及时续期。', read: false, createdAt: now() }
     ]
@@ -432,6 +434,8 @@ function ensureLiveCollections() {
     if (!Array.isArray(DB.sessionTemplates)) { DB.sessionTemplates = []; changed = true; }
     // 公屏未命中高频提问池（辅助商户一键收录关键词规则）
     if (!Array.isArray(DB.unmatchedBullets)) { DB.unmatchedBullets = []; changed = true; }
+    // 密码重置工单队列
+    if (!Array.isArray(DB.pwdResetRequests)) { DB.pwdResetRequests = []; changed = true; }
     // 品牌迁移：存量租户的 settings 里还留着改名前的「全域智营」，
     // 只改「恰好等于旧默认值」的，避免覆盖客户自己改过的平台名。
     if (DB.settings) {
@@ -461,6 +465,9 @@ function ensureLiveCollections() {
     for (const u of (DB.users || [])) {
       if (u.pwdMustChange === undefined) { u.pwdMustChange = !u.pwdChangedAt; changed = true; }
       if (u.pwdChangedAt === undefined) { u.pwdChangedAt = ''; changed = true; }
+      if (u.phone === undefined) { u.phone = ''; changed = true; }
+      if (u.email === undefined) { u.email = ''; changed = true; }
+      if (!Array.isArray(u.recoveryCodeHashes)) { u.recoveryCodeHashes = []; changed = true; }
     }
     if (changed) saveDB();
   });
@@ -1051,10 +1058,13 @@ function blankTenantData(companyName, adminUser, brand) {
   return base;
 }
 
-function makeAdmin(username, password, name, role) {
+function makeAdmin(username, password, name, role, opts = {}) {
+  const phone = opts.phone ? (pwdRec.normalizePhone(opts.phone) || String(opts.phone).trim()) : '';
+  const email = opts.email ? (pwdRec.normalizeEmail(opts.email) || '') : '';
   return {
     id: uid(), username, password: hashPwd(password), name, role,
-    status: '启用', createdAt: now(),
+    status: '启用', phone, email, recoveryCodeHashes: [], recoveryCodesUpdatedAt: '',
+    createdAt: now(),
     // 初始口令由管理员/平台设定，本人第一次登录必须改掉
     pwdChangedAt: '', pwdMustChange: true
   };
@@ -3031,6 +3041,9 @@ async function handleAction(action, p, req) {
     case 'createUser': {
       if (!p.username || !p.password) throw new Error('账号与密码不能为空');
       if (DB.users.some(u => u.username === p.username)) throw new Error('账号已存在');
+      if (store.usernameTaken(p.username)) throw new Error('该登录账号已被系统其他企业占用');
+      if (p.phone && !pwdRec.isValidPhoneInput(p.phone)) throw new Error('手机号格式不正确');
+      if (p.email && !pwdRec.isValidEmailInput(p.email)) throw new Error('邮箱格式不正确');
       const chk = pol.analyzePassword(p.password, {
         username: p.username, role: p.role, brand: (DB.settings || {}).platformName || '',
         minLength: pol.isAdminRole(p.role) ? 12 : 10
@@ -3038,7 +3051,11 @@ async function handleAction(action, p, req) {
       if (!chk.ok) throw new Error('初始密码不符合要求：' + pol.explain(chk));
       const item = {
         id: uid(), username: p.username, password: hashPwd(p.password), name: p.name || p.username,
-        role: p.role || '普通用户', status: '启用', createdAt: now(),
+        role: p.role || '普通用户', status: '启用',
+        phone: p.phone ? pwdRec.normalizePhone(p.phone) : '',
+        email: p.email ? pwdRec.normalizeEmail(p.email) : '',
+        recoveryCodeHashes: [], recoveryCodesUpdatedAt: '',
+        createdAt: now(),
         pwdChangedAt: '', pwdMustChange: true      // 管理员设的口令，本人首登必须改
       };
       DB.users.unshift(item); logTask('系统管理', '新建用户', p.username); saveDB(); return { item: publicUser(item) };
@@ -3060,6 +3077,8 @@ async function handleAction(action, p, req) {
       if (!chk.ok) throw new Error('新密码不符合要求：' + pol.explain(chk));
       u.password = hashPwd(p.password);
       u.pwdChangedAt = ''; u.pwdMustChange = true;
+      u.pwdOtp = null;
+      accountLock.delete(String(u.username || '').toLowerCase());
       store.deleteUserSessions(u.id);
       saveDB(); return { ok: true, msg: '已重置，该账号下次登录需重新设置密码，其它设备的会话已失效' };
     }
@@ -3079,10 +3098,48 @@ async function handleAction(action, p, req) {
       u.password = hashPwd(p.newPassword);
       u.pwdChangedAt = now();
       u.pwdMustChange = false;
+      u.pwdOtp = null;
+      accountLock.delete(String(u.username || '').toLowerCase());
       // 保留当前设备，其它设备全部失效：改密的常见动机就是「怀疑被盗」
       const kicked = store.deleteUserSessions(u.id, ctx0.token || '');
       saveDB();
       return { ok: true, kicked, level: chk.level, msg: '密码已更新' + (kicked ? '，已在 ' + kicked + ' 台其它设备退出登录' : '') };
+    }
+    case 'updateOwnSecurityProfile': {
+      const ctx0 = store.context() || {};
+      const u = DB.users.find(x => x.id === ctx0.userId);
+      if (!u) throw new Error('当前登录用户不存在，请重新登录');
+      if ('name' in p) {
+        const nm = String(p.name || '').trim();
+        if (nm) u.name = nm.slice(0, 40);
+      }
+      if ('phone' in p) {
+        if (!pwdRec.isValidPhoneInput(p.phone)) throw new Error('手机号格式不正确（请输入 7-15 位有效手机号，留空可解绑）');
+        u.phone = pwdRec.normalizePhone(p.phone);
+      }
+      if ('email' in p) {
+        if (!pwdRec.isValidEmailInput(p.email)) throw new Error('邮箱格式不正确（留空可解绑）');
+        u.email = pwdRec.normalizeEmail(p.email);
+      }
+      saveDB();
+      return {
+        ok: true,
+        profile: buildSecurityProfileView(u, ctx0),
+        msg: '账号安全绑定信息已保存'
+      };
+    }
+    case 'handleResetRequest': {
+      const ctx0 = store.context() || {};
+      const tid = String(p.id || '').trim();
+      if (!tid) throw new Error('缺少工单 ID');
+      return approveOrRejectResetTicket({
+        sourceTenantId: ctx0.dataTenant,
+        ticketId: tid,
+        decision: p.decision === 'reject' ? 'reject' : 'approve',
+        tempPassword: p.tempPassword,
+        note: p.note,
+        handlerCtx: ctx0,
+      });
     }
     case 'regenerateOpinion': { const r = await handleAction('generateOpinion', p, req); return r; }
     case 'cancelOpinion': {
@@ -3710,7 +3767,7 @@ const ipOf = (req) => {
 };
 const ADMIN_ROLES = ['平台超管', '超级管理员', '企业管理员'];
 const isAdmin = (role) => ADMIN_ROLES.includes(String(role || ''));
-const ADMIN_ONLY_ACTIONS = new Set(['createUser', 'toggleUser', 'resetUserPassword', 'resetDemo', 'importAll', 'generateCardKeys']);
+const ADMIN_ONLY_ACTIONS = new Set(['createUser', 'toggleUser', 'resetUserPassword', 'handleResetRequest', 'resetDemo', 'importAll', 'generateCardKeys']);
 const ADMIN_ONLY_COLLS = new Set(['users']);
 
 function maskSettings(s) {
@@ -3722,6 +3779,8 @@ function maskSettings(s) {
   if (o.payWebhookSecret) o.payWebhookSecret = '******';
   if (o.barrageSignApiKey) o.barrageSignApiKey = '******';
   if (o.barrageBiliCookie) o.barrageBiliCookie = '******';
+  if (o.pwdSmsWebhookSecret) o.pwdSmsWebhookSecret = '******';
+  if (o.pwdEmailWebhookSecret) o.pwdEmailWebhookSecret = '******';
   return o;
 }
 
@@ -3756,7 +3815,15 @@ function mergeSummary(r) {
   if (r.ignored && r.ignored.length) parts.push('忽略：' + r.ignored.map(c => c.key + '(' + c.reason + ')').join(','));
   return parts.join(' | ');
 }
-function publicUser(u) { const c = Object.assign({}, u); delete c.password; delete c.aiApiKey; return c; }
+function publicUser(u) {
+  const c = Object.assign({}, u);
+  c.recoveryCodesRemaining = pwdRec.countRemainingRecoveryCodes(u && u.recoveryCodeHashes);
+  delete c.password;
+  delete c.aiApiKey;
+  delete c.recoveryCodeHashes;
+  delete c.pwdOtp;
+  return c;
+}
 
 /** 通用列表接口的字段脱敏：避免通过 /api/users 直接拿到密码哈希 */
 function sanitizeColl(coll, rows) {
@@ -3788,11 +3855,19 @@ function clientMeta(req) {
     brand: brandLib.publicBrandView(brand),
     user: {
       id: ctx.userId, username: ctx.username, name: me ? me.name : ctx.username, role: ctx.role,
+      phone: me ? (me.phone || '') : '',
+      email: me ? (me.email || '') : '',
+      recoveryCodesRemaining: me ? pwdRec.countRemainingRecoveryCodes(me.recoveryCodeHashes) : 0,
+      recoveryCodesUpdatedAt: me ? (me.recoveryCodesUpdatedAt || '') : '',
       impersonate: ctx.impersonate,
       pwdMustChange: !!(me && me.pwdMustChange),
       pwdChangedAt: me ? (me.pwdChangedAt || '') : '',
       pwdAgeDays: me ? pol.passwordAgeDays(me.pwdChangedAt, Date.now()) : null
     },
+    pwdGateway: (() => {
+      const gw = getPlatformPwdGateway();
+      return { smsReady: gw.smsReady, emailReady: gw.emailReady };
+    })(),
     balances: {
       算力: balanceOf('算力'),
       点数: balanceOf('点数'),
@@ -3989,7 +4064,7 @@ async function doRegister(req, res, data) {
   const brandIdToBind = brand && brand.id && brand.id !== 'brand_default' ? brand.id : '';
 
   const tenant = store.createTenant({ name, plan: '试用', days: trialDays, contact: String(data.phone || ''), brandId: brandIdToBind });
-  const admin = makeAdmin(username, password, String(data.contactName || '').trim() || (name + ' 管理员'), '企业管理员');
+  const admin = makeAdmin(username, password, String(data.contactName || '').trim() || (name + ' 管理员'), '企业管理员', { phone: data.phone, email: data.email });
   admin.pwdChangedAt = now();
   admin.pwdMustChange = false;      // 自己设的口令，不需要再强制改
   const payload = blankTenantData(name, admin, brand);
@@ -4013,6 +4088,451 @@ async function doRegister(req, res, data) {
       brand: brandLib.publicBrandView(brand),
       trial: brand.trial,
     }
+  });
+}
+
+const forgotThrottle = new Map(); // ip -> { n, resetAt }
+const ticketThrottle = new Map(); // ip -> { n, resetAt }
+const recoveryLock = new Map();   // username(lower) -> { count, firstAt, lockedUntil }
+
+function checkForgotIpLimit(req, map, max, windowMs) {
+  const ip = ipOf(req);
+  const cur = map.get(ip);
+  const t = Date.now();
+  if (cur && cur.n >= max && t < cur.resetAt) {
+    return { ok: false, ip, wait: pol.humanRemain(cur.resetAt - t) };
+  }
+  const next = (cur && t < cur.resetAt) ? cur : { n: 0, resetAt: t + windowMs };
+  next.n++;
+  map.set(ip, next);
+  return { ok: true, ip };
+}
+
+function getPlatformPwdGateway() {
+  let ps = {};
+  try {
+    ps = withTenant(PLATFORM_TENANT, () => Object.assign({}, DB.settings || {}));
+  } catch (e) { ps = {}; }
+  return pwdRec.gatewayConfigFrom(ps, process.env);
+}
+
+function buildSecurityProfileView(u, ctx0 = {}) {
+  const gw = getPlatformPwdGateway();
+  const sessions = store.listSessions(u.id).map((s) => ({
+    sid: crypto.createHash('sha256').update(String(s.token || '')).digest('hex').slice(0, 12),
+    ip: s.ip || '-',
+    at: s.at ? new Date(s.at).toISOString() : '',
+    seenAt: s.seenAt ? new Date(s.seenAt).toISOString() : '',
+    current: !!(ctx0.token && s.token === ctx0.token),
+  }));
+  return {
+    id: u.id,
+    username: u.username,
+    name: u.name || u.username,
+    role: u.role,
+    phone: u.phone || '',
+    email: u.email || '',
+    pwdChangedAt: u.pwdChangedAt || '',
+    pwdAgeDays: pol.passwordAgeDays(u.pwdChangedAt, Date.now()),
+    pwdExpired: pol.passwordExpired(u.pwdChangedAt, Date.now()),
+    pwdMustChange: !!u.pwdMustChange,
+    minPasswordLength: pol.isAdminRole(u.role) ? pol.POLICY.adminMinLength : pol.POLICY.minLength,
+    recoveryCodesRemaining: pwdRec.countRemainingRecoveryCodes(u.recoveryCodeHashes),
+    recoveryCodesUpdatedAt: u.recoveryCodesUpdatedAt || '',
+    sessions,
+    gateway: { smsReady: gw.smsReady, emailReady: gw.emailReady },
+  };
+}
+
+function syncTicketAcrossTenants(ticketId, patch, targetTenantId) {
+  const apply = (tid) => {
+    try {
+      withTenant(tid, () => {
+        if (!Array.isArray(DB.pwdResetRequests)) return;
+        const row = DB.pwdResetRequests.find((x) => x.id === ticketId || x.ticketNo === ticketId);
+        if (row) {
+          Object.assign(row, patch);
+          saveDB();
+        }
+      });
+    } catch (e) { /* ignore missing tenant */ }
+  };
+  if (targetTenantId) apply(targetTenantId);
+  apply(PLATFORM_TENANT);
+}
+
+function approveOrRejectResetTicket({ sourceTenantId, ticketId, decision, tempPassword, note, handlerCtx }) {
+  const ticket = withTenant(sourceTenantId, () => {
+    const list = Array.isArray(DB.pwdResetRequests) ? DB.pwdResetRequests : [];
+    const hit = list.find((x) => x.id === ticketId || x.ticketNo === ticketId);
+    return hit ? JSON.parse(JSON.stringify(hit)) : null;
+  });
+  if (!ticket) throw new Error('找回工单不存在');
+  if (sourceTenantId !== PLATFORM_TENANT && ticket.targetTenantId && ticket.targetTenantId !== sourceTenantId) {
+    throw new Error('无权操作其他企业的找回工单');
+  }
+  if (ticket.status && ticket.status !== '待审核') {
+    throw new Error('该工单已处理（状态：' + ticket.status + '）');
+  }
+
+  const targetTid = ticket.targetTenantId || sourceTenantId;
+  const handledAt = now();
+  const handlerName = (handlerCtx && handlerCtx.username) || 'admin';
+  const handleNote = String(note || '').trim().slice(0, 200);
+
+  if (decision === 'reject') {
+    const patch = { status: '已驳回', handledBy: handlerName, handledAt, handleNote };
+    syncTicketAcrossTenants(ticket.id, patch, targetTid);
+    store.audit(handlerCtx || { tenantId: sourceTenantId }, '认证', '驳回找回申请', ticket.targetUsername, handleNote, (handlerCtx && handlerCtx.ip) || '');
+    return { ok: true, status: '已驳回', ticket: Object.assign({}, ticket, patch), msg: '已驳回该找回申请' };
+  }
+
+  const tenantObj = store.getTenant(targetTid);
+  const out = withTenant(targetTid, () => {
+    const u = (DB.users || []).find((x) => x.id === ticket.targetUserId || x.username === ticket.targetUsername);
+    if (!u) throw new Error('目标用户账号不存在或已被删除');
+    const minLen = pol.isAdminRole(u.role) ? 12 : 10;
+    const brandName = (DB.settings && DB.settings.platformName) || (tenantObj && tenantObj.name) || '';
+    const customPwd = String(tempPassword || '').trim();
+    const finalPwd = customPwd || pwdRec.generateCompliantTempPassword({
+      username: u.username,
+      role: u.role,
+      brand: brandName,
+      minLength: Math.max(12, minLen),
+    }, pol.analyzePassword);
+    if (customPwd) {
+      const chk = pol.analyzePassword(customPwd, { username: u.username, role: u.role, brand: brandName, minLength: minLen });
+      if (!chk.ok) throw new Error('临时密码不符合要求：' + pol.explain(chk));
+    }
+    u.password = hashPwd(finalPwd);
+    u.pwdChangedAt = '';
+    u.pwdMustChange = true;
+    u.pwdOtp = null;
+    accountLock.delete(String(u.username || '').toLowerCase());
+    recoveryLock.delete(String(u.username || '').toLowerCase());
+    store.deleteUserSessions(u.id);
+    saveDB();
+    return { username: u.username, tempPassword: finalPwd };
+  });
+
+  const patch = { status: '已批准重置', handledBy: handlerName, handledAt, handleNote };
+  syncTicketAcrossTenants(ticket.id, patch, targetTid);
+  store.audit(handlerCtx || { tenantId: sourceTenantId }, '认证', '批准找回密码', out.username, '已生成一次性临时口令', (handlerCtx && handlerCtx.ip) || '');
+  return {
+    ok: true,
+    status: '已批准重置',
+    username: out.username,
+    tempPassword: out.tempPassword,
+    ticket: Object.assign({}, ticket, patch),
+    msg: `已重置「${out.username}」的密码并踢出所有旧设备会话`,
+  };
+}
+
+async function doForgotChannels(req, res, data) {
+  const lim = checkForgotIpLimit(req, forgotThrottle, 20, 15 * 60 * 1000);
+  if (!lim.ok) return json(res, 429, { code: 429, msg: '操作过于频繁，请 ' + lim.wait + '后再试' });
+  const uname = String(data.username || '').trim();
+  if (!uname) return json(res, 400, { code: 400, msg: '请输入登录账号' });
+  const gw = getPlatformPwdGateway();
+  const hits = store.findUsersByName(uname).filter((h) => h.user && h.user.status !== '停用');
+  const hit = hits[0] || null;
+  const u = hit ? hit.user : null;
+  const hasPhone = !!(u && pwdRec.normalizePhone(u.phone));
+  const hasEmail = !!(u && pwdRec.normalizeEmail(u.email));
+  const recoveryLeft = u ? pwdRec.countRemainingRecoveryCodes(u.recoveryCodeHashes) : 0;
+  return json(res, 200, {
+    code: 200,
+    data: {
+      methods: {
+        sms: !!(gw.smsReady && hasPhone),
+        email: !!(gw.emailReady && hasEmail),
+        recoveryCode: recoveryLeft > 0,
+        ticket: true,
+      },
+      maskedPhone: (gw.smsReady && hasPhone) ? pwdRec.maskPhone(u.phone) : '',
+      maskedEmail: (gw.emailReady && hasEmail) ? pwdRec.maskEmail(u.email) : '',
+      smsGatewayConfigured: gw.smsReady,
+      emailGatewayConfigured: gw.emailReady,
+    },
+  });
+}
+
+async function doForgotSendCode(req, res, data) {
+  const lim = checkForgotIpLimit(req, forgotThrottle, 15, 15 * 60 * 1000);
+  if (!lim.ok) return json(res, 429, { code: 429, msg: '请求过于频繁，请 ' + lim.wait + '后再试' });
+  const uname = String(data.username || '').trim();
+  const channel = String(data.channel || 'sms').trim().toLowerCase();
+  const contact = String(data.contact || '').trim();
+  if (!uname) return json(res, 400, { code: 400, msg: '请输入登录账号' });
+  if (!['sms', 'email'].includes(channel)) return json(res, 400, { code: 400, msg: '不支持的验证方式' });
+  if (!contact) return json(res, 400, { code: 400, msg: channel === 'sms' ? '请输入绑定的完整手机号' : '请输入绑定的完整邮箱' });
+
+  const gw = getPlatformPwdGateway();
+  if (channel === 'sms' && !gw.smsReady) return json(res, 400, { code: 400, msg: '平台尚未配置短信验证码网关，请使用备用恢复码或提交人工重置工单' });
+  if (channel === 'email' && !gw.emailReady) return json(res, 400, { code: 400, msg: '平台尚未配置邮件验证码网关，请使用备用恢复码或提交人工重置工单' });
+
+  const normInput = channel === 'sms' ? pwdRec.normalizePhone(contact) : pwdRec.normalizeEmail(contact);
+  if (!normInput) return json(res, 400, { code: 400, msg: channel === 'sms' ? '手机号格式不正确' : '邮箱格式不正确' });
+
+  const hits = store.findUsersByName(uname).filter((h) => h.user && h.user.status !== '停用');
+  const hit = hits[0] || null;
+  if (!hit) {
+    return json(res, 200, { code: 200, msg: '如果账号与绑定方式匹配，验证码已发送（5 分钟内有效）', data: { ok: true, expiresInSeconds: 300 } });
+  }
+
+  const bound = channel === 'sms' ? pwdRec.normalizePhone(hit.user.phone) : pwdRec.normalizeEmail(hit.user.email);
+  if (!bound || bound !== normInput) {
+    return json(res, 200, { code: 200, msg: '如果账号与绑定方式匹配，验证码已发送（5 分钟内有效）', data: { ok: true, expiresInSeconds: 300 } });
+  }
+
+  const gate = withTenant(hit.tenantId, () => {
+    const u = (DB.users || []).find((x) => x.id === hit.user.id);
+    if (!u) return { error: '用户不存在' };
+    const cool = pwdRec.canSendOtp(u.pwdOtp, Date.now());
+    if (!cool.ok) return { cooldown: cool.waitSeconds };
+    const created = pwdRec.createOtpRecord({ channel, target: bound, nowMs: Date.now() });
+    const brandName = (DB.settings && DB.settings.platformName) || '智讯云播';
+    u.pwdOtp = created.record;
+    saveDB();
+    return { code: created.code, brandName, username: u.username, userId: u.id };
+  });
+
+  if (gate.cooldown) {
+    return json(res, 429, { code: 429, retryAfter: gate.cooldown, msg: `发送过于频繁，请 ${gate.cooldown} 秒后再试` });
+  }
+  try {
+    await pwdRec.dispatchGatewayCode({
+      channel,
+      to: bound,
+      code: gate.code,
+      username: gate.username,
+      brandName: gate.brandName,
+      cfg: gw,
+    });
+  } catch (err) {
+    withTenant(hit.tenantId, () => {
+      const u = (DB.users || []).find((x) => x.id === hit.user.id);
+      if (u) { u.pwdOtp = null; saveDB(); }
+    });
+    return json(res, 502, { code: 502, msg: '验证码发送失败：' + err.message });
+  }
+
+  store.audit({ tenantId: hit.tenantId, userId: gate.userId, username: gate.username, role: hit.user.role },
+    '认证', '发送找回验证码', gate.username, channel, lim.ip);
+  return json(res, 200, {
+    code: 200,
+    msg: '验证码已发送（5 分钟内有效）',
+    data: {
+      ok: true,
+      channel,
+      maskedTo: channel === 'sms' ? pwdRec.maskPhone(bound) : pwdRec.maskEmail(bound),
+      expiresInSeconds: 300,
+    },
+  });
+}
+
+async function doForgotVerifyCode(req, res, data) {
+  const lim = checkForgotIpLimit(req, forgotThrottle, 20, 15 * 60 * 1000);
+  if (!lim.ok) return json(res, 429, { code: 429, msg: '尝试过于频繁，请 ' + lim.wait + '后再试' });
+  const uname = String(data.username || '').trim();
+  const channel = String(data.channel || 'sms').trim().toLowerCase();
+  const contact = String(data.contact || '').trim();
+  const code = String(data.code || '').trim();
+  const newPwd = String(data.newPassword || '');
+  if (!uname || !contact || !code || !newPwd) return json(res, 400, { code: 400, msg: '请完整填写账号、绑定手机/邮箱、验证码与新密码' });
+  const normTarget = channel === 'sms' ? pwdRec.normalizePhone(contact) : pwdRec.normalizeEmail(contact);
+  if (!normTarget) return json(res, 400, { code: 400, msg: '联系方式格式不正确' });
+
+  const hits = store.findUsersByName(uname).filter((h) => h.user && h.user.status !== '停用');
+  const hit = hits[0] || null;
+  if (!hit) return json(res, 400, { code: 400, msg: '验证码不正确或已失效' });
+
+  const out = withTenant(hit.tenantId, () => {
+    const u = (DB.users || []).find((x) => x.id === hit.user.id);
+    if (!u) return { error: '用户不存在' };
+    const vr = pwdRec.verifyOtpAttempt(u.pwdOtp, { channel, target: normTarget, code, nowMs: Date.now() });
+    u.pwdOtp = vr.record;
+    if (!vr.ok) {
+      saveDB();
+      return { error: vr.msg };
+    }
+    const chk = pol.analyzePassword(newPwd, {
+      username: u.username,
+      role: u.role,
+      brand: (DB.settings && DB.settings.platformName) || '',
+      minLength: pol.isAdminRole(u.role) ? 12 : 10,
+    });
+    if (!chk.ok) {
+      return { error: '新密码不符合要求：' + pol.explain(chk) };
+    }
+    u.password = hashPwd(newPwd);
+    u.pwdChangedAt = now();
+    u.pwdMustChange = false;
+    u.pwdOtp = null;
+    accountLock.delete(uname.toLowerCase());
+    recoveryLock.delete(uname.toLowerCase());
+    store.deleteUserSessions(u.id);
+    saveDB();
+    return { ok: true, userId: u.id, username: u.username, role: u.role };
+  });
+
+  if (out.error) return json(res, 400, { code: 400, msg: out.error });
+  store.audit({ tenantId: hit.tenantId, userId: out.userId, username: out.username, role: out.role },
+    '认证', '验证码找回改密', out.username, channel, lim.ip);
+  return json(res, 200, { code: 200, msg: '密码已重置，请使用新密码登录', data: { ok: true, username: out.username } });
+}
+
+async function doForgotVerifyRecovery(req, res, data) {
+  const lim = checkForgotIpLimit(req, forgotThrottle, 20, 15 * 60 * 1000);
+  if (!lim.ok) return json(res, 429, { code: 429, msg: '尝试过于频繁，请 ' + lim.wait + '后再试' });
+  const uname = String(data.username || '').trim();
+  const unameKey = uname.toLowerCase();
+  const recCode = String(data.recoveryCode || '').trim();
+  const newPwd = String(data.newPassword || '');
+  if (!uname || !recCode || !newPwd) return json(res, 400, { code: 400, msg: '请完整填写账号、备用恢复码与新密码' });
+
+  const lock = pol.lockStatus(recoveryLock.get(unameKey), Date.now());
+  if (lock.locked) {
+    return json(res, 429, { code: 429, retryAfter: lock.retryAfterSeconds, msg: '恢复码验证失败次数过多，请 ' + pol.humanRemain(lock.remainMs) + '后再试' });
+  }
+
+  const hits = store.findUsersByName(uname).filter((h) => h.user && h.user.status !== '停用');
+  const hit = hits[0] || null;
+  if (!hit) {
+    const r = pol.recordFailure(recoveryLock.get(unameKey), Date.now());
+    recoveryLock.set(unameKey, r.state);
+    return json(res, 400, { code: 400, msg: '账号不存在或恢复码不正确' });
+  }
+
+  const out = withTenant(hit.tenantId, () => {
+    const u = (DB.users || []).find((x) => x.id === hit.user.id);
+    if (!u) return { error: '用户不存在' };
+    const vr = pwdRec.verifyAndConsumeRecoveryCode(u.recoveryCodeHashes || [], recCode, now());
+    if (!vr.ok) return { badCode: true, error: '备用恢复码不正确或已使用' };
+    const chk = pol.analyzePassword(newPwd, {
+      username: u.username,
+      role: u.role,
+      brand: (DB.settings && DB.settings.platformName) || '',
+      minLength: pol.isAdminRole(u.role) ? 12 : 10,
+    });
+    if (!chk.ok) return { error: '新密码不符合要求：' + pol.explain(chk) };
+    u.recoveryCodeHashes = vr.hashes;
+    u.password = hashPwd(newPwd);
+    u.pwdChangedAt = now();
+    u.pwdMustChange = false;
+    u.pwdOtp = null;
+    store.deleteUserSessions(u.id);
+    saveDB();
+    return { ok: true, remaining: vr.remaining, userId: u.id, username: u.username, role: u.role };
+  });
+
+  if (out.badCode) {
+    const r = pol.recordFailure(recoveryLock.get(unameKey), Date.now());
+    recoveryLock.set(unameKey, r.state);
+    return json(res, 400, { code: 400, msg: out.error });
+  }
+  if (out.error) return json(res, 400, { code: 400, msg: out.error });
+
+  accountLock.delete(unameKey);
+  recoveryLock.delete(unameKey);
+  store.audit({ tenantId: hit.tenantId, userId: out.userId, username: out.username, role: out.role },
+    '认证', '恢复码找回改密', out.username, '剩余恢复码 ' + out.remaining + ' 组', lim.ip);
+  return json(res, 200, {
+    code: 200,
+    msg: `密码已重置，请使用新密码登录（该恢复码已作废，剩余 ${out.remaining} 组）`,
+    data: { ok: true, username: out.username, remaining: out.remaining },
+  });
+}
+
+async function doForgotRequestReset(req, res, data) {
+  const lim = checkForgotIpLimit(req, ticketThrottle, 8, 60 * 60 * 1000);
+  if (!lim.ok) return json(res, 429, { code: 429, msg: '提交重置工单过于频繁，请 ' + lim.wait + '后再试' });
+  const uname = String(data.username || '').trim();
+  const contact = String(data.contact || '').trim().slice(0, 80);
+  const reason = String(data.reason || '').trim().slice(0, 240);
+  if (!uname) return json(res, 400, { code: 400, msg: '请填写需要找回密码的登录账号' });
+  if (!contact) return json(res, 400, { code: 400, msg: '请填写您的手机或微信号，便于管理员核实身份' });
+
+  const hits = store.findUsersByName(uname).filter((h) => h.user && h.user.status !== '停用');
+  const hit = hits[0] || null;
+  if (!hit) {
+    const fakeNo = 'PR-' + crypto.randomBytes(3).toString('hex').toUpperCase();
+    return json(res, 200, {
+      code: 200,
+      msg: '重置申请已提交，如账号存在将由管理员审核处理',
+      data: { ok: true, ticketNo: fakeNo, status: '待审核' },
+    });
+  }
+
+  const tObj = store.getTenant(hit.tenantId);
+  const ticket = withTenant(hit.tenantId, () => {
+    if (!Array.isArray(DB.pwdResetRequests)) DB.pwdResetRequests = [];
+    const existing = DB.pwdResetRequests.find((x) => x.targetUsername === hit.user.username && x.status === '待审核');
+    if (existing) {
+      existing.contact = contact;
+      existing.reason = reason;
+      existing.ip = lim.ip;
+      existing.updatedAt = now();
+      saveDB();
+      return JSON.parse(JSON.stringify(existing));
+    }
+    const row = {
+      id: uid(),
+      ticketNo: 'PR-' + crypto.randomBytes(3).toString('hex').toUpperCase(),
+      targetTenantId: hit.tenantId,
+      targetTenantName: (tObj && tObj.name) || hit.tenantId,
+      targetUserId: hit.user.id,
+      targetUsername: hit.user.username,
+      targetName: hit.user.name || hit.user.username,
+      targetRole: hit.user.role || '普通用户',
+      contact,
+      reason: reason || '忘记密码申请重置',
+      ip: lim.ip,
+      status: '待审核',
+      handledBy: '',
+      handledAt: '',
+      handleNote: '',
+      createdAt: now(),
+      updatedAt: now(),
+    };
+    DB.pwdResetRequests.unshift(row);
+    if (!Array.isArray(DB.notices)) DB.notices = [];
+    DB.notices.unshift({
+      id: uid(),
+      title: '密码找回审核申请 · ' + hit.user.username,
+      content: `账号「${hit.user.username}」(${row.targetRole}) 提交了重置密码申请，联系方式：${contact}。请前往「用户与角色」审核处理。`,
+      read: false,
+      createdAt: now(),
+    });
+    saveDB();
+    return JSON.parse(JSON.stringify(row));
+  });
+
+  if (hit.tenantId !== PLATFORM_TENANT && pol.isAdminRole(hit.user.role)) {
+    withTenant(PLATFORM_TENANT, () => {
+      if (!Array.isArray(DB.pwdResetRequests)) DB.pwdResetRequests = [];
+      const dup = DB.pwdResetRequests.find((x) => x.id === ticket.id);
+      if (dup) Object.assign(dup, ticket);
+      else DB.pwdResetRequests.unshift(Object.assign({}, ticket));
+      if (!Array.isArray(DB.notices)) DB.notices = [];
+      DB.notices.unshift({
+        id: uid(),
+        title: '企业管理员密码找回 · ' + (ticket.targetTenantName || ''),
+        content: `企业「${ticket.targetTenantName}」管理员账号「${ticket.targetUsername}」提交重置申请（联系方式：${contact}），请在「租户管理」审核。`,
+        read: false,
+        createdAt: now(),
+      });
+      saveDB();
+    });
+  }
+
+  store.audit({ tenantId: hit.tenantId, userId: hit.user.id, username: hit.user.username, role: hit.user.role },
+    '认证', '提交找回密码工单', ticket.ticketNo, contact, lim.ip);
+
+  return json(res, 200, {
+    code: 200,
+    msg: `已提交找回申请（工单号 ${ticket.ticketNo}），请联系管理员审核`,
+    data: { ok: true, ticketNo: ticket.ticketNo, status: ticket.status },
   });
 }
 
@@ -4171,6 +4691,11 @@ const server = http.createServer(async (req, res) => {
     /* -------- 公开接口 -------- */
     if (p === '/api/login' && req.method === 'POST') return await doLogin(req, res, data);
     if (p === '/api/register' && req.method === 'POST') return await doRegister(req, res, data);
+    if (p === '/api/forgot-password/channels' && req.method === 'POST') return await doForgotChannels(req, res, data);
+    if (p === '/api/forgot-password/send-code' && req.method === 'POST') return await doForgotSendCode(req, res, data);
+    if (p === '/api/forgot-password/verify-code' && req.method === 'POST') return await doForgotVerifyCode(req, res, data);
+    if (p === '/api/forgot-password/verify-recovery' && req.method === 'POST') return await doForgotVerifyRecovery(req, res, data);
+    if (p === '/api/forgot-password/request-reset' && req.method === 'POST') return await doForgotRequestReset(req, res, data);
 
     // 公开白标品牌 & 客户端下载包（登录页/落地页/打包脚本直接拉取，不含敏感密钥）
     if (p === '/api/brand' && req.method === 'GET' && !req.headers.authorization) {
@@ -4357,7 +4882,7 @@ const server = http.createServer(async (req, res) => {
          */
         if (me && me.pwdMustChange) {
           const allow = new Set([
-            '/api/me', '/api/logout', '/api/action/changeOwnPassword', '/api/change-password'
+            '/api/me', '/api/logout', '/api/action/changeOwnPassword', '/api/change-password', '/api/security/change-password', '/api/security/policy'
           ]);
           if (!allow.has(p)) {
             return json(res, 403, {
@@ -4391,6 +4916,47 @@ const server = http.createServer(async (req, res) => {
             sessionMaxDays: Math.round(pol.POLICY.sessionMaxMs / 86400000),
             mustChangePassword: !!(me && me.pwdMustChange)
           } });
+        }
+        if (p === '/api/security/profile' && req.method === 'GET') {
+          const uObj = (DB.users || []).find((x) => x.id === ctx.userId);
+          if (!uObj) return json(res, 404, { code: 404, msg: '当前登录用户不存在' });
+          return json(res, 200, { code: 200, data: buildSecurityProfileView(uObj, ctx) });
+        }
+        if (p === '/api/security/profile' && req.method === 'POST') {
+          const out = await handleAction('updateOwnSecurityProfile', data);
+          store.audit(ctx, '认证', '更新安全绑定', ctx.username, (out.profile && out.profile.phone ? '手机已绑 ' : '') + (out.profile && out.profile.email ? '邮箱已绑' : ''), ctx.ip);
+          return json(res, 200, { code: 200, msg: out.msg, data: out.profile });
+        }
+        if (p === '/api/security/recovery-codes/regenerate' && req.method === 'POST') {
+          const uObj = (DB.users || []).find((x) => x.id === ctx.userId);
+          if (!uObj) return json(res, 404, { code: 404, msg: '当前登录用户不存在' });
+          if (!checkPwd(data.password || '', uObj.password)) {
+            return json(res, 400, { code: 400, msg: '当前登录密码不正确，验证通过后才可生成备用恢复码' });
+          }
+          const gen = pwdRec.generateRecoveryCodes(6, now());
+          uObj.recoveryCodeHashes = gen.hashes;
+          uObj.recoveryCodesUpdatedAt = now();
+          saveDB();
+          store.audit(ctx, '认证', '生成备用恢复码', ctx.username, '6 组一次性恢复码', ctx.ip);
+          return json(res, 200, {
+            code: 200,
+            msg: '已生成 6 组一次性备用恢复码，请妥善保存（仅此一次完整显示）',
+            data: {
+              codes: gen.plainCodes,
+              remaining: gen.plainCodes.length,
+              updatedAt: uObj.recoveryCodesUpdatedAt,
+            },
+          });
+        }
+        if (p === '/api/security/sessions/revoke-others' && req.method === 'POST') {
+          const kicked = store.deleteUserSessions(ctx.userId, ctx.token || '');
+          store.audit(ctx, '认证', '踢出其他登录设备', ctx.username, '数量：' + kicked, ctx.ip);
+          return json(res, 200, { code: 200, msg: kicked ? `已踢出 ${kicked} 台其他设备` : '当前没有其他在线设备', data: { kicked } });
+        }
+        if (p === '/api/security/reset-requests' && req.method === 'GET') {
+          if (!isAdmin(ctx.role)) return json(res, 403, { code: 403, msg: '仅管理员可查看找回工单' });
+          const items = (Array.isArray(DB.pwdResetRequests) ? DB.pwdResetRequests : []).slice(0, 100);
+          return json(res, 200, { code: 200, data: { items } });
         }
 
         /* -------- 对账报表 -------- */
@@ -4428,7 +4994,13 @@ const server = http.createServer(async (req, res) => {
           for (const k of OFFLINE_COLLS) delete safe[k];
           safe.settings = maskSettings(safe.settings);
           (safe.socialAccounts || []).forEach(a => { if (a.accessToken) a.accessToken = '******'; if (a.refreshToken) a.refreshToken = '******'; });
-          (safe.users || []).forEach(x => { delete x.password; });
+          (safe.users || []).forEach(x => {
+            x.recoveryCodesRemaining = pwdRec.countRemainingRecoveryCodes(x.recoveryCodeHashes);
+            delete x.password;
+            delete x.aiApiKey;
+            delete x.recoveryCodeHashes;
+            delete x.pwdOtp;
+          });
           safe.__ctx = clientMeta(req);
           return json(res, 200, { code: 200, data: safe });
         }
@@ -4441,6 +5013,8 @@ const server = http.createServer(async (req, res) => {
           if (patch.ttsApiKey === '******') delete patch.ttsApiKey;
           if (patch.payPrivateKey === '******') delete patch.payPrivateKey;
           if (patch.payWebhookSecret === '******') delete patch.payWebhookSecret;
+          if (patch.pwdSmsWebhookSecret === '******') delete patch.pwdSmsWebhookSecret;
+          if (patch.pwdEmailWebhookSecret === '******') delete patch.pwdEmailWebhookSecret;
           const r = mergeSettings(patch); saveDB();
           store.audit(ctx, '系统', '修改配置', '', mergeSummary(r).slice(0, 300) || Object.keys(data).join(','), ctx.ip);
           return json(res, 200, { code: 200, data: maskSettings(DB.settings), ignored: r.ignored });
@@ -4937,6 +5511,7 @@ const server = http.createServer(async (req, res) => {
           return json(res, 200, { code: 200, data: {
             stats: store.stats(), tenants: store.listTenants(), audit: store.listAudit({ limit: 50 }),
             brands, pay: payLib.describePay(DB.settings || {}),
+            pwdResetRequests: (Array.isArray(DB.pwdResetRequests) ? DB.pwdResetRequests : []).slice(0, 100),
           } });
         }
         /* -------- 平台托管全局 AI / TTS 密钥池（供新租户零配置开箱即用） -------- */
@@ -4975,6 +5550,58 @@ const server = http.createServer(async (req, res) => {
             aiReady: ai.configured(DB.settings || {}),
             ttsReady: tts.configured(DB.settings || {}),
           } });
+        }
+        /* -------- 平台找回密码短信/邮件验证码网关 & 跨租户管理员重置工单 -------- */
+        if (p === '/api/platform/pwd-gateway' && req.method === 'GET') {
+          requirePlatform();
+          const s = DB.settings || {};
+          const gw = pwdRec.gatewayConfigFrom(s, process.env);
+          return json(res, 200, { code: 200, data: {
+            pwdSmsWebhookUrl: s.pwdSmsWebhookUrl || '',
+            pwdSmsWebhookSecret: s.pwdSmsWebhookSecret ? '******' : '',
+            pwdEmailWebhookUrl: s.pwdEmailWebhookUrl || '',
+            pwdEmailWebhookSecret: s.pwdEmailWebhookSecret ? '******' : '',
+            pwdResetEmailFrom: s.pwdResetEmailFrom || '',
+            smsReady: gw.smsReady,
+            emailReady: gw.emailReady,
+          } });
+        }
+        if (p === '/api/platform/pwd-gateway' && req.method === 'POST') {
+          requirePlatform();
+          const patch = {};
+          ['pwdSmsWebhookUrl', 'pwdSmsWebhookSecret', 'pwdEmailWebhookUrl', 'pwdEmailWebhookSecret', 'pwdResetEmailFrom']
+            .forEach((k) => { if (k in data) patch[k] = typeof data[k] === 'string' ? data[k].trim() : data[k]; });
+          if (patch.pwdSmsWebhookUrl && !/^https?:\/\/\S+$/i.test(patch.pwdSmsWebhookUrl)) {
+            return json(res, 400, { code: 400, msg: '短信网关 Webhook 地址需以 http:// 或 https:// 开头' });
+          }
+          if (patch.pwdEmailWebhookUrl && !/^https?:\/\/\S+$/i.test(patch.pwdEmailWebhookUrl)) {
+            return json(res, 400, { code: 400, msg: '邮件网关 Webhook 地址需以 http:// 或 https:// 开头' });
+          }
+          if (patch.pwdSmsWebhookSecret === '******') delete patch.pwdSmsWebhookSecret;
+          if (patch.pwdEmailWebhookSecret === '******') delete patch.pwdEmailWebhookSecret;
+          const r = mergeSettings(patch);
+          saveDB();
+          const gw = pwdRec.gatewayConfigFrom(DB.settings || {}, process.env);
+          store.audit(ctx, '平台', '验证码网关配置', '', mergeSummary(r).slice(0, 200), ctx.ip);
+          return json(res, 200, { code: 200, msg: '找回密码验证码网关配置已保存', data: { smsReady: gw.smsReady, emailReady: gw.emailReady } });
+        }
+        if (p === '/api/platform/reset-requests' && req.method === 'GET') {
+          requirePlatform();
+          const items = (Array.isArray(DB.pwdResetRequests) ? DB.pwdResetRequests : []).slice(0, 100);
+          return json(res, 200, { code: 200, data: { items } });
+        }
+        const prMatch = p.match(/^\/api\/platform\/reset-requests\/([^/]+)\/handle$/);
+        if (prMatch && req.method === 'POST') {
+          requirePlatform();
+          const out = approveOrRejectResetTicket({
+            sourceTenantId: PLATFORM_TENANT,
+            ticketId: decodeURIComponent(prMatch[1]),
+            decision: data.decision === 'reject' ? 'reject' : 'approve',
+            tempPassword: data.tempPassword,
+            note: data.note,
+            handlerCtx: ctx,
+          });
+          return json(res, 200, { code: 200, msg: out.msg, data: out });
         }
         /* -------- 平台白标 OEM 品牌管理 -------- */
         if (p === '/api/platform/brands' && req.method === 'GET') {

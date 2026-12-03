@@ -1566,3 +1566,10 @@ body.mode-full .floating-exit-full {
 .h5-wave.playing i:nth-child(2n){animation-delay:.12s}
 .h5-wave.playing i:nth-child(3n){animation-delay:.25s}
 @keyframes h5WavePulse{from{height:4px;opacity:.55}to{height:17px;opacity:1}}
+
+/* ---- H5 找回密码与安全中心 ---- */
+.link-btn-h5{background:none;border:none;padding:2px 0;color:#93c5fd;font-size:12.5px;font-weight:600;cursor:pointer}
+.rc-grid-h5{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin:10px 0}
+.rc-chip-h5{background:rgba(99,102,241,0.14);border:1px solid rgba(129,140,248,0.35);border-radius:9px;padding:8px;text-align:center;font-family:ui-monospace,Consolas,monospace;font-weight:700;font-size:13.5px;letter-spacing:.7px;color:#e0e7ff}
+.pwd-meter-h5{height:5px;background:rgba(148,163,210,0.18);border-radius:99px;overflow:hidden;margin-top:6px}
+.pwd-meter-h5 i{display:block;height:100%;width:0%;border-radius:99px;transition:width .2s,background .2s}

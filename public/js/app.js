@@ -185,6 +185,65 @@ const byId = (id) => MODULES.find(m => m.id === id);
 /** 平台超管只看平台模块；企业用户看不到平台模块 */
 const visibleModules = () => MODULES.filter(m => (isPlatform() ? !!m.platformOnly : !m.platformOnly));
 
+async function pubPost(url, data) {
+  const r = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data || {})
+  });
+  const j = await r.json().catch(() => ({ code: 500, msg: '返回格式错误' }));
+  if (j.code && j.code !== 200) throw new Error(j.msg || '请求失败');
+  return j.data !== undefined ? Object.assign({ msg: j.msg }, (typeof j.data === 'object' ? j.data : { value: j.data })) : j;
+}
+function evalPwdStrength(pwd, minLen) {
+  const s = String(pwd || '');
+  const min = Number(minLen) || 10;
+  let cls = 0;
+  if (/[a-z]/.test(s)) cls++;
+  if (/[A-Z]/.test(s)) cls++;
+  if (/[0-9]/.test(s)) cls++;
+  if (/[^A-Za-z0-9]/.test(s)) cls++;
+  let pct = 0, label = '请输入密码', color = '#d94b4b';
+  if (s) {
+    pct = Math.min(100, (s.length >= min ? 45 : Math.round((s.length / min) * 35)) + cls * 14);
+    if (s.length < min || cls < 3) {
+      label = '偏弱（需至少 ' + min + ' 位，含大小写/数字/符号中至少 3 类）';
+      color = '#d94b4b';
+    } else if (pct >= 82) {
+      label = '强密码';
+      color = '#0e9f6e';
+    } else {
+      label = '合格（中等强度）';
+      color = '#d98b0b';
+    }
+  }
+  return { pct, label, color, ok: s.length >= min && cls >= 3 };
+}
+function bindPwdMeter(inputSel, fillSel, txtSel, minLen) {
+  const inp = $(inputSel), fill = $(fillSel), txt = $(txtSel);
+  if (!inp || !fill || !txt) return;
+  const update = () => {
+    const res = evalPwdStrength(inp.value, minLen);
+    fill.style.width = res.pct + '%';
+    fill.style.background = res.color;
+    txt.textContent = res.label;
+    txt.style.color = inp.value ? res.color : 'var(--sub)';
+  };
+  inp.addEventListener('input', update);
+  update();
+}
+function copyTextSafe(text, okMsg) {
+  const s = String(text || '');
+  if (!s) return;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(s).then(() => toast(okMsg || '已复制到剪贴板')).catch(() => {
+      try { prompt('请复制以下内容：', s); } catch (e) {}
+    });
+  } else {
+    try { prompt('请复制以下内容：', s); } catch (e) {}
+  }
+}
+
 /* ---------------- 登录 ---------------- */
 function renderLogin() {
   $('#appRoot').style.display = 'none';
@@ -201,14 +260,18 @@ function renderLogin() {
       (tab === 'login'
         ? '<div class="field"><label>账号</label><input id="lu" autocomplete="username" placeholder="请输入登录账号"></div>' +
           '<div class="field"><label>密码</label><input id="lp" type="password" autocomplete="current-password" placeholder="请输入密码"></div>' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;margin:-4px 0 10px">' +
+            '<span class="muted">支持验证码/恢复码/工单找回</span>' +
+            '<button type="button" class="link-btn" id="forgotPwdBtn">忘记密码？立即找回 →</button>' +
+          '</div>' +
           '<button class="btn primary" id="loginBtn">登 录</button>'
         : '<div class="field"><label>企业名称 <i>*</i></label><input id="rc" placeholder="如：成都云帆科技有限公司"></div>' +
           '<div class="field"><label>联系人</label><input id="rn" placeholder="您的称呼"></div>' +
-          '<div class="field"><label>手机号</label><input id="rp" placeholder="选填，便于平台联系"></div>' +
+          '<div class="field"><label>手机号（可用于找回密码）</label><input id="rp" placeholder="选填，建议填写以便接收找回验证码"></div>' +
           '<div class="field"><label>登录账号 <i>*</i></label><input id="ru" placeholder="4-20 位字母、数字或下划线"></div>' +
           '<div class="field"><label>密码 <i>*</i></label><input id="rw" type="password" placeholder="10 位以上（含大小写与数字）"></div>' +
           '<button class="btn primary" id="regBtn">开通试用（' + (tr.days || 3) + ' 天）</button>') +
-      '<div class="tip">' + (tab === 'login' ? ('忘记密码请联系企业管理员' + (BRAND && BRAND.supportContact ? (' · 客服 ' + esc(BRAND.supportContact)) : '或平台客服。')) : ('开通即送 ' + (tr.liveHours || 2) + ' 小时直播时长 + ' + (tr.ttsChars || 20000) + ' 合成字符，' + (tr.days || 3) + ' 天免费体验。')) + '</div>' +
+      '<div class="tip">' + (tab === 'login' ? ('忘记密码可自助找回' + (BRAND && BRAND.supportContact ? (' · 客服 ' + esc(BRAND.supportContact)) : '或联系管理员审批。')) : ('开通即送 ' + (tr.liveHours || 2) + ' 小时直播时长 + ' + (tr.ttsChars || 20000) + ' 合成字符，' + (tr.days || 3) + ' 天免费体验。')) + '</div>' +
       '<div style="margin-top:14px;padding-top:12px;border-top:1px dashed var(--line);text-align:center">' +
         '<a href="/app.html' + (brandCode ? ('?brand=' + encodeURIComponent(brandCode)) : '') + '" style="font-size:13px;font-weight:600;color:var(--brand)">📱 进入移动端 APP (H5) 预览台 →</a>' +
       '</div>' +
@@ -226,6 +289,7 @@ function renderLogin() {
       };
       $('#loginBtn').onclick = doLogin;
       bindEnter(['#lu', '#lp'], doLogin);
+      if ($('#forgotPwdBtn')) $('#forgotPwdBtn').onclick = () => openForgotPasswordModal($('#lu') ? $('#lu').value.trim() : '');
     } else {
       const doReg = async () => {
         try {
@@ -244,6 +308,192 @@ function renderLogin() {
   };
   draw();
   if (!BRAND) loadPublicBrand().then(() => { if (!TOKEN) draw(); });
+}
+
+function openForgotPasswordModal(prefillUser) {
+  let step = 'account';
+  let username = String(prefillUser || '').trim();
+  let chInfo = null;
+  let methodTab = 'recovery'; // code | recovery | ticket
+  let otpChannel = 'sms';
+  let countdown = 0;
+  let timer = null;
+
+  const stopTimer = () => { if (timer) { clearInterval(timer); timer = null; } };
+
+  const renderModal = () => {
+    if (step === 'account') {
+      openModal('🔑 找回登录密码',
+        '<div class="tip" style="margin-top:0;margin-bottom:12px">支持短信/邮箱验证码、一次性备用恢复码以及提交管理员人工重置工单三种方式。</div>' +
+        '<div class="field"><label>请输入要找回的登录账号</label><input id="fpUser" value="' + esc(username) + '" placeholder="请输入您的登录账号" autocomplete="username"></div>',
+        [
+          { label: '取消', run: () => { stopTimer(); closeModal(); } },
+          { label: '下一步：选择找回方式', cls: 'primary', run: async () => {
+            const u = ($('#fpUser').value || '').trim();
+            if (!u) return toast('请填写登录账号');
+            try {
+              const res = await pubPost('/api/forgot-password/channels', { username: u });
+              username = u;
+              chInfo = res || {};
+              const m = chInfo.methods || {};
+              if (m.sms || m.email) {
+                methodTab = 'code';
+                otpChannel = m.sms ? 'sms' : 'email';
+              } else if (m.recoveryCode) {
+                methodTab = 'recovery';
+              } else {
+                methodTab = 'ticket';
+              }
+              step = 'methods';
+              renderModal();
+            } catch (e) { toast(e.message); }
+          } }
+        ]
+      );
+      const uInp = $('#fpUser');
+      if (uInp) uInp.onkeydown = (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); $('#mFoot .btn.primary').click(); } };
+      return;
+    }
+
+    const m = (chInfo && chInfo.methods) || {};
+    const hintParts = [];
+    if (m.sms && chInfo.maskedPhone) hintParts.push('已绑定手机 ' + chInfo.maskedPhone);
+    if (m.email && chInfo.maskedEmail) hintParts.push('已绑定邮箱 ' + chInfo.maskedEmail);
+    if (m.recoveryCode) hintParts.push('已有可用恢复码');
+
+    const tabsHtml = '<div class="fp-tabs">' +
+      '<button type="button" data-fptab="code" class="' + (methodTab === 'code' ? 'on' : '') + '">📱 验证码找回</button>' +
+      '<button type="button" data-fptab="recovery" class="' + (methodTab === 'recovery' ? 'on' : '') + '">🔑 备用恢复码</button>' +
+      '<button type="button" data-fptab="ticket" class="' + (methodTab === 'ticket' ? 'on' : '') + '">📝 管理员审核</button>' +
+    '</div>';
+
+    let bodyHtml = '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">' +
+      '<span>目标账号：<b>' + esc(username) + '</b></span>' +
+      '<button type="button" class="link-btn" id="fpChangeUser">← 换个账号</button>' +
+    '</div>' +
+    (hintParts.length ? '<div class="tip" style="margin-top:0;margin-bottom:10px">检测到可用凭证：' + esc(hintParts.join(' · ')) + '</div>' : '') +
+    tabsHtml;
+
+    if (methodTab === 'code') {
+      const gwTips = [];
+      if (!chInfo.smsGatewayConfigured && !chInfo.emailGatewayConfigured) {
+        gwTips.push('当前平台尚未配置短信/邮件验证码网关，建议使用「备用恢复码」或「管理员审核」。');
+      } else {
+        if (otpChannel === 'sms' && chInfo.maskedPhone) gwTips.push('当前账号绑定手机：' + chInfo.maskedPhone + '，请输入完整手机号核验后发送验证码。');
+        else if (otpChannel === 'email' && chInfo.maskedEmail) gwTips.push('当前账号绑定邮箱：' + chInfo.maskedEmail + '，请输入完整邮箱核验后发送验证码。');
+        else gwTips.push('若该方式尚未绑定或未开通网关，可切换到「备用恢复码」或「管理员审核」。');
+      }
+      bodyHtml += '<div class="form-grid">' +
+        '<div class="field"><label>验证方式</label><select id="fpChannel">' +
+          '<option value="sms"' + (otpChannel === 'sms' ? ' selected' : '') + '>手机短信验证码' + (chInfo.smsGatewayConfigured ? '' : '（未配置网关）') + '</option>' +
+          '<option value="email"' + (otpChannel === 'email' ? ' selected' : '') + '>邮箱验证码' + (chInfo.emailGatewayConfigured ? '' : '（未配置网关）') + '</option>' +
+        '</select></div>' +
+        '<div class="field"><label id="fpContactLbl">' + (otpChannel === 'sms' ? '完整绑定手机号' : '完整绑定邮箱') + '</label><input id="fpContact" placeholder="' + (otpChannel === 'sms' ? '输入完整手机号' : '输入完整邮箱地址') + '"></div>' +
+      '</div>' +
+      '<div style="display:flex;gap:8px;align-items:flex-end;margin-top:10px">' +
+        '<div class="field" style="flex:1;margin:0"><label>6 位验证码</label><input id="fpCode" placeholder="输入 6 位数字验证码" maxlength="8"></div>' +
+        '<button type="button" class="btn" id="fpSendCode">' + (countdown > 0 ? (countdown + 's 后重发') : '发送验证码') + '</button>' +
+      '</div>' +
+      '<div class="form-grid" style="margin-top:10px">' +
+        '<div class="field"><label>设置新密码</label><input id="fpNewPwd" type="password" autocomplete="new-password" placeholder="至少 10 位（管理员 ≥12 位）"></div>' +
+        '<div class="field"><label>确认新密码</label><input id="fpNewPwd2" type="password" autocomplete="new-password" placeholder="再次输入新密码"></div>' +
+      '</div>' +
+      '<div class="pwd-meter"><i id="fpMeterFill"></i></div><div class="pwd-meter-txt" id="fpMeterTxt"></div>' +
+      '<div class="tip">' + esc(gwTips.join(' ')) + '</div>';
+    } else if (methodTab === 'recovery') {
+      bodyHtml += '<div class="field"><label>一次性备用恢复码</label><input id="fpRecCode" placeholder="如：ZX4K-9M2P（不区分大小写，用后即作废）" style="text-transform:uppercase"></div>' +
+        '<div class="form-grid" style="margin-top:10px">' +
+          '<div class="field"><label>设置新密码</label><input id="fpNewPwd" type="password" autocomplete="new-password" placeholder="至少 10 位（管理员 ≥12 位）"></div>' +
+          '<div class="field"><label>确认新密码</label><input id="fpNewPwd2" type="password" autocomplete="new-password" placeholder="再次输入新密码"></div>' +
+        '</div>' +
+        '<div class="pwd-meter"><i id="fpMeterFill"></i></div><div class="pwd-meter-txt" id="fpMeterTxt"></div>' +
+        '<div class="tip">备用恢复码可在登录后右上角「账号与密码 → 备用恢复码」提前生成并保存，无需依赖短信/邮件服务即可自助找回。</div>';
+    } else {
+      bodyHtml += '<div class="field"><label>您的联系手机或微信号 *</label><input id="fpTicketContact" placeholder="方便管理员核实您本人身份并向您发送临时口令"></div>' +
+        '<div class="field" style="margin-top:10px"><label>情况说明（选填）</label><textarea id="fpTicketReason" style="min-height:74px" placeholder="如：更换手机号 / 忘记之前设置的安全密码"></textarea></div>' +
+        '<div class="tip">提交后，企业普通账号将由企业管理员在「用户与角色」审核；企业主管理员将同步推送至平台超管审核。审核通过后将生成一次性临时密码。</div>';
+    }
+
+    const actionBtnLabel = methodTab === 'ticket' ? '提交人工审核工单' : '验证并重置密码';
+    openModal('🔑 找回登录密码', bodyHtml, [
+      { label: '取消', run: () => { stopTimer(); closeModal(); } },
+      { label: actionBtnLabel, cls: 'primary', run: async () => {
+        try {
+          if (methodTab === 'ticket') {
+            const contact = ($('#fpTicketContact').value || '').trim();
+            const reason = ($('#fpTicketReason').value || '').trim();
+            const out = await pubPost('/api/forgot-password/request-reset', { username, contact, reason });
+            stopTimer();
+            openModal('找回申请已提交',
+              '<div class="result">工单编号：' + esc(out.ticketNo || '-') + '\n目标账号：' + esc(username) + '\n状态：' + esc(out.status || '待审核') + '\n\n' + esc(out.msg || '请联系企业管理员或平台客服审核并获取一次性临时口令。') + '</div>',
+              [{ label: '知道了', cls: 'primary', run: closeModal }]
+            );
+            return;
+          }
+          const p1 = $('#fpNewPwd').value, p2 = $('#fpNewPwd2').value;
+          if (!p1) return toast('请填写新密码');
+          if (p1 !== p2) return toast('两次输入的新密码不一致');
+          if (methodTab === 'code') {
+            const out = await pubPost('/api/forgot-password/verify-code', {
+              username,
+              channel: otpChannel,
+              contact: ($('#fpContact').value || '').trim(),
+              code: ($('#fpCode').value || '').trim(),
+              newPassword: p1,
+            });
+            stopTimer();
+            closeModal();
+            toast(out.msg || '密码已重置，请登录');
+            if ($('#lu')) $('#lu').value = username;
+            if ($('#lp')) { $('#lp').value = ''; $('#lp').focus(); }
+          } else {
+            const out = await pubPost('/api/forgot-password/verify-recovery', {
+              username,
+              recoveryCode: ($('#fpRecCode').value || '').trim(),
+              newPassword: p1,
+            });
+            stopTimer();
+            closeModal();
+            toast(out.msg || '密码已重置，请登录');
+            if ($('#lu')) $('#lu').value = username;
+            if ($('#lp')) { $('#lp').value = ''; $('#lp').focus(); }
+          }
+        } catch (e) { toast(e.message); }
+      } }
+    ]);
+
+    if ($('#fpChangeUser')) $('#fpChangeUser').onclick = () => { step = 'account'; renderModal(); };
+    document.querySelectorAll('[data-fptab]').forEach(b => b.onclick = () => { methodTab = b.dataset.fptab; renderModal(); });
+    if ($('#fpChannel')) $('#fpChannel').onchange = () => { otpChannel = $('#fpChannel').value; renderModal(); };
+    if ($('#fpSendCode')) {
+      const btn = $('#fpSendCode');
+      if (countdown > 0) btn.disabled = true;
+      btn.onclick = async () => {
+        if (countdown > 0) return;
+        const contact = ($('#fpContact').value || '').trim();
+        if (!contact) return toast(otpChannel === 'sms' ? '请先输入完整的绑定手机号' : '请先输入完整的绑定邮箱');
+        try {
+          const out = await pubPost('/api/forgot-password/send-code', { username, channel: otpChannel, contact });
+          toast(out.msg || '验证码已发送');
+          countdown = 60;
+          stopTimer();
+          timer = setInterval(() => {
+            countdown = Math.max(0, countdown - 1);
+            const b2 = $('#fpSendCode');
+            if (!b2) { stopTimer(); return; }
+            b2.disabled = countdown > 0;
+            b2.textContent = countdown > 0 ? (countdown + 's 后重发') : '发送验证码';
+            if (countdown === 0) stopTimer();
+          }, 1000);
+          btn.disabled = true;
+          btn.textContent = '60s 后重发';
+        } catch (e) { toast(e.message); }
+      };
+    }
+    if ($('#fpNewPwd')) bindPwdMeter('#fpNewPwd', '#fpMeterFill', '#fpMeterTxt', 10);
+  };
+
+  renderModal();
 }
 
 /** 登录/注册成功后的统一进入流程 */
@@ -388,6 +638,138 @@ async function doLogout() {
   toast('已退出登录');
 }
 $('#logoutBtn').onclick = doLogout;
+
+async function openAccountSecurityModal(initialTab) {
+  if (!TOKEN) return;
+  if (MUST_CHANGE || (CTX && CTX.user && CTX.user.pwdMustChange)) {
+    renderForceChange();
+    return toast('请先完成初始密码修改');
+  }
+  let tab = initialTab || 'pwd';
+  let prof = null;
+  let generatedCodes = null;
+  try {
+    prof = await api('/api/security/profile');
+  } catch (e) { return toast(e.message); }
+
+  const draw = () => {
+    const minLen = (prof && prof.minPasswordLength) || 10;
+    const gw = (prof && prof.gateway) || {};
+    const tabs = '<div class="fp-tabs">' +
+      '<button type="button" data-sectab="pwd" class="' + (tab === 'pwd' ? 'on' : '') + '">🔒 修改密码</button>' +
+      '<button type="button" data-sectab="bind" class="' + (tab === 'bind' ? 'on' : '') + '">📱 找回绑定</button>' +
+      '<button type="button" data-sectab="recovery" class="' + (tab === 'recovery' ? 'on' : '') + '">🔑 恢复码 & 设备</button>' +
+    '</div>';
+    const header = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;padding:10px 12px;background:#f6f8fd;border:1px solid var(--line);border-radius:10px">' +
+      '<div><b>' + esc(prof.name || prof.username) + '</b> <span class="muted">(@' + esc(prof.username) + ' · ' + esc(prof.role) + ')</span></div>' +
+      '<span class="badge ' + (prof.recoveryCodesRemaining > 0 || prof.phone || prof.email ? 'ok' : 'warn') + '">' +
+        (prof.recoveryCodesRemaining > 0 ? ('恢复码 ' + prof.recoveryCodesRemaining + ' 组') : '未设恢复码') +
+      '</span>' +
+    '</div>' + tabs;
+
+    let body = header;
+    let btns = [{ label: '关闭', run: closeModal }];
+
+    if (tab === 'pwd') {
+      body += '<div class="field"><label>原密码</label><input id="asOld" type="password" autocomplete="current-password" placeholder="输入当前登录密码"></div>' +
+        '<div class="form-grid" style="margin-top:10px">' +
+          '<div class="field"><label>新密码（至少 ' + minLen + ' 位）</label><input id="asNew" type="password" autocomplete="new-password" placeholder="含大小写/数字/符号至少3类"></div>' +
+          '<div class="field"><label>确认新密码</label><input id="asNew2" type="password" autocomplete="new-password" placeholder="再输一次新密码"></div>' +
+        '</div>' +
+        '<div class="pwd-meter"><i id="asMeterFill"></i></div><div class="pwd-meter-txt" id="asMeterTxt"></div>' +
+        '<div class="tip">' + rulesText(minLen) + ' 修改成功后其他设备将自动退出登录。</div>';
+      btns = [
+        { label: '取消', run: closeModal },
+        { label: '保存新密码', cls: 'primary', run: async () => {
+          const p1 = $('#asNew').value, p2 = $('#asNew2').value;
+          if (!p1) return toast('请填写新密码');
+          if (p1 !== p2) return toast('两次输入的新密码不一致');
+          try {
+            const out = await api('/api/change-password', 'POST', { oldPassword: $('#asOld').value, newPassword: p1 });
+            toast(out.msg || '密码已更新');
+            closeModal();
+            await reload();
+          } catch (e) { toast(e.message); }
+        } }
+      ];
+    } else if (tab === 'bind') {
+      body += '<div class="form-grid">' +
+          '<div class="field"><label>显示姓名</label><input id="asName" value="' + esc(prof.name || '') + '"></div>' +
+          '<div class="field"><label>绑定手机号（用于短信找回）</label><input id="asPhone" value="' + esc(prof.phone || '') + '" placeholder="11 位手机号，留空可解绑"></div>' +
+          '<div class="field full"><label>绑定邮箱（用于邮件验证码找回）</label><input id="asEmail" value="' + esc(prof.email || '') + '" placeholder="name@company.com，留空可解绑"></div>' +
+        '</div>' +
+        '<div class="tip">平台短信网关：' + (gw.smsReady ? '<b style="color:var(--ok)">已开通</b>' : '<span class="muted">未配置</span>') +
+        ' · 邮件网关：' + (gw.emailReady ? '<b style="color:var(--ok)">已开通</b>' : '<span class="muted">未配置</span>') +
+        '（若平台未配短信/邮件网关，建议在「恢复码 & 设备」生成离线备用恢复码）。</div>';
+      btns = [
+        { label: '取消', run: closeModal },
+        { label: '保存绑定信息', cls: 'primary', run: async () => {
+          try {
+            prof = await api('/api/security/profile', 'POST', {
+              name: $('#asName').value.trim(),
+              phone: $('#asPhone').value.trim(),
+              email: $('#asEmail').value.trim(),
+            });
+            toast('账号找回绑定信息已保存');
+            await reload();
+            draw();
+          } catch (e) { toast(e.message); }
+        } }
+      ];
+    } else {
+      const sessHtml = (prof.sessions || []).map(s =>
+        '<div class="sess-row">' +
+          '<div><b>' + (s.current ? '当前设备' : '其他登录设备') + '</b> <span class="mono muted">(' + esc(s.ip) + ')</span>' +
+          '<div class="muted" style="font-size:11px">最近活跃：' + esc(String(s.seenAt || '').replace('T', ' ').slice(0, 19)) + '</div></div>' +
+          (s.current ? '<span class="badge ok">本机</span>' : '<span class="badge">在线</span>') +
+        '</div>'
+      ).join('');
+      const codesBox = generatedCodes
+        ? '<div class="panel box" style="background:#fffdf2;border-color:#f3d280;margin:10px 0">' +
+            '<b>⚠️ 请立即抄写或复制以下 6 组一次性备用恢复码（关闭后不再显示明文）：</b>' +
+            '<div class="rc-grid">' + generatedCodes.map(c => '<div class="rc-chip">' + esc(c) + '</div>').join('') + '</div>' +
+            '<button type="button" class="btn mini primary" id="asCopyCodes">📋 一键复制全部恢复码</button>' +
+          '</div>'
+        : '';
+      body += '<div class="tip" style="margin-top:0">当前可用备用恢复码：<b>' + (prof.recoveryCodesRemaining || 0) + '</b> 组' +
+        (prof.recoveryCodesUpdatedAt ? ('（上次生成：' + esc(String(prof.recoveryCodesUpdatedAt).replace('T', ' ').slice(0, 16)) + '）') : '') + '。</div>' +
+        codesBox +
+        '<div style="display:flex;gap:8px;align-items:flex-end;margin:10px 0 14px">' +
+          '<div class="field" style="flex:1;margin:0"><label>验证当前密码后生成 / 重置 6 组新恢复码</label><input id="asRcPwd" type="password" placeholder="输入当前登录密码"></div>' +
+          '<button type="button" class="btn primary" id="asGenRcBtn">' + (prof.recoveryCodesRemaining > 0 ? '重新生成恢复码' : '生成 6 组恢复码') + '</button>' +
+        '</div>' +
+        '<div style="display:flex;align-items:center;justify-content:space-between;margin:12px 0 8px"><b>在线登录设备 (' + ((prof.sessions || []).length) + ')</b>' +
+          '<button type="button" class="btn mini danger" id="asRevokeOthersBtn">踢出其他全部设备</button></div>' +
+        (sessHtml || '<div class="muted">暂无记录</div>');
+    }
+
+    openModal('🔐 账号与安全中心', body, btns);
+    document.querySelectorAll('[data-sectab]').forEach(b => b.onclick = () => { tab = b.dataset.sectab; draw(); });
+    if ($('#asNew')) bindPwdMeter('#asNew', '#asMeterFill', '#asMeterTxt', minLen);
+    if ($('#asCopyCodes')) $('#asCopyCodes').onclick = () => copyTextSafe((generatedCodes || []).join('\n'), '6 组恢复码已复制');
+    if ($('#asGenRcBtn')) $('#asGenRcBtn').onclick = async () => {
+      try {
+        const res = await api('/api/security/recovery-codes/regenerate', 'POST', { password: $('#asRcPwd').value });
+        generatedCodes = res.codes || [];
+        prof.recoveryCodesRemaining = res.remaining || generatedCodes.length;
+        prof.recoveryCodesUpdatedAt = res.updatedAt || '';
+        toast('已生成 6 组一次性恢复码，请妥善保存');
+        await reload();
+        draw();
+      } catch (e) { toast(e.message); }
+    };
+    if ($('#asRevokeOthersBtn')) $('#asRevokeOthersBtn').onclick = async () => {
+      try {
+        const res = await api('/api/security/sessions/revoke-others', 'POST', {});
+        toast(res.kicked ? ('已踢出 ' + res.kicked + ' 台其他设备') : '当前没有其他在线设备');
+        prof = await api('/api/security/profile');
+        draw();
+      } catch (e) { toast(e.message); }
+    };
+  };
+  draw();
+}
+if ($('#accountSecurityBtn')) $('#accountSecurityBtn').onclick = () => openAccountSecurityModal('pwd');
 
 /* ---------------- 全局音频试听 / 5秒复刻 / 实时 VU 电平表 ---------------- */
 let ACTIVE_AUDIO = null;
@@ -2226,17 +2608,69 @@ function bindReply() {
   };
 }
 function usersHTML() {
-  const rows = (DB.users || []).map(u => '<tr><td>' + esc(u.username) + '</td><td>' + esc(u.name) + '</td><td>' + esc(u.role) + '</td><td>' + badge(u.status) + '</td>' +
-    '<td><button class="btn mini" data-toggle-user="' + u.id + '">' + (u.status === '启用' ? '停用' : '启用') + '</button> <button class="btn mini" data-pwd-user="' + u.id + '">重置密码</button></td></tr>').join('');
-  return '<div class="page-head"><h1>用户与角色</h1><p>新建用户、角色分配、启用停用与密码重置</p></div>' +
-    '<div class="toolbar"><button class="btn primary" id="addUser">新建用户</button><button id="changePwd">修改我的密码</button></div>' +
-    '<div class="panel table-wrap"><table><thead><tr><th>账号</th><th>姓名</th><th>角色</th><th>状态</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+  const rows = (DB.users || []).map(u => {
+    const binds = [];
+    if (u.phone) binds.push('📱 ' + esc(u.phone));
+    if (u.email) binds.push('📧 ' + esc(u.email));
+    if (u.recoveryCodesRemaining > 0) binds.push('🔑 恢复码' + u.recoveryCodesRemaining + '组');
+    const bindHtml = binds.length ? binds.join(' · ') : '<span class="muted">未绑定找回方式</span>';
+    return '<tr><td><b>' + esc(u.username) + '</b></td><td>' + esc(u.name) + '</td><td>' + esc(u.role) + '</td>' +
+      '<td style="font-size:12px">' + bindHtml + '</td>' +
+      '<td>' + badge(u.status) + '</td>' +
+      '<td><button class="btn mini" data-toggle-user="' + u.id + '">' + (u.status === '启用' ? '停用' : '启用') + '</button> <button class="btn mini" data-pwd-user="' + u.id + '">重置密码</button></td></tr>';
+  }).join('');
+  const tickets = Array.isArray(DB.pwdResetRequests) ? DB.pwdResetRequests : [];
+  const tRows = tickets.slice(0, 30).map(t =>
+    '<tr><td class="mono">' + esc(t.ticketNo || t.id) + '</td><td><b>' + esc(t.targetUsername) + '</b> <span class="muted">(' + esc(t.targetRole || '-') + ')</span></td>' +
+    '<td>' + esc(t.contact || '-') + '</td><td>' + esc(cut(t.reason || '-', 45)) + '</td><td>' + badge(t.status || '待审核') + '</td>' +
+    '<td class="ops">' + (t.status === '待审核'
+      ? '<button class="btn mini primary" data-approve-req="' + esc(t.id) + '" data-req-user="' + esc(t.targetUsername) + '">批准并生成临时密码</button>' +
+        '<button class="btn mini danger" data-reject-req="' + esc(t.id) + '">驳回</button>'
+      : ('<span class="muted">' + esc(t.handledBy || '-') + ' · ' + esc(String(t.handledAt || '').slice(0, 16).replace('T', ' ')) + '</span>')) +
+    '</td></tr>'
+  ).join('');
+  const ticketsBox = tickets.length
+    ? '<div class="panel table-wrap" style="margin-top:16px"><h3 style="margin:14px 16px 6px">🔑 密码找回审核工单（共 ' + tickets.length + ' 条，待审核 ' + tickets.filter(x => x.status === '待审核').length + ' 条）</h3>' +
+      '<table><thead><tr><th>工单号</th><th>申请账号</th><th>联系方式</th><th>说明</th><th>状态</th><th class="ops">处理</th></tr></thead><tbody>' + tRows + '</tbody></table></div>'
+    : '';
+  return '<div class="page-head"><h1>用户与角色</h1><p>新建用户、角色分配、找回绑定、密码重置与找回工单审核</p></div>' +
+    '<div class="toolbar"><button class="btn primary" id="addUser">新建用户</button><button id="changePwd">🔐 账号与密码安全中心</button></div>' +
+    '<div class="panel table-wrap"><table><thead><tr><th>账号</th><th>姓名</th><th>角色</th><th>找回方式绑定</th><th>状态</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+    ticketsBox;
 }
 function bindUsers() {
-  $('#addUser').onclick = () => openForm('新建用户', [F('username','账号'),F('password','初始密码'),F('name','姓名'),F('role','角色','select',['超级管理员','运营管理员','普通用户','仅查看'])], {}, async v => { await api('/api/action/createUser', 'POST', v); toast('用户已创建'); await reload(); });
-  $('#changePwd').onclick = () => openForm('修改密码', [F('oldPassword','原密码'),F('newPassword','新密码')], {}, async v => { await api('/api/action/changeOwnPassword', 'POST', v); toast('密码已修改，其它设备已退出登录'); });
+  $('#addUser').onclick = () => openForm('新建用户', [
+    F('username','账号'),F('password','初始密码','password'),F('name','姓名'),
+    F('role','角色','select',['超级管理员','运营管理员','普通用户','仅查看']),
+    F('phone','绑定手机（选填，用于短信找回）'),F('email','绑定邮箱（选填，用于邮件找回）')
+  ], {}, async v => { await api('/api/action/createUser', 'POST', v); toast('用户已创建'); await reload(); });
+  $('#changePwd').onclick = () => openAccountSecurityModal('pwd');
   document.querySelectorAll('[data-toggle-user]').forEach(b => b.onclick = async () => { await api('/api/action/toggleUser', 'POST', { id: b.dataset.toggleUser }); await reload(); });
-  document.querySelectorAll('[data-pwd-user]').forEach(b => b.onclick = () => openForm('重置密码', [F('password','新密码')], {}, async v => { await api('/api/action/resetUserPassword', 'POST', Object.assign({ id: b.dataset.pwdUser }, v)); toast('密码已重置'); }));
+  document.querySelectorAll('[data-pwd-user]').forEach(b => b.onclick = () => openForm('重置密码', [F('password','新密码（普通 ≥10位，管理员 ≥12位）','password')], {}, async v => { await api('/api/action/resetUserPassword', 'POST', Object.assign({ id: b.dataset.pwdUser }, v)); toast('密码已重置'); }));
+  document.querySelectorAll('[data-approve-req]').forEach(b => b.onclick = async () => {
+    const uname = b.dataset.reqUser || '';
+    if (!confirm('确认批准账号「' + uname + '」的找回密码申请，并生成一次性强临时口令？（将强制对方下次登录重设密码）')) return;
+    try {
+      const r = await api('/api/action/handleResetRequest', 'POST', { id: b.dataset.approveReq, decision: 'approve' });
+      await reload();
+      openModal('已批准重置 · ' + esc(r.username || uname),
+        '<div class="result">账号：' + esc(r.username || uname) + '\n一次性临时密码：' + esc(r.tempPassword || '') + '\n\n请将该临时密码线下发给本人。对方登录后会被强制要求立即设置新密码，其它设备会话已全部注销。</div>',
+        [
+          { label: '📋 复制临时密码', run: () => copyTextSafe(r.tempPassword || '', '临时密码已复制') },
+          { label: '知道了', cls: 'primary', run: closeModal }
+        ]
+      );
+    } catch (e) { toast(e.message); }
+  });
+  document.querySelectorAll('[data-reject-req]').forEach(b => b.onclick = async () => {
+    const note = prompt('驳回原因（选填）：', '未能核实本人身份');
+    if (note === null) return;
+    try {
+      await api('/api/action/handleResetRequest', 'POST', { id: b.dataset.rejectReq, decision: 'reject', note });
+      toast('已驳回该找回申请');
+      await reload();
+    } catch (e) { toast(e.message); }
+  });
 }
 
 /* ---------------- 对账报表 ---------------- */
@@ -2333,13 +2767,20 @@ function securityHTML() {
   const admin = ['平台超管', '超级管理员', '企业管理员'].includes(myRole());
   const min = admin ? 12 : 10;
 
-  const pwdPanel = '<div class="panel box"><h3>修改我的密码</h3>' +
+  const pwdPanel = '<div class="panel box"><h3>修改我的密码与找回保障</h3>' +
     '<div class="tip">当前账号：' + esc(me.username || '') +
-    (me.pwdAgeDays == null ? '（还没设置过自己的密码）' : '（距上次修改 ' + me.pwdAgeDays + ' 天）') + '</div>' +
+    (me.pwdAgeDays == null ? '（还没设置过自己的密码）' : '（距上次修改 ' + me.pwdAgeDays + ' 天）') +
+    '<br>绑定手机：' + (me.phone ? '<b>' + esc(me.phone) + '</b>' : '<span class="muted">未绑定</span>') +
+    ' · 绑定邮箱：' + (me.email ? '<b>' + esc(me.email) + '</b>' : '<span class="muted">未绑定</span>') +
+    ' · 备用恢复码：' + (me.recoveryCodesRemaining > 0 ? ('<b>' + me.recoveryCodesRemaining + ' 组可用</b>') : '<span class="muted">未生成</span>') + '</div>' +
     '<div class="field"><label>原密码</label><input id="spOld" type="password" autocomplete="current-password"></div>' +
     '<div class="field"><label>新密码</label><input id="spNew" type="password" autocomplete="new-password" placeholder="至少 ' + min + ' 位，三类字符"></div>' +
-    '<div class="field"><label>再输一次</label><input id="spNew2" type="password" autocomplete="new-password"></div>' +
-    '<div style="margin-top:14px"><button class="btn primary" id="spSubmit">保存新密码</button></div>' +
+    '<div class="pwd-meter"><i id="spMeterFill"></i></div><div class="pwd-meter-txt" id="spMeterTxt"></div>' +
+    '<div class="field" style="margin-top:8px"><label>再输一次</label><input id="spNew2" type="password" autocomplete="new-password"></div>' +
+    '<div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap">' +
+      '<button class="btn primary" id="spSubmit">保存新密码</button>' +
+      '<button class="btn" id="spOpenCenter">📱 绑定找回方式 / 生成恢复码</button>' +
+    '</div>' +
     '<div class="tip">' + rulesText(min) + ' 修改成功后其它设备会被强制退出登录。</div></div>';
 
   if (!o) {
@@ -2382,6 +2823,9 @@ async function loadOps() {
   render();
 }
 function bindSecurity() {
+  const admin = ['平台超管', '超级管理员', '企业管理员'].includes(myRole());
+  bindPwdMeter('#spNew', '#spMeterFill', '#spMeterTxt', admin ? 12 : 10);
+  if ($('#spOpenCenter')) $('#spOpenCenter').onclick = () => openAccountSecurityModal('bind');
   const sub = $('#spSubmit');
   if (sub) sub.onclick = async () => {
     const p1 = $('#spNew').value, p2 = $('#spNew2').value;
@@ -3379,7 +3823,12 @@ function oemHTML() {
 function bindOem() { loadOem(); }
 async function loadOem() {
   try {
-    const [bRes, pRes, hRes] = await Promise.all([api('/api/platform/brands'), api('/api/pay/config'), api('/api/platform/hosted-keys')]);
+    const [bRes, pRes, hRes, gwRes] = await Promise.all([
+      api('/api/platform/brands'),
+      api('/api/pay/config'),
+      api('/api/platform/hosted-keys'),
+      api('/api/platform/pwd-gateway'),
+    ]);
     const list = (bRes.items && bRes.items.length) ? bRes.items : [bRes.defaultBrand];
     const isCustom = !!(bRes.items && bRes.items.length);
     const rows = list.map(b => {
@@ -3410,6 +3859,15 @@ async function loadOem() {
       '<div class="field"><label>复刻目标模型</label><input id="hkVcModel" value="' + esc(hRes.voiceCloneTargetModel || 'cosyvoice-v3.5-flash') + '"></div>' +
       '</div><div style="margin-top:14px"><button class="btn primary" id="saveHostedKeys">保存平台托管密钥池</button></div>' +
       '<div class="tip">新注册商家无需填写 Key 即可直接使用 AI 话术、TTS 合成与声音复刻（可在「系统设置」关闭托管兜底）。密钥 AES-256-GCM 加密存储且绝不下发前端。</div></div>' +
+      '<div class="panel box" style="margin-bottom:18px"><h3>找回密码验证码网关配置（短信 / 邮件 Webhook）</h3>' +
+      '<div class="form-grid">' +
+      '<div class="field"><label>短信验证码 Webhook URL</label><input id="gwSmsUrl" value="' + esc(gwRes.pwdSmsWebhookUrl || '') + '" placeholder="https://your-sms-relay.example.com/send"></div>' +
+      '<div class="field"><label>短信网关 HMAC Secret（****** 表示已配置）</label><input id="gwSmsSec" type="password" value="' + esc(gwRes.pwdSmsWebhookSecret || '') + '"></div>' +
+      '<div class="field"><label>邮件验证码 Webhook URL</label><input id="gwEmailUrl" value="' + esc(gwRes.pwdEmailWebhookUrl || '') + '" placeholder="https://your-mail-relay.example.com/send"></div>' +
+      '<div class="field"><label>邮件网关 HMAC Secret（****** 表示已配置）</label><input id="gwEmailSec" type="password" value="' + esc(gwRes.pwdEmailWebhookSecret || '') + '"></div>' +
+      '<div class="field full"><label>发件邮箱地址 / 标识（可选）</label><input id="gwEmailFrom" value="' + esc(gwRes.pwdResetEmailFrom || '') + '" placeholder="noreply@zhixun.example.com"></div>' +
+      '</div><div style="margin-top:14px"><button class="btn primary" id="savePwdGateway">保存验证码网关配置</button></div>' +
+      '<div class="tip">当前状态：短信 ' + (gwRes.smsReady ? '<b style="color:var(--ok)">已开通</b>' : '未配置') + ' · 邮件 ' + (gwRes.emailReady ? '<b style="color:var(--ok)">已开通</b>' : '未配置') + '。服务端 POST JSON <code>{ channel, to, code, username, brandName, expiresMinutes }</code>，并附带 <code>X-Verify-Signature</code> (HMAC-SHA256)。</div></div>' +
       '<div class="panel box"><h3>商业化支付通道配置（平台统一收单）</h3>' +
       '<div class="form-grid">' +
       '<div class="field"><label>支付通道</label><select id="payProvider">' +
@@ -3451,6 +3909,19 @@ async function loadOem() {
           voiceCloneTargetModel: $('#hkVcModel').value.trim() || 'cosyvoice-v3.5-flash',
         });
         toast('平台托管共享密钥池已加密保存');
+        await loadOem();
+      } catch (e) { toast(e.message); }
+    };
+    if ($('#savePwdGateway')) $('#savePwdGateway').onclick = async () => {
+      try {
+        await api('/api/platform/pwd-gateway', 'POST', {
+          pwdSmsWebhookUrl: $('#gwSmsUrl').value.trim(),
+          pwdSmsWebhookSecret: $('#gwSmsSec').value,
+          pwdEmailWebhookUrl: $('#gwEmailUrl').value.trim(),
+          pwdEmailWebhookSecret: $('#gwEmailSec').value,
+          pwdResetEmailFrom: $('#gwEmailFrom').value.trim(),
+        });
+        toast('找回密码验证码网关配置已保存');
         await loadOem();
       } catch (e) { toast(e.message); }
     };
@@ -3554,6 +4025,29 @@ async function loadTenants() {
       await api('/api/platform/tenants/' + b.dataset.delTenant, 'DELETE');
       toast('已删除'); await loadTenants();
     });
+    document.querySelectorAll('[data-plat-approve-req]').forEach(b => b.onclick = async () => {
+      const uname = b.dataset.reqUser || '';
+      if (!confirm('确认批准企业管理员「' + uname + '」的找回密码申请，并生成一次性强临时口令？')) return;
+      try {
+        const r = await api('/api/platform/reset-requests/' + encodeURIComponent(b.dataset.platApproveReq) + '/handle', 'POST', { decision: 'approve' });
+        await loadTenants();
+        openModal('已批准重置 · ' + esc(r.username || uname),
+          '<div class="result">账号：' + esc(r.username || uname) + '\n一次性临时密码：' + esc(r.tempPassword || '') + '\n\n请将该临时密码发送给企业管理员本人。对方登录后会被强制要求重设密码。</div>',
+          [
+            { label: '📋 复制临时密码', run: () => copyTextSafe(r.tempPassword || '', '临时密码已复制') },
+            { label: '知道了', cls: 'primary', run: closeModal }
+          ]
+        );
+      } catch (e) { toast(e.message); }
+    });
+    document.querySelectorAll('[data-plat-reject-req]').forEach(b => b.onclick = async () => {
+      const note = prompt('驳回原因（选填）：', '未能核实企业管理员身份');
+      if (note === null) return;
+      try {
+        await api('/api/platform/reset-requests/' + encodeURIComponent(b.dataset.platRejectReq) + '/handle', 'POST', { decision: 'reject', note });
+        toast('已驳回'); await loadTenants();
+      } catch (e) { toast(e.message); }
+    });
   } catch (e) { $('#tenantsBody').innerHTML = '<div class="empty">加载失败：' + esc(e.message) + '</div>'; }
 }
 
@@ -3582,6 +4076,21 @@ function tenantsBodyHTML(d) {
           '<button class="danger" data-del-tenant="' + t.id + '" data-name="' + esc(t.name) + '">删除</button>') +
       '</td></tr>';
   }).join('');
+  const reqs = Array.isArray(d.pwdResetRequests) ? d.pwdResetRequests : [];
+  const reqRows = reqs.slice(0, 30).map(r =>
+    '<tr><td class="mono">' + esc(r.ticketNo || r.id) + '</td><td><b>' + esc(r.targetTenantName || '-') + '</b></td>' +
+    '<td><b>' + esc(r.targetUsername) + '</b> <span class="muted">(' + esc(r.targetRole || '-') + ')</span></td>' +
+    '<td>' + esc(r.contact || '-') + '</td><td>' + esc(cut(r.reason || '-', 40)) + '</td><td>' + badge(r.status || '待审核') + '</td>' +
+    '<td class="ops">' + (r.status === '待审核'
+      ? '<button class="btn mini primary" data-plat-approve-req="' + esc(r.id) + '" data-req-user="' + esc(r.targetUsername) + '">批准生成临时口令</button>' +
+        '<button class="btn mini danger" data-plat-reject-req="' + esc(r.id) + '">驳回</button>'
+      : ('<span class="muted">' + esc(r.handledBy || '-') + ' · ' + esc(String(r.handledAt || '').slice(0, 16).replace('T', ' ')) + '</span>')) +
+    '</td></tr>'
+  ).join('');
+  const reqPanel = reqs.length
+    ? '<div class="panel table-wrap" style="margin-top:18px"><h3 style="margin:14px 16px 6px">🔑 企业管理员找回密码审核工单（待审核 ' + reqs.filter(x => x.status === '待审核').length + ' 条）</h3>' +
+      '<table><thead><tr><th>工单号</th><th>所属企业</th><th>申请账号</th><th>联系方式</th><th>说明</th><th>状态</th><th class="ops">处理</th></tr></thead><tbody>' + reqRows + '</tbody></table></div>'
+    : '';
   return '<div class="stats">' +
     '<div class="stat"><span>租户总数</span><b>' + (s.tenants || 0) + '</b><small>正常 ' + (s.activeTenants || 0) + ' 个</small></div>' +
     '<div class="stat"><span>账号总数</span><b>' + (s.users || 0) + '</b><small>在线会话 ' + (s.sessions || 0) + '</small></div>' +
@@ -3589,7 +4098,7 @@ function tenantsBodyHTML(d) {
     '</div>' +
     '<div class="toolbar"><button class="btn primary" id="btnNewTenant">+ 开通新企业</button></div>' +
     '<div class="table-wrap"><table><thead><tr><th>企业</th><th>套餐</th><th>状态</th><th>到期</th><th>记录</th><th>账号</th><th>最近登录</th><th class="ops">操作</th></tr></thead>' +
-    '<tbody>' + (rows || '<tr><td colspan="8" class="empty">还没有租户</td></tr>') + '</tbody></table></div>';
+    '<tbody>' + (rows || '<tr><td colspan="8" class="empty">还没有租户</td></tr>') + '</tbody></table></div>' + reqPanel;
 }
 
 function openTenantForm() {
@@ -3707,7 +4216,7 @@ window.addEventListener('hashchange', () => {
   }
 })();
 
-/* 头像菜单：退出登录 */
+/* 头像菜单：打开安全中心（Shift+点击快速退出） */
 document.addEventListener('click', async (ev) => {
   if (!ev.target || ev.target.id !== 'avatar') return;
   if (!TOKEN) return;
@@ -3718,6 +4227,6 @@ document.addEventListener('click', async (ev) => {
     renderLogin();
     toast('已退出登录');
   } else {
-    toast('当前账号：' + (CTX && CTX.user ? CTX.user.username + ' · ' + CTX.user.role : '') + '（Shift+点击头像可退出）');
+    openAccountSecurityModal('pwd');
   }
 });

@@ -192,6 +192,42 @@
     return j.data !== undefined ? j.data : j;
   }
 
+  async function pubPostH5(url, data) {
+    const r = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data || {}),
+    });
+    const j = await r.json().catch(() => ({ code: 500, msg: '响应解析失败' }));
+    if (j.code && j.code !== 200) throw new Error(j.msg || '请求失败');
+    return j.data !== undefined ? Object.assign({ msg: j.msg }, (typeof j.data === 'object' ? j.data : { value: j.data })) : j;
+  }
+
+  function evalPwdStrengthH5(pwd, minLen) {
+    const s = String(pwd || '');
+    const min = Number(minLen) || 10;
+    let cls = 0;
+    if (/[a-z]/.test(s)) cls++;
+    if (/[A-Z]/.test(s)) cls++;
+    if (/[0-9]/.test(s)) cls++;
+    if (/[^A-Za-z0-9]/.test(s)) cls++;
+    if (!s) return { pct: 0, label: '请输入密码', color: '#f43f5e' };
+    const pct = Math.min(100, (s.length >= min ? 45 : Math.round((s.length / min) * 35)) + cls * 14);
+    if (s.length < min || cls < 3) return { pct, label: `偏弱（需 ≥${min} 位，含大小写/数字/符号三类）`, color: '#f43f5e' };
+    if (pct >= 82) return { pct, label: '强密码', color: '#10b981' };
+    return { pct, label: '合格（中等强度）', color: '#f59e0b' };
+  }
+
+  function copyTextH5(txt, okMsg) {
+    const s = String(txt || '');
+    if (!s) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(s).then(() => toast(okMsg || '已复制')).catch(() => { try { prompt('请复制：', s); } catch (e) {} });
+    } else {
+      try { prompt('请复制：', s); } catch (e) {}
+    }
+  }
+
   async function reloadDB(silent) {
     if (!STATE.token) {
       renderApp();
@@ -688,7 +724,10 @@
             <label>登录密码</label>
             <input class="form-input" id="h5Pass" type="password" value="" placeholder="请输入密码">
           </div>
-          <button class="m-btn primary block" id="h5LoginBtn" style="margin-top:6px;padding:12px">立即进入 APP</button>
+          <div style="display:flex;justify-content:flex-end;margin:-2px 0 8px">
+            <button type="button" class="link-btn-h5" id="h5ForgotBtn">忘记密码？点此找回 →</button>
+          </div>
+          <button class="m-btn primary block" id="h5LoginBtn" style="margin-top:4px;padding:12px">立即进入 APP</button>
 
           <div class="demo-quick-box">
             <span>⚡ 快捷入口（首次使用推荐点右上角「免费开通」，即送试用礼包）：</span>
@@ -740,6 +779,7 @@
         }
       };
       $('#h5LoginBtn').onclick = () => doSub($('#h5User').value.trim(), $('#h5Pass').value);
+      if ($('#h5ForgotBtn')) $('#h5ForgotBtn').onclick = () => openH5ForgotPwdSheet($('#h5User') ? $('#h5User').value.trim() : '');
       ['#h5User', '#h5Pass'].forEach((s) => {
         const el = $(s);
         if (el) el.onkeydown = (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); $('#h5LoginBtn').click(); } };
@@ -773,6 +813,191 @@
     }
   }
 
+  function openH5ForgotPwdSheet(prefillUser) {
+    let step = 'account';
+    let username = String(prefillUser || '').trim();
+    let chInfo = null;
+    let methodTab = 'recovery';
+    let otpChannel = 'sms';
+    let countdown = 0;
+    let timer = null;
+    const stopTimer = () => { if (timer) { clearInterval(timer); timer = null; } };
+
+    const draw = () => {
+      if (step === 'account') {
+        openSheet(
+          '🔑 找回登录密码',
+          `
+            <div style="font-size:12px;color:var(--ink-2);margin-bottom:10px">支持短信/邮箱验证码、一次性备用恢复码与提交管理员审核工单。</div>
+            <div class="form-field">
+              <label>登录账号 *</label>
+              <input class="form-input" id="h5FpUser" value="${esc(username)}" placeholder="输入需要找回密码的账号">
+            </div>
+          `,
+          `<button class="m-btn block" id="h5FpCancel">取消</button><button class="m-btn primary block" id="h5FpNext">下一步</button>`,
+          () => {
+            $('#h5FpCancel').onclick = () => { stopTimer(); closeSheet(); };
+            $('#h5FpNext').onclick = async () => {
+              const u = ($('#h5FpUser').value || '').trim();
+              if (!u) return toast('请输入登录账号');
+              try {
+                const res = await pubPostH5('/api/forgot-password/channels', { username: u });
+                username = u;
+                chInfo = res || {};
+                const m = chInfo.methods || {};
+                if (m.sms || m.email) { methodTab = 'code'; otpChannel = m.sms ? 'sms' : 'email'; }
+                else if (m.recoveryCode) methodTab = 'recovery';
+                else methodTab = 'ticket';
+                step = 'methods';
+                draw();
+              } catch (e) { toast(e.message); }
+            };
+          }
+        );
+        return;
+      }
+
+      const m = (chInfo && chInfo.methods) || {};
+      const hints = [];
+      if (m.sms && chInfo.maskedPhone) hints.push('手机 ' + chInfo.maskedPhone);
+      if (m.email && chInfo.maskedEmail) hints.push('邮箱 ' + chInfo.maskedEmail);
+      if (m.recoveryCode) hints.push('已有备用恢复码');
+
+      let inner = '';
+      if (methodTab === 'code') {
+        inner = `
+          <div class="form-row2">
+            <div class="form-field">
+              <label>验证方式</label>
+              <select class="form-select" id="h5FpChannel">
+                <option value="sms" ${otpChannel === 'sms' ? 'selected' : ''}>短信验证码${chInfo.smsGatewayConfigured ? '' : '(未配置)'}</option>
+                <option value="email" ${otpChannel === 'email' ? 'selected' : ''}>邮箱验证码${chInfo.emailGatewayConfigured ? '' : '(未配置)'}</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label>${otpChannel === 'sms' ? '完整绑定手机' : '完整绑定邮箱'}</label>
+              <input class="form-input" id="h5FpContact" placeholder="${otpChannel === 'sms' ? '输入手机号' : '输入邮箱'}">
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:flex-end;margin-bottom:10px">
+            <div class="form-field" style="flex:1;margin:0"><label>6 位验证码</label><input class="form-input" id="h5FpCode" placeholder="输入验证码"></div>
+            <button class="m-btn sm" id="h5FpSend">${countdown > 0 ? (countdown + 's') : '发送验证码'}</button>
+          </div>
+          <div class="form-field"><label>新密码（≥10位，含三类字符）</label><input class="form-input" id="h5FpNew" type="password"></div>
+          <div class="form-field"><label>确认新密码</label><input class="form-input" id="h5FpNew2" type="password"></div>
+          <div class="pwd-meter-h5"><i id="h5FpMeter"></i></div>
+          <div style="font-size:11px;color:var(--ink-3);margin-top:4px" id="h5FpMeterTxt"></div>
+        `;
+      } else if (methodTab === 'recovery') {
+        inner = `
+          <div class="form-field"><label>一次性备用恢复码</label><input class="form-input" id="h5FpRec" placeholder="如：ZX4K-9M2P" style="text-transform:uppercase"></div>
+          <div class="form-field"><label>新密码（≥10位，含三类字符）</label><input class="form-input" id="h5FpNew" type="password"></div>
+          <div class="form-field"><label>确认新密码</label><input class="form-input" id="h5FpNew2" type="password"></div>
+          <div class="pwd-meter-h5"><i id="h5FpMeter"></i></div>
+          <div style="font-size:11px;color:var(--ink-3);margin-top:4px" id="h5FpMeterTxt"></div>
+        `;
+      } else {
+        inner = `
+          <div class="form-field"><label>您的联系手机 / 微信号 *</label><input class="form-input" id="h5FpTicketContact" placeholder="方便管理员核实身份"></div>
+          <div class="form-field"><label>说明（选填）</label><textarea class="form-textarea" id="h5FpTicketReason" placeholder="如：忘记密码申请重置"></textarea></div>
+          <div style="font-size:11.5px;color:var(--ink-3)">提交后将生成工单，由企业管理员或平台超管审核并生成一次性临时口令。</div>
+        `;
+      }
+
+      openSheet(
+        '🔑 找回密码 · ' + esc(username),
+        `
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;font-size:12px">
+            <span style="color:var(--ink-2)">${hints.length ? ('可用：' + esc(hints.join(' · '))) : '请选择找回方式'}</span>
+            <button type="button" class="link-btn-h5" id="h5FpBack">← 换账号</button>
+          </div>
+          <div class="segmented" style="margin-bottom:12px">
+            <button class="seg-btn ${methodTab === 'code' ? 'active' : ''}" data-h5fptab="code">验证码</button>
+            <button class="seg-btn ${methodTab === 'recovery' ? 'active' : ''}" data-h5fptab="recovery">恢复码</button>
+            <button class="seg-btn ${methodTab === 'ticket' ? 'active' : ''}" data-h5fptab="ticket">人工审核</button>
+          </div>
+          ${inner}
+        `,
+        `<button class="m-btn block" id="h5FpCancel">取消</button><button class="m-btn primary block" id="h5FpSubmit">${methodTab === 'ticket' ? '提交申请工单' : '重置密码'}</button>`,
+        () => {
+          $('#h5FpCancel').onclick = () => { stopTimer(); closeSheet(); };
+          $('#h5FpBack').onclick = () => { step = 'account'; draw(); };
+          $$('[data-h5fptab]').forEach((b) => { b.onclick = () => { methodTab = b.dataset.h5fptab; draw(); }; });
+          if ($('#h5FpChannel')) $('#h5FpChannel').onchange = () => { otpChannel = $('#h5FpChannel').value; draw(); };
+          if ($('#h5FpNew')) {
+            const inp = $('#h5FpNew'), mf = $('#h5FpMeter'), mt = $('#h5FpMeterTxt');
+            const upd = () => {
+              const res = evalPwdStrengthH5(inp.value, 10);
+              if (mf) { mf.style.width = res.pct + '%'; mf.style.background = res.color; }
+              if (mt) { mt.textContent = res.label; mt.style.color = inp.value ? res.color : 'var(--ink-3)'; }
+            };
+            inp.addEventListener('input', upd);
+            upd();
+          }
+          if ($('#h5FpSend')) {
+            const btn = $('#h5FpSend');
+            btn.disabled = countdown > 0;
+            btn.onclick = async () => {
+              if (countdown > 0) return;
+              const c = ($('#h5FpContact').value || '').trim();
+              if (!c) return toast('请输入完整手机或邮箱');
+              try {
+                const out = await pubPostH5('/api/forgot-password/send-code', { username, channel: otpChannel, contact: c });
+                toast(out.msg || '验证码已发送');
+                countdown = 60;
+                stopTimer();
+                timer = setInterval(() => {
+                  countdown = Math.max(0, countdown - 1);
+                  const b2 = $('#h5FpSend');
+                  if (!b2) { stopTimer(); return; }
+                  b2.disabled = countdown > 0;
+                  b2.textContent = countdown > 0 ? (countdown + 's') : '发送验证码';
+                  if (countdown === 0) stopTimer();
+                }, 1000);
+                btn.disabled = true; btn.textContent = '60s';
+              } catch (e) { toast(e.message); }
+            };
+          }
+          $('#h5FpSubmit').onclick = async () => {
+            try {
+              if (methodTab === 'ticket') {
+                const out = await pubPostH5('/api/forgot-password/request-reset', {
+                  username,
+                  contact: ($('#h5FpTicketContact').value || '').trim(),
+                  reason: ($('#h5FpTicketReason').value || '').trim(),
+                });
+                stopTimer();
+                closeSheet();
+                toast(`申请已提交(${out.ticketNo || '待审核'})`);
+                return;
+              }
+              const p1 = $('#h5FpNew').value, p2 = $('#h5FpNew2').value;
+              if (!p1) return toast('请填写新密码');
+              if (p1 !== p2) return toast('两次输入的新密码不一致');
+              if (methodTab === 'code') {
+                const out = await pubPostH5('/api/forgot-password/verify-code', {
+                  username, channel: otpChannel, contact: ($('#h5FpContact').value || '').trim(),
+                  code: ($('#h5FpCode').value || '').trim(), newPassword: p1,
+                });
+                toast(out.msg || '密码已重置');
+              } else {
+                const out = await pubPostH5('/api/forgot-password/verify-recovery', {
+                  username, recoveryCode: ($('#h5FpRec').value || '').trim(), newPassword: p1,
+                });
+                toast(out.msg || '密码已重置');
+              }
+              stopTimer();
+              closeSheet();
+              if ($('#h5User')) $('#h5User').value = username;
+              if ($('#h5Pass')) $('#h5Pass').value = '';
+            } catch (e) { toast(e.message); }
+          };
+        }
+      );
+    };
+    draw();
+  }
+
   function renderForceChangeScreen() {
     const root = $('#authRoot');
     root.innerHTML = `
@@ -787,11 +1012,16 @@
           <label>新安全密码</label>
           <input class="form-input" id="fcNew" type="password" placeholder="如：XmLive@2026#99">
         </div>
+        <div class="form-field">
+          <label>确认新密码</label>
+          <input class="form-input" id="fcNew2" type="password" placeholder="再次输入新密码">
+        </div>
         <button class="m-btn primary block" id="fcSubmitBtn">保存新密码并进入</button>
         <button class="m-btn block" id="fcLogoutBtn" style="margin-top:10px">切换其他账号</button>
       </div>
     `;
     $('#fcSubmitBtn').onclick = async () => {
+      if ($('#fcNew').value !== $('#fcNew2').value) { toast('两次输入的新密码不一致'); return; }
       try {
         const r = await api('/api/change-password', 'POST', {
           oldPassword: $('#fcOld').value,
@@ -3093,6 +3323,7 @@
     const sessions = STATE.db.liveSessions || [];
     const ledgers = STATE.db.ledgers || [];
     const isAdmin = ['平台超管', '超级管理员', '企业管理员'].includes(user.role);
+    const isPlatform = !!ctx.isPlatform;
 
     vp.innerHTML = `
       <!-- 个人与租户名片 -->
@@ -3200,7 +3431,8 @@
           <button class="m-btn sm" id="minePreflightBtn">📋 今日自检 & 模板</button>
           <button class="m-btn sm" id="mineClientsBtn">📥 客户端与声卡接声</button>
           <button class="m-btn sm" id="mineCapsBtn">📱 13平台能力表</button>
-          <button class="m-btn sm" id="minePwdBtn">🔒 修改登录密码</button>
+          <button class="m-btn sm" id="minePwdBtn">🔐 账号与密码安全</button>
+          ${(isAdmin || isPlatform) ? `<button class="m-btn sm" id="mineTicketsBtn">🔑 找回工单${((STATE.db.pwdResetRequests || []).filter((x) => x.status === '待审核').length) ? ('(' + (STATE.db.pwdResetRequests || []).filter((x) => x.status === '待审核').length + ')') : ''}</button>` : ''}
           ${(window.ZX_SHELL && window.ZX_SHELL.ENV && window.ZX_SHELL.ENV.inShell) ? `<button class="m-btn sm" id="mineFloatBtn">🎈 悬浮控场球</button>` : ''}
           ${isAdmin ? `<button class="m-btn sm" id="mineResetDemoBtn">🔄 恢复演示数据</button>` : ''}
         </div>
@@ -3245,7 +3477,8 @@
     };
     $('#mineClientsBtn').onclick = openClientsSheet;
     $('#mineCapsBtn').onclick = openPlatformCapsSheet;
-    $('#minePwdBtn').onclick = openChangePwdSheet;
+    $('#minePwdBtn').onclick = () => openChangePwdSheet('pwd');
+    if ($('#mineTicketsBtn')) $('#mineTicketsBtn').onclick = openH5ResetTicketsSheet;
     $('#mineLogoutBtn').onclick = doLogout;
 
     $$('[data-h5-srev]', vp).forEach((b) => {
@@ -3700,30 +3933,195 @@
     } catch (e) { toast(e.message); }
   }
 
-  function openChangePwdSheet() {
+  async function openChangePwdSheet(initialTab) {
+    let tab = typeof initialTab === 'string' ? initialTab : 'pwd';
+    let prof = null;
+    let genCodes = null;
+    try {
+      prof = await api('/api/security/profile');
+    } catch (e) { toast(e.message); return; }
+
+    const draw = () => {
+      const minLen = (prof && prof.minPasswordLength) || 10;
+      const gw = (prof && prof.gateway) || {};
+      let content = '';
+      let foot = `<button class="m-btn block" id="cpClose">关闭</button>`;
+
+      if (tab === 'pwd') {
+        content = `
+          <div class="form-field"><label>当前密码</label><input class="form-input" id="cpOld" type="password"></div>
+          <div class="form-field"><label>新安全密码（≥${minLen}位，含大小写+数字+符号）</label><input class="form-input" id="cpNew" type="password" placeholder="如：XmLive@2026#88"></div>
+          <div class="form-field"><label>确认新密码</label><input class="form-input" id="cpNew2" type="password"></div>
+          <div class="pwd-meter-h5"><i id="cpMeter"></i></div>
+          <div style="font-size:11px;color:var(--ink-3);margin-top:4px" id="cpMeterTxt"></div>
+        `;
+        foot = `<button class="m-btn block" id="cpClose">取消</button><button class="m-btn primary block" id="cpSavePwd">更新密码</button>`;
+      } else if (tab === 'bind') {
+        content = `
+          <div class="form-field"><label>显示姓名</label><input class="form-input" id="cpName" value="${esc(prof.name || '')}"></div>
+          <div class="form-field"><label>绑定手机号（用于短信验证码找回）</label><input class="form-input" id="cpPhone" value="${esc(prof.phone || '')}" placeholder="11位手机号，留空可解绑"></div>
+          <div class="form-field"><label>绑定邮箱（用于邮件验证码找回）</label><input class="form-input" id="cpEmail" value="${esc(prof.email || '')}" placeholder="name@company.com"></div>
+          <div style="font-size:11.5px;color:var(--ink-3)">平台短信：${gw.smsReady ? '<b style="color:var(--ok)">已开通</b>' : '未配置'} · 邮件：${gw.emailReady ? '<b style="color:var(--ok)">已开通</b>' : '未配置'}</div>
+        `;
+        foot = `<button class="m-btn block" id="cpClose">取消</button><button class="m-btn primary block" id="cpSaveBind">保存绑定</button>`;
+      } else {
+        content = `
+          <div style="font-size:12px;color:var(--ink-2);margin-bottom:8px">可用备用恢复码：<b>${prof.recoveryCodesRemaining || 0} 组</b></div>
+          ${genCodes ? `
+            <div style="padding:10px;border-radius:10px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.35);margin-bottom:10px">
+              <div style="font-size:12px;color:#fcd34d;font-weight:600">⚠️ 请立即保存这 6 组一次性恢复码（仅展示一次）：</div>
+              <div class="rc-grid-h5">${genCodes.map((c) => `<div class="rc-chip-h5">${esc(c)}</div>`).join('')}</div>
+              <button class="m-btn sm primary block" id="cpCopyCodes">📋 复制全部恢复码</button>
+            </div>
+          ` : ''}
+          <div style="display:flex;gap:8px;align-items:flex-end;margin-bottom:12px">
+            <div class="form-field" style="flex:1;margin:0"><label>验证当前密码后重新生成 6 组</label><input class="form-input" id="cpRcPwd" type="password" placeholder="当前登录密码"></div>
+            <button class="m-btn sm primary" id="cpGenRc">生成</button>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:12px">
+            <b>在线设备 (${(prof.sessions || []).length})</b>
+            <button class="m-btn sm danger" id="cpKickOthers">踢出其他设备</button>
+          </div>
+          ${(prof.sessions || []).map((s) => `<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line);font-size:11.5px"><span>${s.current ? '当前本机' : '其他设备'} (${esc(s.ip)})</span><span>${fmtTime(s.seenAt)}</span></div>`).join('')}
+        `;
+      }
+
+      openSheet(
+        '🔐 账号与密码安全中心',
+        `
+          <div style="font-size:12px;color:var(--ink-2);margin-bottom:10px">账号：<b>${esc(prof.username)}</b> · ${esc(prof.role)}</div>
+          <div class="segmented" style="margin-bottom:12px">
+            <button class="seg-btn ${tab === 'pwd' ? 'active' : ''}" data-cptab="pwd">修改密码</button>
+            <button class="seg-btn ${tab === 'bind' ? 'active' : ''}" data-cptab="bind">找回绑定</button>
+            <button class="seg-btn ${tab === 'recovery' ? 'active' : ''}" data-cptab="recovery">恢复码/设备</button>
+          </div>
+          ${content}
+        `,
+        foot,
+        () => {
+          $('#cpClose').onclick = closeSheet;
+          $$('[data-cptab]').forEach((b) => { b.onclick = () => { tab = b.dataset.cptab; draw(); }; });
+          if ($('#cpNew')) {
+            const inp = $('#cpNew'), mf = $('#cpMeter'), mt = $('#cpMeterTxt');
+            const upd = () => {
+              const res = evalPwdStrengthH5(inp.value, minLen);
+              if (mf) { mf.style.width = res.pct + '%'; mf.style.background = res.color; }
+              if (mt) { mt.textContent = res.label; mt.style.color = inp.value ? res.color : 'var(--ink-3)'; }
+            };
+            inp.addEventListener('input', upd);
+            upd();
+          }
+          if ($('#cpSavePwd')) $('#cpSavePwd').onclick = async () => {
+            if ($('#cpNew').value !== $('#cpNew2').value) return toast('两次输入的新密码不一致');
+            try {
+              const r = await api('/api/change-password', 'POST', { oldPassword: $('#cpOld').value, newPassword: $('#cpNew').value });
+              if (r && r.token) { STATE.token = r.token; localStorage.setItem('og_token', r.token); }
+              closeSheet();
+              toast(r.msg || '密码修改成功');
+              await reloadDB();
+            } catch (e) { toast(e.message); }
+          };
+          if ($('#cpSaveBind')) $('#cpSaveBind').onclick = async () => {
+            try {
+              prof = await api('/api/security/profile', 'POST', {
+                name: $('#cpName').value.trim(),
+                phone: $('#cpPhone').value.trim(),
+                email: $('#cpEmail').value.trim(),
+              });
+              toast('找回绑定已保存');
+              draw();
+            } catch (e) { toast(e.message); }
+          };
+          if ($('#cpCopyCodes')) $('#cpCopyCodes').onclick = () => copyTextH5((genCodes || []).join('\n'), '6 组恢复码已复制');
+          if ($('#cpGenRc')) $('#cpGenRc').onclick = async () => {
+            try {
+              const r = await api('/api/security/recovery-codes/regenerate', 'POST', { password: $('#cpRcPwd').value });
+              genCodes = r.codes || [];
+              prof.recoveryCodesRemaining = r.remaining || genCodes.length;
+              toast('已生成 6 组恢复码');
+              draw();
+            } catch (e) { toast(e.message); }
+          };
+          if ($('#cpKickOthers')) $('#cpKickOthers').onclick = async () => {
+            try {
+              const r = await api('/api/security/sessions/revoke-others', 'POST', {});
+              toast(r.kicked ? `已踢出 ${r.kicked} 台设备` : '暂无其他设备');
+              prof = await api('/api/security/profile');
+              draw();
+            } catch (e) { toast(e.message); }
+          };
+        }
+      );
+    };
+    draw();
+  }
+
+  async function openH5ResetTicketsSheet() {
+    const isPlat = !!(STATE.ctx && STATE.ctx.isPlatform);
+    let items = [];
+    try {
+      const res = await api(isPlat ? '/api/platform/reset-requests' : '/api/security/reset-requests');
+      items = res.items || [];
+    } catch (e) { return toast(e.message); }
     openSheet(
-      '🔒 修改当前账号密码',
-      `
-        <div class="form-field"><label>当前密码</label><input class="form-input" id="cpOld" type="password"></div>
-        <div class="form-field"><label>新安全密码（≥12位，含大小写+数字+符号）</label><input class="form-input" id="cpNew" type="password" placeholder="如：XmLive@2026#88"></div>
-      `,
-      `<button class="m-btn block" id="cpCancel">取消</button><button class="m-btn primary block" id="cpSave">更新密码</button>`,
+      '🔑 密码找回审核工单',
+      items.length ? items.map((t) => `
+        <div class="list-card">
+          <div class="list-card-top">
+            <span class="list-card-title">${esc(t.targetUsername)} (${esc(t.targetRole || '-')})</span>
+            <span class="pill ${t.status === '待审核' ? 'warn' : (t.status === '已批准重置' ? 'ok' : 'danger')}">${esc(t.status || '待审核')}</span>
+          </div>
+          <div class="list-card-desc">工单：${esc(t.ticketNo || t.id)}${t.targetTenantName ? (' · ' + esc(t.targetTenantName)) : ''}<br>联系：${esc(t.contact || '-')} · ${esc(t.reason || '-')}</div>
+          ${t.status === '待审核' ? `
+            <div style="display:flex;gap:8px;margin-top:8px">
+              <button class="m-btn sm primary" data-h5-tapprove="${esc(t.id)}">批准并生成临时密码</button>
+              <button class="m-btn sm danger" data-h5-treject="${esc(t.id)}">驳回</button>
+            </div>
+          ` : `<div style="font-size:11px;color:var(--ink-3);margin-top:4px">处理：${esc(t.handledBy || '-')} · ${fmtTime(t.handledAt)}</div>`}
+        </div>
+      `).join('') : '<div class="empty-state">暂无密码找回工单</div>',
+      `<button class="m-btn primary block" id="h5TkClose">关闭</button>`,
       () => {
-        $('#cpCancel').onclick = closeSheet;
-        $('#cpSave').onclick = async () => {
-          try {
-            const r = await api('/api/action/changeOwnPassword', 'POST', {
-              oldPassword: $('#cpOld').value,
-              newPassword: $('#cpNew').value,
-            });
-            if (r && r.token) {
-              STATE.token = r.token;
-              localStorage.setItem('og_token', r.token);
-            }
-            closeSheet();
-            toast('密码修改成功');
-          } catch (e) { toast(e.message); }
-        };
+        $('#h5TkClose').onclick = closeSheet;
+        $$('[data-h5-tapprove]').forEach((b) => {
+          b.onclick = async () => {
+            try {
+              const url = isPlat
+                ? `/api/platform/reset-requests/${encodeURIComponent(b.dataset.h5Tapprove)}/handle`
+                : '/api/action/handleResetRequest';
+              const body = isPlat ? { decision: 'approve' } : { id: b.dataset.h5Tapprove, decision: 'approve' };
+              const r = await api(url, 'POST', body);
+              await reloadDB();
+              openSheet(
+                '✅ 已生成一次性临时密码',
+                `<div style="padding:12px;border-radius:10px;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.35)">
+                  <div style="font-size:13px;margin-bottom:6px">账号：<b>${esc(r.username || '')}</b></div>
+                  <div style="font-size:16px;font-weight:700;letter-spacing:1px;color:#6ee7b7">${esc(r.tempPassword || '')}</div>
+                  <div style="font-size:11.5px;color:var(--ink-2);margin-top:8px">请把此临时口令交给用户本人，登录后将被强制要求重设永久密码。</div>
+                </div>`,
+                `<button class="m-btn block" id="h5CopyTmp">📋 复制临时密码</button><button class="m-btn primary block" id="h5TmpDone">知道了</button>`,
+                () => {
+                  $('#h5CopyTmp').onclick = () => copyTextH5(r.tempPassword || '', '临时密码已复制');
+                  $('#h5TmpDone').onclick = closeSheet;
+                }
+              );
+            } catch (e) { toast(e.message); }
+          };
+        });
+        $$('[data-h5-treject]').forEach((b) => {
+          b.onclick = async () => {
+            try {
+              const url = isPlat
+                ? `/api/platform/reset-requests/${encodeURIComponent(b.dataset.h5Treject)}/handle`
+                : '/api/action/handleResetRequest';
+              const body = isPlat ? { decision: 'reject', note: '未能核实身份' } : { id: b.dataset.h5Treject, decision: 'reject', note: '未能核实身份' };
+              await api(url, 'POST', body);
+              toast('已驳回');
+              await reloadDB();
+              openH5ResetTicketsSheet();
+            } catch (e) { toast(e.message); }
+          };
+        });
       }
     );
   }
