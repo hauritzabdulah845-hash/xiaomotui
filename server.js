@@ -1104,7 +1104,7 @@ function blankTenantData(companyName, adminUser, brand) {
   if (b.slogan) base.settings.slogan = b.slogan;
   base.users = adminUser ? [adminUser] : [];
   base.ledgers = brandLib.trialLedgersFor(b, uid, now());
-  const trialHours = Math.max(1, Math.round((b.trial && b.trial.liveHours) || 10));
+  const trialHours = Math.max(1, Math.round((b.trial && b.trial.liveHours) || 2));
   const trialChars = (b.trial && b.trial.ttsChars) || 130000;
 
   if (companyName !== '平台控制台') {
