@@ -597,6 +597,10 @@ function mergeAudioChunksToFile(files, ext) {
 
 async function synthesizeFor(text, opts) {
   const o = opts || {};
+  // 所有送 TTS 的路径（整稿合成 / 分段 / 试听 / 播控实时合成）统一走这一漏斗，
+  // 在此用与播控改文同一清洗函数去掉 Markdown 符号，保证合成文本无星号残留。
+  const cleanText = liveAi.cleanSpokenText(text);
+  if (!cleanText) return null;
   const tid = o.tenantId || PLATFORM_TENANT;
   let settings = {};
   let voice = o.voice;
@@ -625,7 +629,7 @@ async function synthesizeFor(text, opts) {
   const ext = String(settings.ttsFormat || 'mp3').replace(/^\./, '') || 'mp3';
 
   const r = await tts.synthesize({
-    text,
+    text: cleanText,
     voice,
     speed: o.speed,
     format: ext,
@@ -646,7 +650,7 @@ async function synthesizeFor(text, opts) {
         DB.syntheticLedgers.unshift({
           id: uid(),
           title: '云端 TTS 实时合成（' + (r.provider || '') + '）',
-          script: String(text || '').slice(0, 80),
+          script: String(cleanText || '').slice(0, 80),
           chars: r.billableChars,
           duration: Math.max(1, Math.round((r.durationMs || 1000) / 1000)) + 's',
           status: '已合成',
@@ -3010,7 +3014,9 @@ async function handleAction(action, p, req) {
     case 'sendLiveChat': return await ingestChat(p);
     case 'generateSyntheticAudio': {
       const script = (DB.scripts || []).find((x) => x.id === (p.scriptId || p.id));
-      const text = String(p.content || (script ? script.content : '') || '').trim();
+      // 整稿合成入口先统一清洗 Markdown 符号（与播控路径同一清洗函数），再分块合成；
+      // synthesizeFor 内还会再洗一遍兜底（幂等），保证送 TTS 的文本无星号残留。
+      const text = liveAi.cleanSpokenText(String(p.content || (script ? script.content : '') || ''));
       if (!text) throw new Error('请填写要合成的文案或选择一份话术');
       const chars = text.length;
       const title = String(p.title || (script ? (script.scene + '-合成音频') : '合成音频')).slice(0, 80);
