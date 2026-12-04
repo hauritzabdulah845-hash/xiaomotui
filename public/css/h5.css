@@ -14,7 +14,7 @@
   --line-strong: rgba(148, 163, 210, 0.24);
   --ink: #f1f5ff;
   --ink-2: #b4c0dc;
-  --ink-3: #7281a6;
+  --ink-3: #8b9cc4;
   --brand: #6366f1;
   --brand-2: #3b82f6;
   --cyan: #06b6d4;
@@ -119,7 +119,7 @@ body:not(.show-deck) .studio-deck {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.5px;
   color: #93c5fd;
@@ -153,7 +153,7 @@ body:not(.show-deck) .studio-deck {
 }
 
 .deck-sec-title {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--ink-3);
   text-transform: uppercase;
@@ -353,7 +353,7 @@ body:not(.show-deck) .studio-deck {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--ink-2);
   transition: all 0.25s ease;
 }
@@ -380,7 +380,7 @@ body:not(.show-deck) .studio-deck {
   display: flex;
   align-items: center;
   gap: 5px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ink-2);
 }
 
@@ -566,8 +566,9 @@ body.real-device .demo-quick-box {
   justify-content: center;
   gap: 3px;
   padding: 4px 0;
+  min-height: 48px;
   color: var(--ink-3);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   transition: color 0.18s, transform 0.15s;
   position: relative;
@@ -632,14 +633,14 @@ body.real-device .demo-quick-box {
 }
 
 .app-header-sub {
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(--ink-3);
   margin-top: 2px;
 }
 
 .icon-btn {
-  width: 34px;
-  height: 34px;
+  width: 40px;
+  height: 40px;
   border-radius: 11px;
   background: var(--bg-2);
   border: 1px solid var(--line);
@@ -717,6 +718,8 @@ body.real-device .demo-quick-box {
   font-size: 12px;
   color: #818cf8;
   font-weight: 500;
+  padding: 10px 4px;
+  margin: -10px -4px;
 }
 
 .metrics-row {
@@ -735,7 +738,7 @@ body.real-device .demo-quick-box {
 
 .metric-box span {
   display: block;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ink-3);
 }
 
@@ -748,7 +751,7 @@ body.real-device .demo-quick-box {
 }
 
 .metric-box small {
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--ink-2);
 }
 
@@ -878,7 +881,7 @@ button.setup-step:active {
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(--ink-2);
   font-weight: 500;
 }
@@ -925,7 +928,7 @@ button.setup-step:active {
   gap: 4px;
   padding: 2px 8px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   background: rgba(99, 102, 241, 0.16);
   color: #a5b4fc;
@@ -964,6 +967,7 @@ button.setup-step:active {
   justify-content: center;
   gap: 6px;
   padding: 10px 15px;
+  min-height: 44px;
   border-radius: 12px;
   font-size: 13.5px;
   font-weight: 600;
@@ -998,7 +1002,8 @@ button.setup-step:active {
 }
 
 .m-btn.sm {
-  padding: 6px 11px;
+  padding: 7px 12px;
+  min-height: 36px;
   border-radius: 9px;
   font-size: 12px;
 }
@@ -1025,7 +1030,8 @@ button.setup-step:active {
 }
 
 .seg-btn {
-  padding: 7px 4px;
+  padding: 10px 4px;
+  min-height: 40px;
   border-radius: 9px;
   font-size: 12.5px;
   font-weight: 500;
@@ -1124,7 +1130,7 @@ button.setup-step:active {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   color: #fff;
   flex-shrink: 0;
@@ -1170,7 +1176,7 @@ button.setup-step:active {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(--ink-3);
   margin-bottom: 6px;
 }
@@ -1212,7 +1218,7 @@ button.setup-step:active {
   background: rgba(245, 158, 11, 0.14);
   border: 1px solid rgba(245, 158, 11, 0.35);
   color: #fde68a;
-  font-size: 11.5px;
+  font-size: 12.5px;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1237,12 +1243,13 @@ button.setup-step:active {
 
 .chip-btn {
   flex-shrink: 0;
-  padding: 5px 10px;
+  padding: 8px 12px;
+  min-height: 36px;
   border-radius: 999px;
   background: var(--bg-2);
   border: 1px solid var(--line);
   color: var(--ink-2);
-  font-size: 11.5px;
+  font-size: 12.5px;
   white-space: nowrap;
 }
 .chip-btn:active {
@@ -1262,7 +1269,7 @@ button.setup-step:active {
 
 .feed-item {
   font-size: 12px;
-  line-height: 1.45;
+  line-height: 1.5;
   padding: 7px 10px;
   border-radius: 10px;
   background: rgba(8, 11, 20, 0.52);
@@ -1337,9 +1344,9 @@ button.setup-step:active {
 
 .mode-option span {
   display: block;
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--ink-3);
-  line-height: 1.35;
+  line-height: 1.45;
 }
 
 /* ==========================================================================
@@ -1387,7 +1394,7 @@ button.setup-step:active {
   margin-top: 10px;
   padding-top: 8px;
   border-top: 1px solid rgba(148, 163, 210, 0.09);
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(--ink-3);
 }
 
@@ -1408,9 +1415,10 @@ button.setup-step:active {
   background: var(--bg-0);
   border: 1px solid var(--line-strong);
   border-radius: 11px;
-  padding: 10px 12px;
+  padding: 11px 12px;
+  min-height: 44px;
   color: var(--ink);
-  font-size: 13.5px;
+  font-size: 14px;
   outline: none;
 }
 
@@ -1522,7 +1530,7 @@ button.setup-step:active {
 
 .demo-quick-box span {
   display: block;
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(--ink-2);
   margin-bottom: 8px;
 }

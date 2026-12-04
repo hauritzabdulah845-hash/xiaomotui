@@ -1020,7 +1020,7 @@
             <div class="list-card-top">
               <div>
                 <div class="list-card-title">${esc(s.name)}</div>
-                <div style="font-size:11.5px;color:var(--ink-3);margin-top:2px">绑定手机：${esc(s.phone || '未绑定')} · 有效期：${esc(s.expiry || '长期')}</div>
+                <div style="font-size:12.5px;color:var(--ink-3);margin-top:2px">绑定手机：${esc(s.phone || '未绑定')} · 有效期：${esc(s.expiry || '长期')}</div>
               </div>
               <span class="pill ${s.status === '已激活' ? 'ok' : 'warn'}">${esc(s.status)}</span>
             </div>
@@ -1100,7 +1100,7 @@
           <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 0;border-top:1px solid rgba(255,255,255,0.08)">
             <div>
               <div style="font-size:13px;font-weight:600;color:#fff">${esc(t.name)}</div>
-              <div style="font-size:11px;color:var(--ink-2)">套餐：${esc(t.plan)} · 状态：${esc(t.status)}</div>
+              <div style="font-size:12px;color:var(--ink-2)">套餐：${esc(t.plan)} · 状态：${esc(t.status)}</div>
             </div>
             <button class="m-btn sm primary" data-enter-tenant="${esc(t.id)}" data-tname="${esc(t.name)}">进入租户端</button>
           </div>
@@ -1227,7 +1227,7 @@
             <span class="pill">${esc(m.name)}</span>
             <span class="pill muted">${esc(t.platform || '抖音')} · ${esc(t.dialect || '普通话')}</span>
           </div>
-          <span style="font-size:11px;color:var(--ink-2)">余 ${balHours}h</span>
+          <span style="font-size:12px;color:var(--ink-2)">余 ${balHours}h</span>
         </div>
 
         <!-- 音色与 16 柱动态声波 -->
@@ -1236,7 +1236,7 @@
             <span class="voice-avatar">${esc((anchorVoice ? anchorVoice.name : 'AI').slice(0, 1))}</span>
             <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
               <b style="color:#fff">${esc(anchorVoice ? anchorVoice.name : '默认女声')}</b>
-              <span style="font-size:11px;color:var(--ink-3)"> · 主播${t.voice && (t.voice.partners || []).length ? ' + ' + t.voice.partners.length + '助播轮换' : ''}</span>
+              <span style="font-size:12px;color:var(--ink-3)"> · 主播${t.voice && (t.voice.partners || []).length ? ' + ' + t.voice.partners.length + '助播轮换' : ''}</span>
             </div>
           </div>
           <div class="eq-bars ${speaking ? 'speaking' : ''}">
@@ -1267,7 +1267,7 @@
           const actP = prods.find((x) => x.id === actId) || prods[0];
           return `
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;padding:7px 10px;border-radius:10px;background:rgba(99,102,241,0.12);border:1px solid rgba(99,102,241,0.28)">
-              <span style="font-size:11.5px;color:#e0e7ff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">🛍️ 讲解：<b>${esc(actP ? actP.name : '未关联')}</b></span>
+              <span style="font-size:12.5px;color:#e0e7ff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">🛍️ 讲解：<b>${esc(actP ? actP.name : '未关联')}</b></span>
               <button class="m-btn sm" id="btnSwitchProd" type="button" style="flex-shrink:0">🔄 切下一品</button>
             </div>
           `;
@@ -1287,10 +1287,10 @@
 
         <div style="margin-top:10px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.08)">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-            <span id="h5DuckBadge" style="font-size:11.5px;color:${LIVE_WS.duckDucked ? '#fda4af' : 'var(--ink-2)'}">
+            <span id="h5DuckBadge" style="font-size:12.5px;color:${LIVE_WS.duckDucked ? '#fda4af' : 'var(--ink-2)'}">
               ${LIVE_WS.duckEnabled ? (LIVE_WS.duckDucked ? '🎙️ 检测到真人说话 · AI 已自动压低' : '🎙️ 真人避让监听中') : '🎙️ 真人插话自动压低 AI（未开启）'}
             </span>
-            <span id="h5DuckDb" style="font-family:monospace;font-size:11px;color:var(--ink-3)">${LIVE_WS.duckEnabled ? '-- dB' : '未监听'}</span>
+            <span id="h5DuckDb" style="font-family:monospace;font-size:12px;color:var(--ink-3)">${LIVE_WS.duckEnabled ? '-- dB' : '未监听'}</span>
             <button class="m-btn sm" id="btnToggleDuck" type="button" style="flex-shrink:0">
               ${LIVE_WS.duckEnabled ? '关闭避让' : '开启避让'}
             </button>
@@ -1302,7 +1302,7 @@
 
         <div style="margin-top:8px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08)">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px">
-            <span style="font-size:11.5px;color:var(--ink-2)">🎵 氛围底乐(口播自动压低)</span>
+            <span style="font-size:12.5px;color:var(--ink-2)">🎵 氛围底乐(口播自动压低)</span>
             <button class="m-btn sm ${LIVE_WS.bgmRunning ? 'primary' : ''}" id="btnH5Bgm" type="button">${LIVE_WS.bgmRunning ? '停止底乐' : '▶ 开启底乐'}</button>
           </div>
           <div style="display:flex;gap:5px;flex-wrap:wrap">
@@ -1319,7 +1319,7 @@
         <div class="card" style="border-color:rgba(245,158,11,0.45)">
           <div class="card-head">
             <span class="card-title">⏸️ 待确认半自动回复 (${LIVE_WS.pendingReplies.length})</span>
-            <span style="font-size:11px;color:var(--ink-3)">点一下才插播</span>
+            <span style="font-size:12px;color:var(--ink-3)">点一下才插播</span>
           </div>
           ${LIVE_WS.pendingReplies.map((pr) => `
             <div style="padding:8px;border-radius:8px;background:rgba(255,255,255,0.04);margin-bottom:6px;font-size:12px">
@@ -1353,7 +1353,7 @@
           ${STATE.feed.length
             ? STATE.feed.slice(0, 25).map((f) => `
                 <div class="feed-item ${esc(f.cls)}">
-                  <span style="color:var(--ink-3);font-size:10.5px;margin-right:4px">${esc(f.ts)}</span>
+                  <span style="color:var(--ink-3);font-size:12px;margin-right:4px">${esc(f.ts)}</span>
                   <b>[${esc(f.tag)}]</b>${esc(f.text)}
                 </div>
               `).join('')
@@ -1377,11 +1377,11 @@
             <div style="min-width:0">
               <div style="font-size:12px;font-weight:600;color:#fff">
                 #${idx + 1} ${esc(seg.name || '段落')}
-                ${seg.loop ? '<span class="pill ok" style="margin-left:4px;font-size:10px">循环段</span>' : ''}
+                ${seg.loop ? '<span class="pill ok" style="margin-left:4px;font-size:12px">循环段</span>' : ''}
               </div>
-              <div style="font-size:11.5px;color:var(--ink-2);margin-top:2px">${esc(cut(seg.text, 66))}</div>
+              <div style="font-size:12.5px;color:var(--ink-2);margin-top:2px">${esc(cut(seg.text, 66))}</div>
             </div>
-            ${isLive ? `<button class="m-btn sm" style="flex-shrink:0;padding:4px 8px;font-size:11px" data-jump-seg="${idx}">播此段</button>` : ''}
+            ${isLive ? `<button class="m-btn sm" style="flex-shrink:0;padding:4px 8px;font-size:12px" data-jump-seg="${idx}">播此段</button>` : ''}
           </div>
         `).join('')}
       </div>
@@ -1812,7 +1812,7 @@
           <div class="mode-grid" id="tkModeGrid">
             ${AUDIO_MODES.map((m) => `
               <div class="mode-option ${String(m.value) === pickedMode ? 'selected' : ''}" data-mval="${m.value}">
-                <b>${esc(m.name)} <span class="pill" style="font-size:9.5px;padding:1px 5px">${esc(m.tag)}</span></b>
+                <b>${esc(m.name)} <span class="pill" style="font-size:12px;padding:1px 5px">${esc(m.tag)}</span></b>
                 <span>${esc(m.desc)}</span>
               </div>
             `).join('')}
@@ -1902,7 +1902,7 @@
         </div>
 
         <div style="margin-bottom:12px;display:flex;justify-content:space-between;align-items:center">
-          <span style="font-size:11.5px;color:var(--ink-3)">夜间免打扰默认 23:00–08:00</span>
+          <span style="font-size:12.5px;color:var(--ink-3)">夜间免打扰默认 23:00–08:00</span>
           <button class="m-btn sm" id="btnPreviewTell" type="button">🕒 预览报时口播</button>
         </div>
 
@@ -2354,7 +2354,7 @@
               <span class="voice-avatar" style="width:36px;height:36px;font-size:14px">${esc((v.name || '音').slice(0, 1))}</span>
               <div>
                 <div class="list-card-title">${esc(v.name)} ${isReal ? '<span class="pill live-s">真实</span>' : '<span class="pill muted">演示</span>'}</div>
-                <div style="font-size:11.5px;color:var(--ink-3);margin-top:2px">${esc(v.role || '主播')} · ${esc(v.gender || '女声')} · ${esc(v.language || '中文')} · ${esc(v.dialect || '普通话')}</div>
+                <div style="font-size:12.5px;color:var(--ink-3);margin-top:2px">${esc(v.role || '主播')} · ${esc(v.gender || '女声')} · ${esc(v.language || '中文')} · ${esc(v.dialect || '普通话')}</div>
               </div>
             </div>
             ${badge}
@@ -2627,7 +2627,7 @@
             <input type="file" id="fragFile" accept="audio/*" style="display:none">
           </div>
         </div>
-        <div id="fragProg" style="font-size:11.5px;color:var(--ink-2)"></div>
+        <div id="fragProg" style="font-size:12.5px;color:var(--ink-2)"></div>
       </div>
 
       ${pools.length ? pools.map((pl) => `
@@ -2644,12 +2644,12 @@
           </div>
           ${(pl.slices && pl.slices[0] && pl.slices[0].url) ? `
             <div style="margin-top:8px">
-              <div style="font-size:11px;color:var(--ink-3);margin-bottom:4px">首片试听（${esc(pl.slices[0].name || '片段 1')} · ${Number(pl.slices[0].durSec || 0).toFixed(1)}s）：</div>
+              <div style="font-size:12px;color:var(--ink-3);margin-bottom:4px">首片试听（${esc(pl.slices[0].name || '片段 1')} · ${Number(pl.slices[0].durSec || 0).toFixed(1)}s）：</div>
               <audio controls preload="none" src="${esc(pl.slices[0].url)}" style="width:100%;height:32px"></audio>
             </div>
           ` : ''}
           <div class="list-card-foot" style="margin-top:8px">
-            <span style="font-size:11px">${fmtTime(pl.createdAt)}</span>
+            <span style="font-size:12px">${fmtTime(pl.createdAt)}</span>
             <div style="display:flex;gap:6px">
               <button class="m-btn sm" data-frag-remix="${esc(pl.id)}">✨ 一键二创</button>
               <button class="m-btn sm danger" data-frag-del="${esc(pl.id)}">删除</button>
@@ -2733,7 +2733,7 @@
               <span class="voice-avatar" style="width:36px;height:36px;font-size:15px">🛍️</span>
               <div>
                 <div class="list-card-title">${esc(pr.name)}</div>
-                <div style="font-size:11.5px;color:var(--ink-3);margin-top:2px">
+                <div style="font-size:12.5px;color:var(--ink-3);margin-top:2px">
                   ${esc(pr.category || '通用')} · 库存 ${esc(pr.stock || 0)}${esc(pr.unit || '件')}
                 </div>
               </div>
@@ -3076,7 +3076,7 @@
             <div class="list-card-top">
               <div>
                 <div class="list-card-title">${esc(g.name)}</div>
-                <div style="font-size:11px;color:var(--ink-3)">生效时段：${esc(g.start || '00:00')} – ${esc(g.end || '23:59')}</div>
+                <div style="font-size:12px;color:var(--ink-3)">生效时段：${esc(g.start || '00:00')} – ${esc(g.end || '23:59')}</div>
               </div>
               <button class="switch-toggle ${on ? 'on' : ''}" data-toggle-gr="${esc(g.id)}"></button>
             </div>
@@ -3201,7 +3201,7 @@
           <button class="m-btn primary" id="mineRedeemBtn" style="flex-shrink:0">立即兑换</button>
         </div>
         ${cards.length ? `
-          <div style="font-size:11.5px;color:var(--ink-3);margin-bottom:6px">本企业持卡列表（点击未使用卡密可一键填入）：</div>
+          <div style="font-size:12.5px;color:var(--ink-3);margin-bottom:6px">本企业持卡列表（点击未使用卡密可一键填入）：</div>
           ${cards.slice(0, 6).map((c) => `
             <div style="display:flex;align-items:center;justify-content:space-between;padding:7px 10px;border-radius:9px;background:var(--bg-0);border:1px solid var(--line);margin-bottom:5px;font-size:12px"
                  ${c.status === '未使用' ? `data-pick-card="${esc(c.code)}" style="cursor:pointer"` : ''}>
@@ -3229,7 +3229,7 @@
                 <span class="list-card-title" style="font-size:12.5px">${esc(s.task)} (${esc(s.platform || '直播')})</span>
                 <span class="pill ok">-${s.hours} 小时</span>
               </div>
-              <div style="font-size:11px;color:var(--ink-3)">计费 ${s.minutes} 分 · 口播 ${sm.totalPlays != null ? sm.totalPlays : '-'} · 弹幕 ${sm.chatsCount != null ? sm.chatsCount : '-'} · 结算于 ${fmtTime(s.endedAt)}</div>
+              <div style="font-size:12px;color:var(--ink-3)">计费 ${s.minutes} 分 · 口播 ${sm.totalPlays != null ? sm.totalPlays : '-'} · 弹幕 ${sm.chatsCount != null ? sm.chatsCount : '-'} · 结算于 ${fmtTime(s.endedAt)}</div>
               <div style="display:flex;gap:6px;margin-top:6px">
                 <button class="m-btn sm" data-h5-srev="${esc(s.id)}">📊 复盘</button>
                 <button class="m-btn sm primary" data-h5-srep="${esc(s.id)}">🔁 一键复播</button>
@@ -3241,7 +3241,7 @@
           <div style="display:flex;justify-content:space-between;padding:7px 2px;border-bottom:1px solid var(--line);font-size:12px">
             <div>
               <div style="color:#fff">${esc(l.reason || l.type)}</div>
-              <div style="font-size:10.5px;color:var(--ink-3)">${fmtTime(l.createdAt)}</div>
+              <div style="font-size:12px;color:var(--ink-3)">${fmtTime(l.createdAt)}</div>
             </div>
             <b style="color:${l.direction === '收入' ? 'var(--ok)' : '#fda4af'}">
               ${l.direction === '收入' ? '+' : '-'}${l.amount} ${esc(l.type)}
@@ -3395,7 +3395,7 @@
           </select>
         </div>
         ${unused.length ? `
-          <div style="font-size:11.5px;color:var(--ink-3);margin-bottom:6px">点击下方可用演示卡密快速填入：</div>
+          <div style="font-size:12.5px;color:var(--ink-3);margin-bottom:6px">点击下方可用演示卡密快速填入：</div>
           ${unused.map((c) => `
             <button class="m-btn sm block" style="justify-content:space-between;margin-bottom:6px" data-fill-c="${esc(c.code)}">
               <span>${esc(c.code)}</span>
@@ -3480,7 +3480,7 @@
             <div class="list-card-top">
               <div>
                 <div class="list-card-title">${esc(c.code)}</div>
-                <div style="font-size:11.5px;color:var(--ink-3)">来源：${esc(c.source)} · 含 ${c.quota} 小时时长</div>
+                <div style="font-size:12.5px;color:var(--ink-3)">来源：${esc(c.source)} · 含 ${c.quota} 小时时长</div>
               </div>
               <span class="pill ${c.status === '未使用' ? 'ok' : 'muted'}">${esc(c.status)}</span>
             </div>
@@ -3563,7 +3563,7 @@
               <div class="list-card" style="padding:10px;margin-bottom:7px">
                 <div class="list-card-title" style="font-size:13px;margin-bottom:5px">${esc(p.name)}</div>
                 <div style="display:flex;gap:5px;flex-wrap:wrap">
-                  ${tags.map((t) => `<span class="pill ok" style="font-size:10.5px">${esc(t)}</span>`).join('')}
+                  ${tags.map((t) => `<span class="pill ok" style="font-size:12px">${esc(t)}</span>`).join('')}
                 </div>
               </div>
             `;
@@ -3593,7 +3593,7 @@
           ${tpls.length ? tpls.map((tp) => `
             <div class="list-card" style="padding:10px;margin-bottom:8px">
               <div class="list-card-top">
-                <div><b>${esc(tp.name)}</b><div style="font-size:11px;color:var(--ink-3)">${esc(tp.platform || '抖音')}</div></div>
+                <div><b>${esc(tp.name)}</b><div style="font-size:12px;color:var(--ink-3)">${esc(tp.platform || '抖音')}</div></div>
                 <button class="m-btn sm primary" data-h5-tpl="${esc(tp.id)}">🚀 一键套用</button>
               </div>
             </div>
@@ -3654,7 +3654,7 @@
       openSheet(
         '💎 在线购买套餐 · ' + esc((d.brand && d.brand.name) || '智讯云播'),
         `
-          <div style="font-size:11.5px;color:var(--ink-3);margin-bottom:8px">
+          <div style="font-size:12.5px;color:var(--ink-3);margin-bottom:8px">
             支付方式：<b>${esc(pay.configured ? pay.provider : '演示沙箱')}</b>
             ${pay.configured ? '（下单后等待支付回调自动入账）' : '（测试阶段可模拟付款核销）'}
           </div>
@@ -3663,8 +3663,8 @@
               <div class="list-card-top">
                 <div>
                   <div class="list-card-title">${esc(p.name)} ${p.tag ? `<span class="pill ok">${esc(p.tag)}</span>` : ''}</div>
-                  <div style="font-size:11.5px;color:var(--ink-3)">${esc(p.desc || '')}</div>
-                  <div style="font-size:11.5px;color:#a5b4fc;margin-top:3px">含 ${p.liveHours || 0}h 时长 · ${p.ttsChars || 0} 字 · ${p.days || 0} 天</div>
+                  <div style="font-size:12.5px;color:var(--ink-3)">${esc(p.desc || '')}</div>
+                  <div style="font-size:12.5px;color:#a5b4fc;margin-top:3px">含 ${p.liveHours || 0}h 时长 · ${p.ttsChars || 0} 字 · ${p.days || 0} 天</div>
                 </div>
                 <div style="text-align:right;flex-shrink:0">
                   <div style="font-size:16px;font-weight:700;color:#fff">¥${esc(p.priceYuan)}</div>
@@ -3676,7 +3676,7 @@
           ${orders.length ? `
             <div class="card-title" style="margin:10px 0 6px">最近订单</div>
             ${orders.slice(0, 4).map((o) => `
-              <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 8px;background:var(--bg-0);border-radius:8px;margin-bottom:5px;font-size:11.5px">
+              <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 8px;background:var(--bg-0);border-radius:8px;margin-bottom:5px;font-size:12.5px">
                 <div><b>${esc(o.title)}</b> <span style="color:var(--ink-3)">¥${esc(o.amountYuan)}</span></div>
                 ${o.status === 'paid' ? '<span class="pill ok">已入账</span>' : (pay.mockAllowed ? `<button class="m-btn sm primary" data-h5-mock="${esc(o.orderNo)}">模拟付款</button>` : '<span class="pill muted">待支付</span>')}
               </div>
@@ -3725,7 +3725,7 @@
       openSheet(
         '📥 客户端打包与虚拟声卡接声',
         `
-          <div style="font-size:11.5px;color:var(--ink-2);margin-bottom:8px">
+          <div style="font-size:12.5px;color:var(--ink-2);margin-bottom:8px">
             云控地址：<code>${esc(d.h5Url)}</code>
           </div>
           ${(d.clients || []).map((c) => `
@@ -3734,7 +3734,7 @@
                 <div class="list-card-title">${esc(c.name)}</div>
                 <span class="pill ${c.status === 'ready' ? 'ok' : 'muted'}">${c.status === 'ready' ? '就绪' : '源码就绪'}</span>
               </div>
-              <div style="font-size:11px;color:var(--ink-3);margin:4px 0">${(c.features || []).join(' · ')}</div>
+              <div style="font-size:12px;color:var(--ink-3);margin:4px 0">${(c.features || []).join(' · ')}</div>
               <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
                 ${c.downloadUrl ? `<a class="m-btn sm primary" href="${esc(c.downloadUrl)}" target="_blank" style="text-decoration:none">下载安装包</a>` : ''}
                 ${c.configUrl ? `<a class="m-btn sm" href="${esc(c.configUrl)}${code ? ('?brand=' + encodeURIComponent(code)) : ''}" target="_blank" style="text-decoration:none">预置配置</a>` : ''}
@@ -3746,7 +3746,7 @@
           ${(d.routingGuides || []).map((g) => `
             <div class="list-card" style="padding:10px;margin-bottom:8px">
               <div class="list-card-title" style="font-size:12.5px">${esc(g.scene)}</div>
-              <ol style="padding-left:16px;margin:4px 0;font-size:11.5px;color:var(--ink-2)">
+              <ol style="padding-left:16px;margin:4px 0;font-size:12.5px;color:var(--ink-2)">
                 ${(g.steps || []).map((s) => `<li style="margin:3px 0">${esc(s)}</li>`).join('')}
               </ol>
             </div>
