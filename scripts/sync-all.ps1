@@ -353,15 +353,31 @@ if ($needDeploy) {
     if (-not $bk.ok) { W "  [warn] backup exited non-zero, continuing" "Yellow" }
     else { W "  [ok] backup done" "DarkGray" }
 
-    # reset
+    # fetch (so server knows the new commit - also needs bundle fallback)
+    W ("  [fetch] git fetch origin " + $Branch) "DarkGray"
     $target = if ($needPush -or $needPull) { (Run-Git @("rev-parse","HEAD")).out.Trim() } else { $ghHead }
+    $sf = Run-SSH ("cd " + $ServerPath + " && sudo -u zhixunlive git fetch origin " + $Branch) -Timeout 120
+    if (-not $sf.ok) {
+        W "  server fetch failed, pulling bundle from local" "Yellow"
+        $tmpLocal = Join-Path $env:TEMP ("xmt-deploy-" + (Get-Random) + ".bundle")
+        $bkLocal = Run-Git @("bundle","create",$tmpLocal,"HEAD") -Timeout 60
+        if (-not $bkLocal.ok) { Fail 5 "Local bundle create failed" }
+        $scp = Run-Process -Exe "scp" -ExeArgs @($tmpLocal,("${ServerUser}@${ServerHost}:/tmp/xmt-deploy.bundle")) -Timeout 120
+        if (-not $scp.ok) { Fail 5 "scp bundle failed" }
+        $import = Run-SSH ("cd " + $ServerPath + " && sudo -u zhixunlive git fetch -f /tmp/xmt-deploy.bundle HEAD:refs/remotes/origin/" + $Branch + " && rm -f /tmp/xmt-deploy.bundle") -Timeout 60
+        if (-not $import.ok) { Fail 5 "Server bundle import failed: " + $import.err }
+        Remove-Item $tmpLocal -Force -ErrorAction SilentlyContinue
+        W "  bundle fallback OK" "Green"
+    }
+
+    # reset
     W ("  [reset] git reset --hard " + $target.Substring(0,8)) "DarkGray"
     $rs = Run-SSH ("cd " + $ServerPath + " && sudo -u zhixunlive git reset --hard " + $target) -Timeout 30
     if (-not $rs.ok) { Fail 5 "Server reset failed: " + $rs.err }
 
     # restart
-    W ("  [restart] systemctl restart " + $ServerSvc) "DarkGray"
-    $rt = Run-SSH ("sudo systemctl restart " + $ServerSvc) -Timeout 15
+    W ("  [restart] sudo systemctl restart " + $ServerSvc) "DarkGray"
+    $rt = Run-SSH ("sudo -n systemctl restart " + $ServerSvc) -Timeout 15
     if (-not $rt.ok) { Fail 5 "systemctl restart failed: " + $rt.err }
     Start-Sleep -Seconds 5
 
