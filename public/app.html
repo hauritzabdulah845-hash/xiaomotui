@@ -10,12 +10,13 @@
   <link rel="stylesheet" href="/css/h5.css">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="64x64" href="/favicon-64.png">
+  <link rel="icon" href="/favicon.ico" sizes="any">
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
   <meta name="format-detection" content="telephone=no">
   <meta name="mobile-web-app-capable" content="yes">
 </head>
 <body>
-  <button class="floating-exit-full" id="exitFullBtn" title="恢复手机壳演示视图">📱 返回手机壳预览</button>
+  <button class="floating-exit-full" id="exitFullBtn" title="恢复手机壳演示视图">返回手机壳预览</button>
   <button class="floating-deck-toggle" id="deckToggleBtn" title="显示/隐藏 PC 演示控制台">演示台</button>
 
   <div class="showcase-stage">
@@ -42,14 +43,14 @@
       <div class="deck-card">
         <div class="deck-sec-title"><span>核心模块一键导览</span><span>4 大 Tab</span></div>
         <div class="deck-grid">
-          <button class="deck-btn" data-jump="home">🏠 <b>工作台</b></button>
-          <button class="deck-btn" data-jump="live">🎙️ <b>直播中控台</b></button>
-          <button class="deck-btn" data-jump="live-cfg">🎛️ <b>8种播报模式</b></button>
-          <button class="deck-btn" data-jump="scripts">✨ <b>AI话术/合规</b></button>
-          <button class="deck-btn" data-jump="voices">🔊 <b>声音克隆库</b></button>
-          <button class="deck-btn" data-jump="keywords">⚡ <b>关键词规则</b></button>
-          <button class="deck-btn" data-jump="redeem">💳 <b>卡密兑时长</b></button>
-          <button class="deck-btn" data-jump="mine">📊 <b>场次对账单</b></button>
+          <button class="deck-btn" data-jump="home"><b>工作台</b></button>
+          <button class="deck-btn" data-jump="live"><b>直播中控台</b></button>
+          <button class="deck-btn" data-jump="live-cfg"><b>8种播报模式</b></button>
+          <button class="deck-btn" data-jump="scripts"><b>AI话术/合规</b></button>
+          <button class="deck-btn" data-jump="voices"><b>声音克隆库</b></button>
+          <button class="deck-btn" data-jump="keywords"><b>关键词规则</b></button>
+          <button class="deck-btn" data-jump="redeem"><b>卡密兑时长</b></button>
+          <button class="deck-btn" data-jump="mine"><b>场次对账单</b></button>
         </div>
       </div>
 
@@ -59,19 +60,19 @@
           <span id="deckWsTag" class="pill muted">待开播</span>
         </div>
         <div class="deck-grid">
-          <button class="deck-btn" data-sim="welcome">👋 观众进场</button>
-          <button class="deck-btn" data-sim="follow">➕ 观众点关注</button>
-          <button class="deck-btn" data-sim="thumb">👍 点赞互动</button>
-          <button class="deck-btn" data-sim="price">💬 公屏问价格</button>
-          <button class="deck-btn" data-sim="slow">⏳ 慢回复对齐</button>
-          <button class="deck-btn" data-sim="insert">📢 紧急插播</button>
+          <button class="deck-btn" data-sim="welcome">观众进场</button>
+          <button class="deck-btn" data-sim="follow">观众点关注</button>
+          <button class="deck-btn" data-sim="thumb">点赞互动</button>
+          <button class="deck-btn" data-sim="price">公屏问价格</button>
+          <button class="deck-btn" data-sim="slow">慢回复对齐</button>
+          <button class="deck-btn" data-sim="insert">紧急插播</button>
         </div>
         <p style="margin-top:9px;font-size:11.5px;color:var(--ink-3)">提示：在中控台点「立即开播」后点击上方按钮，可实时观察五类互动语节流与 <code>dengdanmu</code> 段末等待对齐。</p>
       </div>
 
       <div class="deck-links">
-        <a class="deck-link" href="/">🖥️ 切回 PC 管理后台</a>
-        <a class="deck-link" href="/player.html" target="_blank" id="deckPlayerLink">🎧 独立云播放器</a>
+        <a class="deck-link" href="/">切回 PC 管理后台</a>
+        <a class="deck-link" href="/player.html" target="_blank" id="deckPlayerLink">独立云播放器</a>
       </div>
     </aside>
 
@@ -130,7 +131,7 @@
             <div class="sheet-handle"></div>
             <div class="sheet-head">
               <h3 id="sheetTitle">详情</h3>
-              <button class="icon-btn" id="sheetCloseBtn" style="width:28px;height:28px;border-radius:8px">✕</button>
+              <button class="icon-btn" id="sheetCloseBtn" style="width:28px;height:28px;border-radius:8px"></button>
             </div>
             <div class="sheet-body" id="sheetBody"></div>
             <div class="sheet-foot" id="sheetFoot" style="display:none"></div>

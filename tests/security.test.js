@@ -39,22 +39,18 @@ test('强口令：三类以上 + 够长 + 无连续串应通过', () => {
   assert.equal(r.level, 'strong');
 });
 
-test('长度：所有角色统一至少 8 位', () => {
-  const regular = pol.analyzePassword('mvrqkzpj');
-  assert.equal(regular.minLength, 8);
-  assert.equal(regular.ok, true);
-  const admin = pol.analyzePassword('mvrqkzpj', { role: '企业管理员' });
-  assert.equal(admin.minLength, 8);
-  assert.equal(admin.ok, true);
-  const short = pol.analyzePassword('mvrqkzp');
-  assert.equal(short.ok, false);
-  assert.ok(short.problems.some(p => p.code === 'tooShort'));
+test('长度：普通账号 10 位、管理员 12 位', () => {
+  assert.equal(pol.analyzePassword('Aa1!aaaaaa').minLength, 10);           // 10 位恰好
+  const admin = pol.analyzePassword('Aa1!aaaaaa', { role: '企业管理员' });
+  assert.equal(admin.minLength, 12);
+  assert.equal(admin.ok, false);
+  assert.ok(admin.problems.some(p => p.code === 'tooShort'));
 });
 
-test('不再强制密码混合大小写、数字和符号', () => {
-  const r = pol.analyzePassword('mvrqkzpj');
-  assert.equal(r.ok, true);
-  assert.equal(r.problems.some(p => p.code === 'tooFewClasses'), false);
+test('字符类别：只有两类字符时要拒', () => {
+  const r = pol.analyzePassword('Abcdefghij');
+  assert.equal(r.ok, false);
+  assert.ok(r.problems.some(p => p.code === 'tooFewClasses'));
 });
 
 test('不允许包含登录账号 / 品牌名', () => {
