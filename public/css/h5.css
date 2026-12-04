@@ -491,7 +491,7 @@ body.mode-full .floating-exit-full {
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 8px 15px 92px;
+  padding: 8px 15px 100px;
   scroll-behavior: smooth;
 }
 
@@ -513,7 +513,8 @@ body.mode-full .floating-exit-full {
   backdrop-filter: blur(22px);
   -webkit-backdrop-filter: blur(22px);
   border-top: 1px solid var(--line);
-  padding: 6px 8px calc(8px + env(safe-area-inset-bottom, 0px));
+  /* Bar stays flush with the screen edge; lift the tab controls above the gesture area. */
+  padding: 6px 8px calc(16px + env(safe-area-inset-bottom, 0px));
 }
 
 .tabbar-inner {
