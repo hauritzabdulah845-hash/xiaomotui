@@ -93,6 +93,11 @@ button {
   padding-right: 4px;
 }
 
+/* 演示台默认藏起：仅 body.show-deck（?demo=1 或点「演示台」开关）时展示，正式使用不露演示控件 */
+body:not(.show-deck) .studio-deck {
+  display: none;
+}
+
 .studio-deck::-webkit-scrollbar {
   width: 4px;
 }
@@ -474,13 +479,23 @@ body.real-device .floating-deck-toggle {
   display: none !important;
 }
 
+/* 真机上连「返回手机壳预览」这类演示控件也不出现；登录页演示快捷框同理 */
+body.real-device .floating-exit-full {
+  display: none !important;
+}
+body.mode-full .demo-quick-box,
+body.real-device .demo-quick-box {
+  display: none !important;
+}
+
 @media (max-width: 860px) {
   .showcase-stage {
     padding: 0;
   }
   .studio-deck,
   .floating-exit-full,
-  .floating-deck-toggle {
+  .floating-deck-toggle,
+  .demo-quick-box {
     display: none !important;
   }
   .phone-shell {
