@@ -1577,3 +1577,130 @@ body.mode-full .floating-exit-full {
 .h5-wave.playing i:nth-child(2n){animation-delay:.12s}
 .h5-wave.playing i:nth-child(3n){animation-delay:.25s}
 @keyframes h5WavePulse{from{height:4px;opacity:.55}to{height:17px;opacity:1}}
+
+/* ---- Keep compact APP labels on one line; truncate only when narrow screens cannot fit them. ---- */
+.card-head {
+  min-width: 0;
+}
+
+.card-head .card-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.card-head > .pill,
+.card-head > .card-more {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.metric-box span,
+.tab-btn,
+.kk-item > span:last-child {
+  white-space: nowrap;
+}
+
+.metric-box span,
+.metric-box small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-header-title {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.list-card-top > div:first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.list-card-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.list-card-foot > span:first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.list-card-foot > button,
+.list-card-foot > div {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.hero-summary {
+  gap: 8px;
+}
+
+.hero-summary-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.hero-balance-label {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hero-summary-actions {
+  flex: 0 0 auto;
+  gap: 5px !important;
+}
+
+.hero-summary-actions .m-btn {
+  white-space: nowrap;
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+@media (max-width: 360px) {
+  .hero-summary-actions {
+    gap: 4px !important;
+  }
+
+  .hero-summary-actions .m-btn {
+    padding-left: 6px;
+    padding-right: 6px;
+    font-size: 11px;
+  }
+
+  .card-head {
+    gap: 6px;
+  }
+
+  .card-head .card-title {
+    font-size: 13px;
+  }
+
+  .card-head > .pill {
+    padding-left: 6px;
+    padding-right: 6px;
+    font-size: 10px;
+  }
+
+  .metric-box {
+    padding: 8px 7px;
+  }
+
+  .metric-box span,
+  .metric-box small {
+    font-size: 10px;
+  }
+}

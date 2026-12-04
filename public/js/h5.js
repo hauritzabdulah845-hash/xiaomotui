@@ -909,14 +909,14 @@
 
       <!-- 核心资产大卡 -->
       <div class="hero-card">
-        <div style="display:flex;align-items:center;justify-content:space-between">
-          <div>
-            <span style="font-size:12px;color:var(--ink-2)">可用直播时长余额</span>
+        <div class="hero-summary" style="display:flex;align-items:center;justify-content:space-between">
+          <div class="hero-summary-copy">
+            <span class="hero-balance-label" style="font-size:12px;color:var(--ink-2)">可用直播时长余额</span>
             <div style="font-size:28px;font-weight:800;letter-spacing:-0.5px;margin-top:2px">
               ${Number(bal['直播时长'] || 0).toFixed(1)} <small style="font-size:13px;font-weight:500;color:var(--ink-2)">小时</small>
             </div>
           </div>
-          <div style="display:flex;gap:7px">
+          <div class="hero-summary-actions" style="display:flex;gap:7px">
             <button class="m-btn sm" id="heroRedeemBtn">💳 兑卡密</button>
             <button class="m-btn sm primary" id="heroGoLiveBtn">🎙️ 去开播</button>
           </div>
