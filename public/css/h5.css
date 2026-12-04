@@ -752,6 +752,115 @@ body.real-device .demo-quick-box {
   color: var(--ink-2);
 }
 
+/* 开播准备清单：整行可点，动作列右对齐，四步间距统一 */
+.setup-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.setup-head b {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.setup-prog {
+  font-size: 12px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.setup-bar {
+  flex: 1;
+  min-width: 40px;
+  height: 5px;
+  border-radius: 99px;
+  background: rgba(148, 163, 210, 0.16);
+  overflow: hidden;
+}
+.setup-bar i {
+  display: block;
+  height: 100%;
+  background: var(--grad-brand);
+  border-radius: 99px;
+}
+.setup-hide {
+  font-size: 12px;
+  color: var(--ink-3);
+  padding: 12px 2px 12px 10px;
+  margin: -12px -2px -12px 0;
+  white-space: nowrap;
+}
+.setup-step {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 54px;
+  padding: 10px 2px;
+  border-top: 1px solid var(--line);
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  background: none;
+}
+button.setup-step:active {
+  background: rgba(99, 102, 241, 0.08);
+}
+.setup-mark {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1.5px solid var(--line-strong);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.setup-step.done .setup-mark {
+  background: var(--ok);
+  border-color: var(--ok);
+  color: #fff;
+}
+.setup-text {
+  flex: 1;
+  min-width: 0;
+}
+.setup-text b {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.4;
+}
+.setup-step.done .setup-text b {
+  color: var(--ink-2);
+}
+.setup-text small {
+  display: block;
+  font-size: 12px;
+  color: var(--ink-2);
+  line-height: 1.45;
+  margin-top: 1px;
+}
+.setup-act {
+  flex-shrink: 0;
+  padding: 7px 13px;
+  border-radius: 9px;
+  background: var(--grad-brand);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.setup-ok {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--ok);
+  font-weight: 500;
+}
+
 /* 金刚区 8 宫格 */
 .kingkong-grid {
   display: grid;

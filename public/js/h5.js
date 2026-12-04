@@ -848,12 +848,17 @@
     ];
     const doneCount = steps.filter((x) => x.done).length;
     if (doneCount === steps.length) return '';
-    const rows = steps.map((x, i) => `
-      <div class="setup-step${x.done ? ' done' : ''}">
-        <span class="setup-mark">${x.done ? '✓' : (i + 1)}</span>
+    const rows = steps.map((x, i) => x.done ? `
+      <div class="setup-step done">
+        <span class="setup-mark">✓</span>
         <span class="setup-text"><b>${esc(x.label)}</b><small>${esc(x.hint)}</small></span>
-        ${x.done ? '<span class="setup-ok">已完成</span>' : `<button class="m-btn sm primary" data-setup="${x.act}">${esc(x.btn)}</button>`}
-      </div>`).join('');
+        <span class="setup-ok">已完成</span>
+      </div>` : `
+      <button class="setup-step" data-setup="${x.act}">
+        <span class="setup-mark">${i + 1}</span>
+        <span class="setup-text"><b>${esc(x.label)}</b><small>${esc(x.hint)}</small></span>
+        <span class="setup-act">${esc(x.btn)}</span>
+      </button>`).join('');
     return `
       <div class="card setup-card">
         <div class="setup-head">
