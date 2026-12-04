@@ -507,14 +507,24 @@ body.mode-full .floating-exit-full {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: 0;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 24px);
   z-index: 30;
   background: rgba(10, 14, 26, 0.88);
   backdrop-filter: blur(22px);
   -webkit-backdrop-filter: blur(22px);
   border-top: 1px solid var(--line);
-  /* Keep the bar background flush with screen edge, but lift the tab controls 8px. */
-  padding: 6px 8px calc(16px + env(safe-area-inset-bottom, 0px));
+  padding: 6px 8px 8px;
+}
+
+/* Bar content clears the gesture/navigation area; carry its background down to screen edge. */
+.tabbar::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  height: calc(env(safe-area-inset-bottom, 0px) + 24px);
+  background: rgba(10, 14, 26, 0.88);
 }
 
 .tabbar-inner {
