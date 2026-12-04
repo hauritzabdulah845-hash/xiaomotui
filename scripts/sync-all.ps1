@@ -275,8 +275,19 @@ if ($needPush) {
     $r = Run-Git @("push","origin",$Branch) -Timeout 300
     if (-not $r.ok) {
         W "  push rejected, trying fetch + rebase + push" "Yellow"
-        $f = Run-Git @("fetch","origin") -Timeout 180
-        if (-not $f.ok) { Fail 4 "fetch also failed - network or auth" }
+        $f = Run-Git @("fetch","origin",$Branch) -Timeout 180
+        if (-not $f.ok) {
+            W "  git fetch failed, using bundle fallback via server" "Yellow"
+            $tmpBundle = Join-Path $env:TEMP ("xmt-sync-push-" + (Get-Random) + ".bundle")
+            $remoteBundled = Run-SSH ("cd " + $ServerPath + " && sudo -u zhixunlive git fetch origin " + $Branch + " && sudo -u zhixunlive git bundle create /tmp/xmt-sync-push.bundle refs/remotes/origin/" + $Branch) -Timeout 150
+            if (-not $remoteBundled.ok) { Fail 4 "Server fetch/bundle failed too" }
+            $sc = Run-Process -Exe "scp" -ExeArgs @("${ServerUser}@${ServerHost}:/tmp/xmt-sync-push.bundle",$tmpBundle) -Timeout 120
+            if (-not $sc.ok) { Fail 4 "scp bundle failed" }
+            $imp = Run-Git @("fetch","-f",$tmpBundle,("refs/remotes/origin/" + $Branch + ":refs/remotes/origin/" + $Branch)) -Timeout 60
+            if (-not $imp.ok) { Fail 4 "Bundle import failed: " + $imp.err }
+            Remove-Item $tmpBundle -Force -ErrorAction SilentlyContinue
+            W "  bundle fallback OK" "Green"
+        }
         $rb = Run-Git @("rebase","origin/$Branch") -Timeout 120
         if (-not $rb.ok) { Fail 4 "rebase conflict - manual resolution" }
         $r = Run-Git @("push","origin",$Branch) -Timeout 300
