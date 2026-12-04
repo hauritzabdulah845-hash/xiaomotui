@@ -1804,27 +1804,67 @@ async function ingestChat(p = {}) {
   // 3) 关键词规则：命中优先级最高的一条；冷却中的规则跳过并说明
   const scope = 'kw|' + tenant + '|' + room;
   const rules = DB.autoReplies || [];
+  // 未命中任何规则的观众真实问题，自动沉淀到「公屏未收录词库」供商户一键加入自动回复
+  const recordUnmatched = (rawText, fromUser) => {
+    if (String(rawText || '').trim().length < 2) return;
+    if (!Array.isArray(DB.unmatchedBullets)) DB.unmatchedBullets = [];
+    const norm = live.normalizeText(rawText);
+    if (!norm || norm.length < 2) return;
+    const hit = DB.unmatchedBullets.find((x) => x.norm === norm);
+    if (hit) {
+      hit.hits = (Number(hit.hits) || 1) + 1;
+      hit.lastUser = fromUser;
+      hit.lastRoom = room;
+      hit.lastSeenAt = now();
+    } else {
+      DB.unmatchedBullets.unshift({
+        id: uid(), text: String(rawText).trim().slice(0, 120), norm,
+        hits: 1, lastUser: fromUser, lastRoom: room, adopted: false,
+        createdAt: now(), lastSeenAt: now(),
+      });
+      if (DB.unmatchedBullets.length > 100) DB.unmatchedBullets.length = 100;
+    }
+  };
   let kw;
+  let mergedReplies = null; // 合并模式：[{ rule, reply, texts }] 按命中规则去重后的逐类回复
   if (merged) {
-    // 合并模式要逐条匹配再挑最优：把多条拼成一段文本的话，
+    // 合并模式要逐条匹配：把多条拼成一段文本的话，
     // 「精确」和 ^...$ 这类锚定正则永远匹配不上。
     const results = merged.texts.map(t => keywordRules.matchRules(live.normalizeText(t), rules, { scope, dryRun: true }));
-    let best = null;
-    for (const r of results) if (r.hit && (!best || keywordRules.compareRules(r.hit, best.hit) > 0)) best = r;
+    // 按命中规则（意图）去重分组：同一规则多条只回一次，不同规则逐类回复；
+    // 上限 3 条防刷屏，只有实际回复的规则才消耗冷却。
+    const MAX_MERGED_REPLIES = 3;
+    const byRule = new Map();
+    results.forEach((r, i) => {
+      if (!r.hit) return;
+      const key = r.hit.id || r.hit.keyword;
+      if (!byRule.has(key)) byRule.set(key, { hit: r.hit, texts: [] });
+      byRule.get(key).texts.push(merged.texts[i]);
+    });
+    const groups = [...byRule.values()].sort((a, b) => keywordRules.compareRules(b.hit, a.hit));
+    const chosen = groups.slice(0, MAX_MERGED_REPLIES);
+    chosen.forEach((g) => keywordRules.commitHit(g.hit, scope));
+    mergedReplies = chosen.map((g) => ({ rule: g.hit, reply: String(g.hit.reply || ''), texts: g.texts }));
+    // 窗口内未命中任何规则（且不在冷却中）的文本逐条沉淀，不再只记 leader 那条
+    results.forEach((r, i) => {
+      if (r.hit || (r.gated || []).length) return;
+      const src = (merged.items || []).find((it) => it.text === merged.texts[i]);
+      recordUnmatched(merged.texts[i], (src && src.meta && src.meta.user) || user);
+    });
     const invalid = (results[0] && results[0].invalid) || [];
     const gated = results.reduce((acc, r) => acc.concat(r.gated), []);
-    kw = { hit: best ? best.hit : null, gated, invalid };
-    if (kw.hit) keywordRules.commitHit(kw.hit, scope); // 只有最终选中的规则才消耗冷却
+    kw = { hit: chosen.length ? chosen[0].hit : null, gated, invalid };
   } else {
     kw = keywordRules.matchRules(live.normalizeText(content), rules, { scope });
   }
   const reply = kw.hit ? String(kw.hit.reply || '') : '';
   const pid = caps.resolvePlatform(p.platform);
   const capOf = pid ? caps.capsOf(pid) : null;
+  const ruleView = (r) => r ? { id: r.id, keyword: r.keyword, matchType: r.matchType, priority: r.priority } : null;
   const out = {
     item,
     merged: merged ? { count: merged.count, unique: merged.unique, texts: merged.texts, elapsedMs: merged.elapsedMs } : null,
-    rule: kw.hit ? { id: kw.hit.id, keyword: kw.hit.keyword, matchType: kw.hit.matchType, priority: kw.hit.priority } : null,
+    rule: ruleView(kw.hit),
     gated: kw.gated,
     invalid: kw.invalid
   };
@@ -1832,46 +1872,40 @@ async function ingestChat(p = {}) {
   if (!reply) {
     if (kw.gated.length) {
       item.filtered.note = '规则「' + kw.gated[0].keyword + '」冷却中，还需 ' + Math.ceil(kw.gated[0].waitMs / 1000) + ' 秒';
-    } else if (content.trim().length >= 2) {
-      // 未命中任何规则的观众真实问题，自动沉淀到「公屏未收录词库」供商户一键加入自动回复
-      if (!Array.isArray(DB.unmatchedBullets)) DB.unmatchedBullets = [];
-      const norm = live.normalizeText(content);
-      if (norm && norm.length >= 2) {
-        const hit = DB.unmatchedBullets.find((x) => x.norm === norm);
-        if (hit) {
-          hit.hits = (Number(hit.hits) || 1) + 1;
-          hit.lastUser = user;
-          hit.lastRoom = room;
-          hit.lastSeenAt = now();
-        } else {
-          DB.unmatchedBullets.unshift({
-            id: uid(), text: content.trim().slice(0, 120), norm,
-            hits: 1, lastUser: user, lastRoom: room, adopted: false,
-            createdAt: now(), lastSeenAt: now(),
-          });
-          if (DB.unmatchedBullets.length > 100) DB.unmatchedBullets.length = 100;
-        }
-      }
+    } else if (!merged) {
+      recordUnmatched(content, user); // 合并模式已在上面逐条记录
     }
     saveDB();
-    return Object.assign(out, { filtered: null, reply: '' });
+    return Object.assign(out, { filtered: null, reply: '', replies: [] });
   }
 
-  // 出站回复词屏蔽检查
-  const rg = live.checkReplyGuard({ reply, guards });
-  if (!rg.pass) {
-    item.filtered.note = rg.reason;
+  // 出站回复词屏蔽检查（合并模式逐条查，被屏蔽的回复丢弃并注明）
+  let replyList = mergedReplies && mergedReplies.length
+    ? mergedReplies
+    : [{ rule: kw.hit, reply, texts: [content] }];
+  const blockedNotes = [];
+  replyList = replyList.filter((r) => {
+    const rg = live.checkReplyGuard({ reply: r.reply, guards });
+    if (!rg.pass) { blockedNotes.push(rg.reason); return false; }
+    return true;
+  });
+  if (!replyList.length) {
+    item.filtered.note = blockedNotes[0] || '回复词屏蔽';
     saveDB();
-    return Object.assign(out, { filtered: { layer: 'blockedReply', label: '回复词屏蔽', reason: rg.reason }, reply: '' });
+    return Object.assign(out, { filtered: { layer: 'blockedReply', label: '回复词屏蔽', reason: blockedNotes[0] || '回复词屏蔽' }, reply: '', replies: [] });
   }
+  if (blockedNotes.length) item.filtered.note = '有 ' + blockedNotes.length + ' 条回复命中回复词屏蔽已丢弃';
+  const firstReply = replyList[0].reply;
 
   // 平台没有公屏文字位：只给语音播报稿，不写「自动回复」记录
   if (capOf && capOf.textReplyEnabled === false) {
     item.filtered.note = (caps.platformName(pid) || '该平台') + '不支持公屏文字回复，已跳过自动回复';
     saveDB();
+    const voiceScript = replyList.map((r) => r.reply).join(' ');
     return Object.assign(out, {
-      voiceScript: reply, suppressed: true,
-      notice: '该平台没有公屏文字位，这条回复不会打字发出去，请用语音念出来：' + reply
+      voiceScript, suppressed: true, reply: firstReply,
+      replies: replyList.map((r) => ({ reply: r.reply, rule: ruleView(r.rule) })),
+      notice: '该平台没有公屏文字位，这条回复不会打字发出去，请用语音念出来：' + voiceScript
     });
   }
 
@@ -1882,18 +1916,24 @@ async function ingestChat(p = {}) {
     item.filtered.note = '同一观众 ' + waitSec + ' 秒内已自动回复，本次跳过';
     saveDB();
     return Object.assign(out, {
-      filtered: null, reply: '', dropped: 'viewer-gate', waitMs: g.waitMs,
+      filtered: null, reply: '', replies: [], dropped: 'viewer-gate', waitMs: g.waitMs,
       note: '同一观众 ' + waitSec + ' 秒内已自动回复过，本条跳过（关键词规则本身是命中的：' + (kw.hit ? kw.hit.keyword : '') + '）'
     });
   }
 
-  DB.liveChats.unshift({
-    id: uid(), room, user: 'AI助手', replyTo: user, content: reply, direction: '自动回复',
-    ruleId: kw.hit.id, ruleKeyword: kw.hit.keyword,
-    mergedFrom: merged ? merged.count : 1, createdAt: now()
-  });
+  // 合并模式逐类各写一条自动回复记录；非合并模式一条（与原行为一致）
+  for (const r of replyList) {
+    DB.liveChats.unshift({
+      id: uid(), room, user: 'AI助手', replyTo: user, content: r.reply, direction: '自动回复',
+      ruleId: r.rule.id, ruleKeyword: r.rule.keyword,
+      mergedFrom: merged ? merged.count : 1, createdAt: now()
+    });
+  }
   saveDB();
-  return Object.assign(out, { filtered: null, reply });
+  return Object.assign(out, {
+    filtered: null, reply: firstReply,
+    replies: replyList.map((r) => ({ reply: r.reply, rule: ruleView(r.rule), texts: r.texts })),
+  });
 }
 
 async function handleAction(action, p, req) {
@@ -2622,10 +2662,13 @@ async function handleAction(action, p, req) {
         mergeWindowMs: p.mergeWindowMs, mergeMaxItems: p.mergeMaxItems
       })));
       const leader = results.find(r => r && r.merged) || null;
+      const leaderReplies = (leader && Array.isArray(leader.replies) && leader.replies.length)
+        ? leader.replies
+        : (leader && (leader.reply || leader.voiceScript) ? [{ reply: leader.reply || leader.voiceScript, rule: leader.rule }] : []);
       const detail = results.map((r, i) => {
         const line = lines[i];
         if (!r) return (i + 1) + '. ' + line + ' → 未处理';
-        if (r.buffered) return (i + 1) + '. ' + line + ' → 已并入';
+        if (r.buffered) return (i + 1) + '. ' + line + ' → 已并入（按规则去重后逐类回复，见下方）';
         if (r.filtered) return (i + 1) + '. ' + line + ' → 拦截：' + r.filtered.reason;
         if (r.suppressed) return (i + 1) + '. ' + line + ' → 转语音稿';
         if (r.dropped === 'viewer-gate') return (i + 1) + '. ' + line + ' → 同一观众冷却中，跳过';
@@ -2633,19 +2676,24 @@ async function handleAction(action, p, req) {
         if (r.gated && r.gated.length) return (i + 1) + '. ' + line + ' → 规则「' + r.gated[0].keyword + '」冷却中（还需 ' + Math.ceil(r.gated[0].waitMs / 1000) + ' 秒）';
         return (i + 1) + '. ' + line + ' → 无匹配规则';
       });
-      const mergedReply = leader ? (leader.reply || leader.voiceScript || '') : (results.find(r => r && r.reply) || {}).reply || '';
+      const mergedReply = leaderReplies.length ? leaderReplies[0].reply : ((results.find(r => r && r.reply) || {}).reply || '');
       const reason = mergedReply ? '' : (
         results.some(r => r && r.dropped === 'viewer-gate') ? '\n\n未产生回复：同一观众 5 秒内已回过一次。'
           : results.some(r => r && r.gated && r.gated.length) ? '\n\n未产生回复：命中的规则还在冷却中。'
             : '\n\n没有命中任何规则，未产生回复。'
       );
+      const repliesText = leaderReplies.length
+        ? '\n\n合成回复（' + leaderReplies.length + ' 条，按命中规则去重逐类回复）：\n' +
+          leaderReplies.map((x, i) => (i + 1) + '. [' + ((x.rule && x.rule.keyword) || '规则') + '] ' + x.reply).join('\n')
+        : reason;
       return {
-        content: '共 ' + lines.length + ' 条弹幕，窗口内合并为 1 次回复' +
+        content: '共 ' + lines.length + ' 条弹幕，窗口内合并处理' +
           (leader && leader.merged ? '（' + leader.merged.elapsedMs + 'ms，去重后 ' + leader.merged.unique + ' 条）' : '') + '\n\n' +
-          detail.join('\n') + (mergedReply ? '\n\n合成回复：\n' + mergedReply : reason),
+          detail.join('\n') + repliesText,
         merged: leader ? leader.merged : null,
         rule: leader ? leader.rule : null,
-        reply: mergedReply
+        reply: mergedReply,
+        replies: leaderReplies
       };
     }
     case 'saveLiveTask': {
