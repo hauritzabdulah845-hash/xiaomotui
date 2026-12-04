@@ -391,7 +391,7 @@ if ($needDeploy) {
 
     $srvNow = Get-ServerHead
     if ($srvNow -ne $target) { Fail 5 "Server HEAD mismatch: got $srvNow want $target" }
-    W "  [deploy] server at " + $srvNow "Green"
+    W ("  [deploy] server at " + $srvNow) "Green"
 }
 
 # ==========================================================================
