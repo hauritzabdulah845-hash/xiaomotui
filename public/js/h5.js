@@ -952,14 +952,14 @@
 
       <!-- 核心资产大卡 -->
       <div class="hero-card">
-        <div style="display:flex;align-items:center;justify-content:space-between">
-          <div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+          <div style="min-width:0">
             <span style="font-size:12px;color:var(--ink-2)">可用直播时长余额</span>
-            <div style="font-size:28px;font-weight:800;letter-spacing:-0.5px;margin-top:2px">
+            <div class="hero-balance-num">
               ${Number(bal['直播时长'] || 0).toFixed(1)} <small style="font-size:13px;font-weight:500;color:var(--ink-2)">小时</small>
             </div>
           </div>
-          <div style="display:flex;gap:7px">
+          <div style="display:flex;gap:7px;flex-shrink:0">
             <button class="m-btn sm" id="heroRedeemBtn">${IC.ticket} 兑卡密</button>
             <button class="m-btn primary" id="heroGoLiveBtn" style="padding:10px 20px;font-size:14px">${IC.mic} 去开播</button>
           </div>
@@ -1327,12 +1327,14 @@
         </div>
 
         <div style="margin-top:10px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.08)">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-            <span id="h5DuckBadge" style="font-size:12.5px;color:${LIVE_WS.duckDucked ? '#fda4af' : 'var(--ink-2)'}">
-              ${LIVE_WS.duckEnabled ? (LIVE_WS.duckDucked ? '检测到真人说话 · AI 已自动压低' : '真人避让监听中') : '真人插话自动压低 AI（未开启）'}
-            </span>
-            <span id="h5DuckDb" style="font-family:monospace;font-size:12px;color:var(--ink-3)">${LIVE_WS.duckEnabled ? '-- dB' : '未监听'}</span>
-            <button class="m-btn sm" id="btnToggleDuck" type="button" style="flex-shrink:0">
+          <div style="display:flex;align-items:center;gap:8px">
+            <div style="flex:1;min-width:0">
+              <div id="h5DuckBadge" style="font-size:12.5px;color:${LIVE_WS.duckDucked ? '#fda4af' : 'var(--ink-2)'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
+                ${LIVE_WS.duckEnabled ? (LIVE_WS.duckDucked ? '检测到真人说话 · AI 已自动压低' : '真人避让监听中') : '真人插话自动压低 AI（未开启）'}
+              </div>
+              <div id="h5DuckDb" style="font-family:monospace;font-size:12px;color:var(--ink-3);margin-top:2px">${LIVE_WS.duckEnabled ? '-- dB' : '未监听'}</div>
+            </div>
+            <button class="m-btn sm" id="btnToggleDuck" type="button" style="flex-shrink:0;min-height:44px">
               ${LIVE_WS.duckEnabled ? '关闭避让' : '开启避让'}
             </button>
           </div>

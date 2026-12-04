@@ -196,6 +196,7 @@ body:not(.show-deck) .studio-deck {
   font-size: 12px;
   font-weight: 500;
   text-align: center;
+  white-space: nowrap;
   transition: all 0.18s;
 }
 
@@ -228,6 +229,7 @@ body:not(.show-deck) .studio-deck {
   color: var(--ink-2);
   font-size: 12.5px;
   text-align: left;
+  white-space: nowrap;
   transition: all 0.18s;
 }
 
@@ -587,6 +589,7 @@ body.real-device .demo-quick-box {
   color: var(--ink-3);
   font-size: 12px;
   font-weight: 500;
+  white-space: nowrap;
   transition: color 0.18s, transform 0.15s;
   position: relative;
 }
@@ -706,6 +709,20 @@ body.real-device .demo-quick-box {
   pointer-events: none;
 }
 
+/* 余额大数字：数字+单位同行不换行，窄屏自动收一号字保一排 */
+.hero-balance-num {
+  font-size: 28px;
+  font-weight: 800;
+  letter-spacing: -0.5px;
+  margin-top: 2px;
+  white-space: nowrap;
+}
+
+@media (max-width: 375px) {
+  .hero-balance-num { font-size: 24px; }
+  #heroGoLiveBtn { padding: 10px 12px !important; }
+}
+
 .card {
   background: var(--bg-1);
   border: 1px solid var(--line);
@@ -751,6 +768,7 @@ body.real-device .demo-quick-box {
   border: 1px solid var(--line);
   border-radius: 12px;
   padding: 10px;
+  min-width: 0;
 }
 
 .metric-box span {
@@ -765,6 +783,7 @@ body.real-device .demo-quick-box {
   font-weight: 700;
   margin-top: 2px;
   color: #fff;
+  white-space: nowrap;
 }
 
 .metric-box small {
@@ -901,6 +920,7 @@ button.setup-step:active {
   font-size: 12.5px;
   color: var(--ink-2);
   font-weight: 500;
+  white-space: nowrap;
 }
 
 .kk-item:active {
@@ -988,6 +1008,7 @@ button.setup-step:active {
   border-radius: 12px;
   font-size: 13.5px;
   font-weight: 600;
+  white-space: nowrap;
   background: var(--bg-2);
   border: 1px solid var(--line-strong);
   color: var(--ink);
@@ -1054,6 +1075,8 @@ button.setup-step:active {
   font-weight: 500;
   color: var(--ink-3);
   text-align: center;
+  white-space: nowrap;
+  min-width: 0;
   transition: all 0.18s;
 }
 
@@ -1246,6 +1269,12 @@ button.setup-step:active {
   grid-template-columns: 1.4fr 1fr 1fr 1fr;
   gap: 7px;
   margin-top: 12px;
+}
+
+/* 四键一排完整显示：收窄横向内边距，文字不换行（360 窄屏也不断行） */
+.transport-grid .m-btn {
+  padding: 10px 4px;
+  min-width: 0;
 }
 
 /* 弹幕与播报实时互动区 */
@@ -1735,6 +1764,10 @@ button.setup-step:active {
 
 /* ---- 5 个子 tab 时缩小字号，避免挤压 ---- */
 .segmented .seg-btn{padding-left:6px;padding-right:6px;font-size:12px}
+/* 窄屏 6 子 tab：再收一号，保证标签一排完整不溢出 */
+@media (max-width: 375px) {
+  .segmented .seg-btn{font-size:11px;padding-left:2px;padding-right:2px}
+}
 
 /* ---- H5 实时麦克风 VU 电平与音色试听声波 ---- */
 .h5-vu-row{display:flex;align-items:center;gap:8px;margin-top:6px}
