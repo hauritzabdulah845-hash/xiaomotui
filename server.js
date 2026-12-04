@@ -163,6 +163,8 @@ function seed() {
       aiReplyMergeEnabled: false, aiReplyMergeWindowMs: 3000, aiReplyMergeMaxItems: 3,
       aiProvider: 'local', aiBaseUrl: '', aiModel: '', aiApiKey: '',
       allowPlatformKeyPool: true,
+      // 平台统一扣分：默认不允许租户自配 TTS Key（强制走平台池扣算力）；平台管理员可在密钥池面板打开
+      allowTenantTtsKey: false,
       // TTS / 真实音色复刻（留空 = 演示模式，播报降级为浏览器朗读）
       ttsProvider: '', ttsBaseUrl: '', ttsApiKey: '', ttsModel: '',
       ttsVoice: '', ttsFormat: 'mp3', ttsTimeoutMs: 12000, ttsRetries: 2,
@@ -528,18 +530,24 @@ function getPlatformHostedSettings() {
     ttsVoice: ps.ttsVoice || process.env.ZX_TTS_VOICE || '',
     ttsFormat: ps.ttsFormat || process.env.ZX_TTS_FORMAT || 'mp3',
     voiceCloneTargetModel: ps.voiceCloneTargetModel || process.env.ZX_VOICE_CLONE_TARGET_MODEL || tts.DEFAULT_ALIYUN_MODEL,
+    // 平台开关：允许租户自配 TTS Key（默认关，平台统一扣分口径；env ZX_ALLOW_TENANT_TTS_KEY=1 可兜底打开）
+    allowTenantTtsKey: ps.allowTenantTtsKey === true || process.env.ZX_ALLOW_TENANT_TTS_KEY === '1',
   };
 }
 
-/** 解析实际生效的 TTS/克隆配置：租户自配优先，否则自动回落平台托管密钥池（永不向租户前端泄露平台原密钥） */
+/** 解析实际生效的 TTS/克隆配置（永不向租户前端泄露平台原密钥）。
+ * 平台开关 allowTenantTtsKey（默认关）：关时忽略租户自配、强制走平台池扣分，
+ * 并以 _ttsTenantKeyLocked 标记供前端提示「平台统一提供，已锁定」（已存的自配 Key 不删除）；
+ * 开时恢复「租户自配优先，否则回落平台托管密钥池」。 */
 function resolveTenantTtsSettings(rawSettings, opts) {
   const s = Object.assign({}, rawSettings || {});
-  if (tts.configured(s)) {
-    return Object.assign({}, s, { _ttsSourceMode: 'tenant' });
+  const ps = getPlatformHostedSettings();
+  const locked = !ps.allowTenantTtsKey;
+  if (!locked && tts.configured(s)) {
+    return Object.assign({}, s, { _ttsSourceMode: 'tenant', _ttsTenantKeyLocked: false });
   }
   const allowPool = s.allowPlatformKeyPool !== false && !(opts && opts.noFallback);
-  if (!allowPool) return Object.assign({}, s, { _ttsSourceMode: 'none' });
-  const ps = getPlatformHostedSettings();
+  if (!allowPool) return Object.assign({}, s, { _ttsSourceMode: 'none', _ttsTenantKeyLocked: locked });
   if (tts.configured(ps)) {
     return Object.assign({}, s, {
       ttsProvider: ps.ttsProvider,
@@ -550,9 +558,10 @@ function resolveTenantTtsSettings(rawSettings, opts) {
       ttsFormat: s.ttsFormat || ps.ttsFormat || 'mp3',
       voiceCloneTargetModel: s.voiceCloneTargetModel || ps.voiceCloneTargetModel,
       _ttsSourceMode: 'platform',
+      _ttsTenantKeyLocked: locked,
     });
   }
-  return Object.assign({}, s, { _ttsSourceMode: 'none' });
+  return Object.assign({}, s, { _ttsSourceMode: 'none', _ttsTenantKeyLocked: locked });
 }
 
 /**
@@ -4073,6 +4082,7 @@ function clientMeta(req) {
     aiSourceMode: ai.resolveConfig().sourceMode,
     ttsConfigured: tts.configured(resolveTenantTtsSettings(DB.settings || {})),
     ttsSourceMode: resolveTenantTtsSettings(DB.settings || {})._ttsSourceMode || 'none',
+    ttsTenantKeyLocked: !getPlatformHostedSettings().allowTenantTtsKey,
     hostedAiAvailable: (() => { const ps = getPlatformHostedSettings(); return !!(ps.aiProvider && ps.aiProvider !== 'local' && ps.aiApiKey); })(),
     hostedTtsAvailable: tts.configured(getPlatformHostedSettings()),
     hasFfmpeg: audioFrag.hasFfmpeg(),
@@ -5281,6 +5291,7 @@ const server = http.createServer(async (req, res) => {
             ttsApiKey: s.ttsApiKey ? '******' : '',
             voiceCloneTargetModel: s.voiceCloneTargetModel || tts.DEFAULT_ALIYUN_MODEL,
             ttsReady: tts.configured(s),
+            allowTenantTtsKey: s.allowTenantTtsKey === true,
           } });
         }
         if (p === '/api/platform/hosted-keys' && req.method === 'POST') {
@@ -5289,18 +5300,24 @@ const server = http.createServer(async (req, res) => {
           [
             'aiProvider', 'aiBaseUrl', 'aiModel', 'aiApiKey',
             'ttsProvider', 'ttsBaseUrl', 'ttsModel', 'ttsVoice', 'ttsFormat', 'ttsApiKey', 'voiceCloneTargetModel',
+            'allowTenantTtsKey',
           ].forEach((k) => { if (k in data) patch[k] = data[k]; });
           if (patch.aiApiKey === '******') delete patch.aiApiKey;
           if (patch.ttsApiKey === '******') delete patch.ttsApiKey;
           const out = withTenant(PLATFORM_TENANT, () => {
+            const prevAllowTenantTtsKey = (DB.settings || {}).allowTenantTtsKey === true;
             const r = mergeSettings(patch);
             saveDB();
-            return { r, aiReady: ai.configured(DB.settings || {}), ttsReady: tts.configured(DB.settings || {}) };
+            return { r, prevAllowTenantTtsKey, aiReady: ai.configured(DB.settings || {}), ttsReady: tts.configured(DB.settings || {}) };
           });
           store.audit(ctx, '平台', '托管密钥池配置', patch.ttsProvider || patch.aiProvider || '', mergeSummary(out.r).slice(0, 200), ctx.ip);
+          if ('allowTenantTtsKey' in patch && (patch.allowTenantTtsKey === true) !== out.prevAllowTenantTtsKey) {
+            store.audit(ctx, '平台', '租户自配TTS开关', patch.allowTenantTtsKey === true ? '开' : '关', '允许租户自配 TTS Key 由' + (out.prevAllowTenantTtsKey ? '开' : '关') + '改为' + (patch.allowTenantTtsKey === true ? '开' : '关') + '（关=强制走平台池扣分）', ctx.ip);
+          }
           return json(res, 200, { code: 200, msg: '平台托管密钥池已更新（密钥加密落盘，租户不可见）', data: {
             aiReady: out.aiReady,
             ttsReady: out.ttsReady,
+            allowTenantTtsKey: getPlatformHostedSettings().allowTenantTtsKey,
           } });
         }
         /* -------- 平台白标 OEM 品牌管理（强制平台上下文，防 impersonate 读写错租户） -------- */

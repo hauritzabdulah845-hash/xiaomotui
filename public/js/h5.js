@@ -898,9 +898,10 @@
     try { hidden = localStorage.getItem('h5_setup_hide') === '1'; } catch (e) {}
     if (hidden) return '';
     const s = STATE.db.settings || {};
-    const ttsOk = !!s.ttsProvider && (s.ttsProvider === 'custom' ? !!s.ttsBaseUrl : s.ttsApiKey === '******');
+    const ttsLocked = !!(STATE.ctx && STATE.ctx.ttsTenantKeyLocked);
+    const ttsOk = ttsLocked ? !!(STATE.ctx && STATE.ctx.hostedTtsAvailable) : (!!s.ttsProvider && (s.ttsProvider === 'custom' ? !!s.ttsBaseUrl : s.ttsApiKey === '******'));
     const steps = [
-      { done: ttsOk, label: '配置语音合成', hint: (STATE.ctx && STATE.ctx.platformTts) ? '已可直接用平台语音合成（按字数扣费）；自配可免字数费' : '在 PC 管理端「系统与管理」里填', act: 'pc', btn: 'PC 端配置' },
+      { done: ttsOk, label: '配置语音合成', hint: ttsLocked ? '平台统一提供语音合成（按字数扣算力分），无需自配' : ((STATE.ctx && STATE.ctx.platformTts) ? '已可直接用平台语音合成（按字数扣费）；自配可免字数费' : '在 PC 管理端「系统与管理」里填'), act: 'pc', btn: 'PC 端配置' },
       { done: (STATE.db.scripts || []).length > 0, label: '准备第一份话术', hint: 'AI 生成或粘贴现成稿子', act: 'studio', btn: '去准备' },
       { done: (STATE.db.liveTasks || []).length > 0, label: '建开播任务', hint: '话术 + 音色 + 播报模式', act: 'live', btn: '去创建' },
       { done: (STATE.db.liveSessions || []).length > 0 || (STATE.db.livePlayLogs || []).length > 0, label: '完成首次开播', hint: '到中控台点开播听听效果', act: 'live', btn: '去开播' },
