@@ -1991,6 +1991,7 @@ function scriptsHTML() {
       '<button class="btn" id="scPlatCaps">平台能力表</button>' +
       '<button class="btn" id="scNewBlank">+ 新增空白话术</button>' +
     '</div>' +
+    '<div id="industryPackBar"></div>' +
     '<div style="display:grid;grid-template-columns:360px 1fr;gap:16px;align-items:start">' +
       '<div>' +
         (cards || '<div class="panel box empty">暂无话术，点击「✨ AI/行业深度生稿」一键生成</div>') +
@@ -2196,11 +2197,77 @@ function openVariableWizard() {
     ]);
 }
 
+/** 重点行业包区块：内置行业模板 + 问答规则 + 自检增项，一键启用（重复启用不重复生成） */
+function renderIndustryPackBar() {
+  const bar = $('#industryPackBar');
+  if (!bar) return;
+  const packs = (SCRIPT_SNIPPET_CACHE && SCRIPT_SNIPPET_CACHE.industryPacks) || [];
+  if (!packs.length) { bar.innerHTML = ''; return; }
+  const scripts = DB.scripts || [];
+  const rules = DB.autoReplies || [];
+  bar.innerHTML = '<div class="panel box" style="margin-bottom:16px;border:1px solid #d7e3ff;background:linear-gradient(180deg,#f5f8ff,#fff)">' +
+    '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px">' +
+      '<b style="font-size:15px">重点行业包</b>' +
+      '<span class="muted" style="font-size:12px">内置行业模板 · 一键启用话术 + 弹幕问答 + 开播自检增项</span>' +
+    '</div>' +
+    packs.map(pk => {
+      const scriptItem = scripts.find(s => s.source === 'industry-pack' && s.industry === pk.industry);
+      const qaEnabled = rules.filter(r => r.pack === pk.industry).length;
+      const enabled = qaEnabled > 0;
+      const skel = (pk.skeleton || []).map((n, i) => '<span class="badge" style="margin:0 4px 4px 0">' + (i + 1) + '. ' + esc(n) + '</span>').join('');
+      const stats = '话术 ' + (pk.blockCount || 0) + ' 段 · 问答规则 ' + (pk.qaCount || 0) + ' 条 · 自检增项 ' + ((pk.preflight || []).length) + ' 条 · 直播类型：' + esc(pk.liveType || '普通');
+      const statusLine = enabled
+        ? '<span class="badge ok">已启用</span> <span class="muted" style="font-size:12px">话术已在话术库 · 问答规则已启用 ' + qaEnabled + ' 条 · 开播自检已含行业增项</span>'
+        : '<span class="badge">未启用</span> <span class="muted" style="font-size:12px">启用后自动生成话术记录并开启问答规则，重复启用不会重复生成</span>';
+      const actions = enabled
+        ? '<button class="btn primary" data-pack-view-script="' + esc(scriptItem ? scriptItem.id : '') + '">查看生成的话术</button>' +
+          '<button class="btn" data-pack-view-rules="1">查看问答规则</button>'
+        : '<button class="btn primary" data-pack-apply="' + esc(pk.industry) + '">一键启用行业包</button>';
+      return '<div style="border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:#fff;margin-top:10px">' +
+        '<div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px">' +
+          '<div style="min-width:280px;flex:1">' +
+            '<div style="font-size:14px;font-weight:600">' + esc(pk.label || pk.industry) + '</div>' +
+            '<div class="muted" style="font-size:12px;margin-top:4px;line-height:1.6">' + esc(pk.hint || '') + '</div>' +
+            '<div style="font-size:12px;margin-top:6px">' + esc(stats) + '</div>' +
+            '<div style="margin-top:8px">' + statusLine + '</div>' +
+          '</div>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap">' + actions + '</div>' +
+        '</div>' +
+        (skel ? '<div style="margin-top:10px">' + skel + '</div>' : '') +
+        ((pk.preflight || []).length ? '<div class="muted" style="font-size:12px;margin-top:8px;line-height:1.7">自检增项：' + pk.preflight.map(x => esc(x)).join('；') + '</div>' : '') +
+        (pk.complianceNote ? '<div class="muted" style="font-size:12px;margin-top:6px;line-height:1.7">' + esc(pk.complianceNote) + '</div>' : '') +
+      '</div>';
+    }).join('') +
+  '</div>';
+  bar.querySelectorAll('[data-pack-apply]').forEach(btn => btn.onclick = async () => {
+    btn.disabled = true; btn.textContent = '启用中…';
+    try {
+      const r = await api('/api/action/applyIndustryPack', 'POST', { industry: btn.dataset.packApply });
+      if (r && r.item && r.item.id) SCRIPT_SEL_ID = r.item.id;
+      openModal('行业包已启用', '<div class="result" style="white-space:pre-wrap;line-height:1.7">' + esc(r.notice || '已启用') + '</div>', [
+        { label: '查看问答规则', run: () => { closeModal(); navigate('autoReply'); } },
+        { label: '查看生成的话术', cls: 'primary', run: async () => { closeModal(); await reload(); const ed = $('#scEditor'); if (ed) ed.scrollIntoView({ behavior: 'smooth', block: 'center' }); } },
+      ]);
+      toast('行业包已启用：话术 ' + (r.blocks || 0) + ' 段，问答新增 ' + (r.qaAdded || 0) + ' 条');
+      await reload();
+    } catch (e) { toast(e.message); btn.disabled = false; btn.textContent = '一键启用行业包'; }
+  });
+  bar.querySelectorAll('[data-pack-view-script]').forEach(btn => btn.onclick = () => {
+    if (btn.dataset.packViewScript) SCRIPT_SEL_ID = btn.dataset.packViewScript;
+    render();
+    const ed = $('#scEditor'); if (ed) ed.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
+  bar.querySelectorAll('[data-pack-view-rules]').forEach(btn => btn.onclick = () => navigate('autoReply'));
+}
+
 function bindScripts() {
   if (!SCRIPT_SNIPPET_CACHE) {
     api('/api/action/scriptAssets', 'POST', {}).then(d => {
       SCRIPT_SNIPPET_CACHE = d;
+      renderIndustryPackBar();
     }).catch(() => {});
+  } else {
+    renderIndustryPackBar();
   }
   const s = $('#listSearch');
   if (s) s.oninput = () => { SEARCH = s.value; const pos = s.selectionStart; render(); const ns = $('#listSearch'); if (ns) { ns.focus(); ns.setSelectionRange(pos, pos); } };

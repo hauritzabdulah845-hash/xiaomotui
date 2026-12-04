@@ -2226,9 +2226,98 @@
   }
 
   /* ---- 3.1 智能话术 ---- */
+
+  /** 重点行业包卡片（H5）：内置行业模板 + 问答规则 + 自检增项，一键启用（重复启用不重复生成） */
+  async function renderH5IndustryPacks() {
+    const bar = $('#h5PackBar');
+    if (!bar) return;
+    if (!STATE.industryPacks) {
+      try {
+        const d = await api('/api/action/scriptAssets', 'POST', {});
+        STATE.industryPacks = (d && d.industryPacks) || [];
+      } catch (e) { STATE.industryPacks = []; }
+      if (!$('#h5PackBar')) return; // 已切走
+    }
+    const packs = STATE.industryPacks || [];
+    if (!packs.length) { bar.innerHTML = ''; return; }
+    const scripts = STATE.db.scripts || [];
+    const rules = STATE.db.autoReplies || [];
+    bar.innerHTML = packs.map((pk) => {
+      const scriptItem = scripts.find((s) => s.source === 'industry-pack' && s.industry === pk.industry);
+      const qaEnabled = rules.filter((r) => r.pack === pk.industry).length;
+      const enabled = qaEnabled > 0;
+      const skel = (pk.skeleton || []).map((n, i) => `<span class="pill muted">${i + 1}. ${esc(n)}</span>`).join('');
+      const actions = enabled
+        ? `<button class="m-btn primary" data-h5pack-script="${esc(scriptItem ? scriptItem.id : '')}">${IC.fileText} 查看生成的话术</button>
+           <button class="m-btn" data-h5pack-rules="1">${IC.message} 查看问答规则</button>`
+        : `<button class="m-btn primary block" data-h5pack-apply="${esc(pk.industry)}">${IC.package} 一键启用行业包</button>`;
+      return `
+        <div class="list-card" style="border:1px solid var(--line-strong);margin-bottom:12px">
+          <div class="list-card-top">
+            <div>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                <span style="font-size:13px;font-weight:700;color:var(--ink-2)">重点行业包</span>
+                ${enabled ? '<span class="pill ok">已启用</span>' : '<span class="pill">未启用</span>'}
+              </div>
+              <div class="list-card-title" style="margin-top:4px">${esc(pk.label || pk.industry)}</div>
+            </div>
+          </div>
+          <div style="font-size:14px;line-height:1.65;color:var(--ink);margin-top:6px">${esc(pk.hint || '')}</div>
+          <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:8px">
+            <span class="pill">话术 ${pk.blockCount || 0} 段</span>
+            <span class="pill">问答规则 ${pk.qaCount || 0} 条</span>
+            <span class="pill">自检增项 ${(pk.preflight || []).length} 条</span>
+            <span class="pill muted">直播类型：${esc(pk.liveType || '普通')}</span>
+          </div>
+          ${skel ? `<div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:8px">${skel}</div>` : ''}
+          ${(pk.preflight || []).length ? `<div style="font-size:14px;line-height:1.65;color:var(--ink-2);margin-top:8px">自检增项：${pk.preflight.map((x) => esc(x)).join('；')}</div>` : ''}
+          ${pk.complianceNote ? `<div style="font-size:14px;line-height:1.65;color:var(--ink-2);margin-top:6px">${esc(pk.complianceNote)}</div>` : ''}
+          <div style="font-size:14px;line-height:1.6;margin-top:8px">${enabled
+            ? '话术已在话术库 · 问答规则已启用 ' + qaEnabled + ' 条 · 开播自检已含行业增项'
+            : '启用后自动生成话术记录并开启问答规则，重复启用不会重复生成'}</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">${actions}</div>
+        </div>`;
+    }).join('');
+
+    $$('[data-h5pack-apply]', bar).forEach((b) => {
+      b.onclick = async () => {
+        b.disabled = true;
+        try {
+          const r = await api('/api/action/applyIndustryPack', 'POST', { industry: b.dataset.h5packApply });
+          toast('行业包已启用：话术 ' + (r.blocks || 0) + ' 段，问答新增 ' + (r.qaAdded || 0) + ' 条');
+          await reloadDB(true);
+          renderScriptsSub($('#studioSubBody'));
+          openSheet('行业包已启用',
+            `<div style="font-size:14px;line-height:1.75;white-space:pre-wrap">${esc(r.notice || '已启用')}</div>`,
+            `<button class="m-btn block" id="h5packSheetRules">${IC.message} 查看问答规则</button><button class="m-btn primary block" id="h5packSheetScript">${IC.fileText} 查看生成的话术</button>`,
+            (body, foot) => {
+              const rs = $('#h5packSheetRules', foot);
+              const ss = $('#h5packSheetScript', foot);
+              if (rs) rs.onclick = () => { closeSheet(); STATE.studioSub = 'keywords'; renderStudioTab(); };
+              if (ss) ss.onclick = () => {
+                closeSheet();
+                const s = (STATE.db.scripts || []).find((x) => x.id === (r.item && r.item.id));
+                if (s) openAuditScriptSheet(s.content, s);
+              };
+            });
+        } catch (e) { toast(e.message); b.disabled = false; }
+      };
+    });
+    $$('[data-h5pack-script]', bar).forEach((b) => {
+      b.onclick = () => {
+        const s = (STATE.db.scripts || []).find((x) => x.id === b.dataset.h5packScript);
+        if (s) openAuditScriptSheet(s.content, s);
+      };
+    });
+    $$('[data-h5pack-rules]', bar).forEach((b) => {
+      b.onclick = () => { STATE.studioSub = 'keywords'; renderStudioTab(); };
+    });
+  }
+
   function renderScriptsSub(box) {
     const list = STATE.db.scripts || [];
     box.innerHTML = `
+      <div id="h5PackBar"></div>
       <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:12px">
         <button class="m-btn primary sm" id="btnGenPro" style="padding:10px">${IC.sparkles} AI 多版本写稿</button>
         <button class="m-btn primary sm" id="btnVarWiz" style="padding:10px">🧩 变量改写向导</button>
@@ -2266,6 +2355,7 @@
     `;
 
     $('#btnGenPro').onclick = openAiScriptSheet;
+    renderH5IndustryPacks();
     if ($('#btnVarWiz')) $('#btnVarWiz').onclick = openVariableWizardSheet;
     $('#btnRewrite').onclick = openRewriteSheet;
     $('#btnAuditText').onclick = () => openAuditScriptSheet('');
