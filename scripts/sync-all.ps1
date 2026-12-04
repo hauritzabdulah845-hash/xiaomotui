@@ -238,11 +238,23 @@ $allOk      = $true
 
 if (-not $LocalOnly) {
     if ($localHead -ne $ghHead) {
-        $a = Run-Git @("merge-base","--is-ancestor",$ghHead,$localHead)
-        $b = Run-Git @("merge-base","--is-ancestor",$localHead,$ghHead)
-        if ($a.ok -and -not $b.ok) { $needPush = $true; $allOk = $false; W "  local ahead of GitHub -> push" "Magenta" }
-        elseif (-not $a.ok -and $b.ok) { $needPull = $true; $allOk = $false; W "  local behind GitHub -> pull" "Magenta" }
-        else { Fail 2 "Local and GitHub have diverged - manual resolution needed" }
+        # GitHub HEAD 可能只从 API 拿到、本地还没有该对象，祖先判断会误报"分叉"
+        $hasGhObj = (Run-Git @("cat-file","-e",($ghHead + "^{commit}"))).ok
+        if (-not $hasGhObj) {
+            W "  GitHub HEAD not in local objects, fetching ..." "Yellow"
+            Run-Git @("fetch","origin",$Branch) -Timeout 180 | Out-Null
+            $hasGhObj = (Run-Git @("cat-file","-e",($ghHead + "^{commit}"))).ok
+        }
+        if (-not $hasGhObj) {
+            W "  cannot verify relation (GitHub object unavailable), try pull first" "Yellow"
+            $needPull = $true; $allOk = $false
+        } else {
+            $a = Run-Git @("merge-base","--is-ancestor",$ghHead,$localHead)
+            $b = Run-Git @("merge-base","--is-ancestor",$localHead,$ghHead)
+            if ($a.ok -and -not $b.ok) { $needPush = $true; $allOk = $false; W "  local ahead of GitHub -> push" "Magenta" }
+            elseif (-not $a.ok -and $b.ok) { $needPull = $true; $allOk = $false; W "  local behind GitHub -> pull" "Magenta" }
+            else { Fail 2 "Local and GitHub have diverged - manual resolution needed" }
+        }
     } else { W "  local = GitHub" "Green" }
 
     if ($srvHead -ne $ghHead) { $needDeploy = $true; $allOk = $false; W "  server != GitHub -> deploy" "Magenta" }
