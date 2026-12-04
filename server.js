@@ -4767,7 +4767,8 @@ const server = http.createServer(async (req, res) => {
         }
         if (p === '/api/pay/config' && req.method === 'GET') {
           requirePlatform();
-          const s = DB.settings || {};
+          // 平台支付配置同 hosted-keys：强制平台上下文，避免 impersonate 时读错租户
+          const s = withTenant(PLATFORM_TENANT, () => JSON.parse(JSON.stringify(DB.settings || {})));
           return json(res, 200, { code: 200, data: Object.assign(payLib.describePay(s), {
             payProvider: s.payProvider || 'mock',
             payAppId: s.payAppId || '',
@@ -4785,9 +4786,12 @@ const server = http.createServer(async (req, res) => {
             .forEach((k) => { if (k in data) patch[k] = data[k]; });
           if (patch.payPrivateKey === '******') delete patch.payPrivateKey;
           if (patch.payWebhookSecret === '******') delete patch.payWebhookSecret;
-          const r = mergeSettings(patch); saveDB();
-          store.audit(ctx, '平台', '支付配置', patch.payProvider || '', mergeSummary(r).slice(0, 200), ctx.ip);
-          return json(res, 200, { code: 200, msg: '支付配置已保存', data: payLib.describePay(DB.settings) });
+          const out = withTenant(PLATFORM_TENANT, () => {
+            const r = mergeSettings(patch); saveDB();
+            return { r, desc: payLib.describePay(DB.settings) };
+          });
+          store.audit(ctx, '平台', '支付配置', patch.payProvider || '', mergeSummary(out.r).slice(0, 200), ctx.ip);
+          return json(res, 200, { code: 200, msg: '支付配置已保存', data: out.desc });
         }
 
         /* -------- AI 配置 -------- */
@@ -5224,16 +5228,22 @@ const server = http.createServer(async (req, res) => {
         /* -------- 平台控制台 -------- */
         if (p === '/api/platform/overview' && req.method === 'GET') {
           requirePlatform();
-          const brands = Array.isArray(DB.brands) && DB.brands.length ? DB.brands : [brandLib.defaultBrand()];
+          const plat = withTenant(PLATFORM_TENANT, () => ({
+            brands: Array.isArray(DB.brands) && DB.brands.length ? JSON.parse(JSON.stringify(DB.brands)) : [brandLib.defaultBrand()],
+            pay: payLib.describePay(DB.settings || {}),
+          }));
           return json(res, 200, { code: 200, data: {
             stats: store.stats(), tenants: store.listTenants(), audit: store.listAudit({ limit: 50 }),
-            brands, pay: payLib.describePay(DB.settings || {}),
+            brands: plat.brands, pay: plat.pay,
           } });
         }
-        /* -------- 平台托管全局 AI / TTS 密钥池（供新租户零配置开箱即用） -------- */
+        /* -------- 平台托管全局 AI / TTS 密钥池（供新租户零配置开箱即用） --------
+         * 注意：必须强制在 PLATFORM_TENANT 上下文读写。管理员「进入租户查看」(impersonate)
+         * 时 dataTenant 是被查看租户，若按当前上下文读写，密钥会写进该租户而非平台池，
+         * getPlatformHostedSettings 读不到 → 全站提示「未配置 TTS」。 */
         if (p === '/api/platform/hosted-keys' && req.method === 'GET') {
           requirePlatform();
-          const s = DB.settings || {};
+          const s = withTenant(PLATFORM_TENANT, () => JSON.parse(JSON.stringify(DB.settings || {})));
           return json(res, 200, { code: 200, data: {
             aiProvider: s.aiProvider || 'local',
             aiBaseUrl: s.aiBaseUrl || '',
@@ -5259,29 +5269,34 @@ const server = http.createServer(async (req, res) => {
           ].forEach((k) => { if (k in data) patch[k] = data[k]; });
           if (patch.aiApiKey === '******') delete patch.aiApiKey;
           if (patch.ttsApiKey === '******') delete patch.ttsApiKey;
-          const r = mergeSettings(patch);
-          saveDB();
-          store.audit(ctx, '平台', '托管密钥池配置', patch.ttsProvider || patch.aiProvider || '', mergeSummary(r).slice(0, 200), ctx.ip);
+          const out = withTenant(PLATFORM_TENANT, () => {
+            const r = mergeSettings(patch);
+            saveDB();
+            return { r, aiReady: ai.configured(DB.settings || {}), ttsReady: tts.configured(DB.settings || {}) };
+          });
+          store.audit(ctx, '平台', '托管密钥池配置', patch.ttsProvider || patch.aiProvider || '', mergeSummary(out.r).slice(0, 200), ctx.ip);
           return json(res, 200, { code: 200, msg: '平台托管密钥池已更新（密钥加密落盘，租户不可见）', data: {
-            aiReady: ai.configured(DB.settings || {}),
-            ttsReady: tts.configured(DB.settings || {}),
+            aiReady: out.aiReady,
+            ttsReady: out.ttsReady,
           } });
         }
-        /* -------- 平台白标 OEM 品牌管理 -------- */
+        /* -------- 平台白标 OEM 品牌管理（强制平台上下文，防 impersonate 读写错租户） -------- */
         if (p === '/api/platform/brands' && req.method === 'GET') {
           requirePlatform();
-          const brands = Array.isArray(DB.brands) ? DB.brands : [];
+          const brands = withTenant(PLATFORM_TENANT, () => (Array.isArray(DB.brands) ? JSON.parse(JSON.stringify(DB.brands)) : []));
           return json(res, 200, { code: 200, data: { items: brands, defaultBrand: brandLib.defaultBrand() } });
         }
         if (p === '/api/platform/brands' && req.method === 'POST') {
           requirePlatform();
-          if (!Array.isArray(DB.brands)) DB.brands = [];
           const br = brandLib.normalizeBrand(data);
-          if (DB.brands.some((x) => x.code === br.code)) {
-            return json(res, 400, { code: 400, msg: '品牌编码已存在：' + br.code });
-          }
-          DB.brands.unshift(br);
-          saveDB();
+          const dup = withTenant(PLATFORM_TENANT, () => {
+            if (!Array.isArray(DB.brands)) DB.brands = [];
+            if (DB.brands.some((x) => x.code === br.code)) return true;
+            DB.brands.unshift(br);
+            saveDB();
+            return false;
+          });
+          if (dup) return json(res, 400, { code: 400, msg: '品牌编码已存在：' + br.code });
           store.audit(ctx, '平台', '新增OEM品牌', br.name, `${br.code} / ${br.domain || '-'}`, ctx.ip);
           return json(res, 200, { code: 200, msg: 'OEM 品牌已创建', data: br });
         }
@@ -5289,20 +5304,30 @@ const server = http.createServer(async (req, res) => {
         if (brMatch) {
           requirePlatform();
           const bid = decodeURIComponent(brMatch[1]);
-          if (!Array.isArray(DB.brands)) DB.brands = [];
-          const idx = DB.brands.findIndex((x) => x.id === bid || x.code === bid);
-          if (idx < 0) return json(res, 404, { code: 404, msg: 'OEM 品牌不存在' });
-          if (req.method === 'PATCH') {
-            const updated = brandLib.normalizeBrand(data, DB.brands[idx]);
-            DB.brands[idx] = updated;
-            saveDB();
-            store.audit(ctx, '平台', '修改OEM品牌', updated.name, updated.code, ctx.ip);
-            return json(res, 200, { code: 200, msg: 'OEM 品牌已更新', data: updated });
+          const out = withTenant(PLATFORM_TENANT, () => {
+            if (!Array.isArray(DB.brands)) DB.brands = [];
+            const idx = DB.brands.findIndex((x) => x.id === bid || x.code === bid);
+            if (idx < 0) return { notFound: true };
+            if (req.method === 'PATCH') {
+              const updated = brandLib.normalizeBrand(data, DB.brands[idx]);
+              DB.brands[idx] = updated;
+              saveDB();
+              return { updated: JSON.parse(JSON.stringify(updated)) };
+            }
+            if (req.method === 'DELETE') {
+              const removed = DB.brands.splice(idx, 1)[0];
+              saveDB();
+              return { removed: { name: removed.name, code: removed.code } };
+            }
+            return { methodNotAllowed: true };
+          });
+          if (out.notFound) return json(res, 404, { code: 404, msg: 'OEM 品牌不存在' });
+          if (out.updated) {
+            store.audit(ctx, '平台', '修改OEM品牌', out.updated.name, out.updated.code, ctx.ip);
+            return json(res, 200, { code: 200, msg: 'OEM 品牌已更新', data: out.updated });
           }
-          if (req.method === 'DELETE') {
-            const removed = DB.brands.splice(idx, 1)[0];
-            saveDB();
-            store.audit(ctx, '平台', '删除OEM品牌', removed.name, removed.code, ctx.ip);
+          if (out.removed) {
+            store.audit(ctx, '平台', '删除OEM品牌', out.removed.name, out.removed.code, ctx.ip);
             return json(res, 200, { code: 200, msg: '已删除' });
           }
           return json(res, 405, { code: 405, msg: '方法不支持' });
