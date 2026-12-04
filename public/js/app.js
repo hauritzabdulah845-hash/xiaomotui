@@ -160,10 +160,10 @@ const MODULES = [
     actions: [{ label:'发卡（派发给下级）', action:'issueSeatCard', fields:[F('quota','额度(小时)','number'),F('source','来源','select',['上级派发','充值购买'])] }],
     rowActions: [{ label:'兑换', action:'redeemSeatCard', params:{ id:'id' } }] },
 
-  { id: 'finance', name: '时长与算力账单', group: 'AI直播', coll: 'ledgers', desc: '直播时长、算力、点数与余额收支明细，支持在线购包与卡密兑换',
+  { id: 'finance', name: '时长与算力账单', group: 'AI直播', coll: 'ledgers', desc: '直播时长、算力、点数与余额收支明细，支持在线购包',
     cols: [F('type','类型'),F('direction','方向'),F('amount','数量'),F('reason','事由'),F('createdAt','时间')],
     fields: [F('type','类型','select',['直播时长','算力','点数','余额']),F('direction','方向','select',['收入','支出']),F('amount','数量','number'),F('reason','事由')],
-    actions: [{ label:'在线购买套餐', customFn:'openPackageCheckout' }] },
+    actions: [{ label:'在线购买套餐', customFn:'openPackageCheckout' }, { label:'对账报表', customFn:'goBilling' }] },
 
   { id: 'synthetic', name: '合成音频工坊', group: 'AI直播', coll: 'syntheticLedgers', custom: 'synthetic', desc: '调用真实云端 TTS 引擎合成并下载 MP3/WAV 口播成品，实时扣减合成字数额度',
     cols: [F('title','标题'),F('script','话术场景'),F('chars','字数'),F('duration','时长'),F('status','状态'),F('createdAt','时间')],
@@ -174,7 +174,7 @@ const MODULES = [
   { id: 'clients', name: '客户端与虚拟声卡', group: 'AI直播', desc: 'Android / iOS 原生壳打包配置与 Windows VB-CABLE 虚拟声卡接声指引', custom: 'clients' },
 
   { id: 'system', name: '系统与管理', group: '系统', desc: '品牌配置、数据导入导出与服务状态', custom: 'system' },
-  { id: 'billing', name: '对账报表', group: '系统', desc: '按场次/按天/按任务核对直播时长与卡密核销，可导出 CSV', custom: 'billing' },
+  { id: 'billing', name: '对账报表', group: '系统', navHidden: true, desc: '按场次/按天/按任务核对直播时长与卡密核销，可导出 CSV（入口在「时长与算力账单」页）', custom: 'billing' },
   { id: 'security', name: '安全与上线检查', group: '系统', desc: '改密、证书体检、字段加密、备份与反代开关一屏看清', custom: 'security' },
   { id: 'users', name: '用户与角色', group: '系统', desc: '新建用户、重置密码、启用停用与角色分配', custom: 'users' },
   { id: 'versions', name: '客户端版本', group: '系统', coll: 'versions', desc: '版本号、强制更新提示与发布说明',
@@ -325,7 +325,7 @@ function rulesText(min) {
 
 /* ---------------- 布局与路由 ---------------- */
 function renderNav() {
-  const list = visibleModules();
+  const list = visibleModules().filter(m => !m.navHidden);
   $('#nav').innerHTML = GROUPS.map(g => {
     const items = list.filter(m => m.group === g);
     if (!items.length) return '';
@@ -886,13 +886,16 @@ function dashboardHTML() {
         '<div class="field"><label>主推商品名 / 直播主题</label><input id="wProdName" value="' + esc(WIZ.productName || (curProd ? curProd.name : '夏季冰丝防晒衣')) + '"></div>' +
         '<div class="field"><label>核心卖点（用逗号分隔）</label><input id="wSell" value="' + esc(WIZ.sellingPoints || (curProd && curProd.sellingPoints ? curProd.sellingPoints.join('，') : 'UPF50+防晒，凉感透气，今天直降')) + '"></div>' +
         '<div class="field"><label>直播间到手价</label><input id="wPrice" value="' + esc(WIZ.price || (curProd ? (curProd.price + '元') : '79元')) + '"></div>' +
+      '</div>' +
+      '<details style="margin-top:10px"><summary style="cursor:pointer;font-size:13px;color:#5b6b82">高级选项（行业 / 口吻 / 场景 / 播报模式 / 语种 / 方言，都有默认值，可不展开）</summary>' +
+      '<div class="form-grid" style="margin-top:10px">' +
         '<div class="field"><label>所属行业（10大行业深度模板）</label><select id="wIndustry">' + indOpts + '</select></div>' +
         '<div class="field"><label>主播口吻风格</label><select id="wStyle">' + styleOpts + '</select></div>' +
         '<div class="field"><label>直播场景</label><select id="wScene"><option' + (WIZ.scene==='带货直播'?' selected':'') + '>带货直播</option><option' + (WIZ.scene==='团购直播'?' selected':'') + '>团购直播</option><option' + (WIZ.scene==='普通直播'?' selected':'') + '>普通直播</option><option' + (WIZ.scene==='私域引流'?' selected':'') + '>私域引流</option></select></div>' +
         '<div class="field"><label>8 种播报模式</label><select id="wMode">' + modeOpts + '</select></div>' +
         '<div class="field"><label>播报语种</label><select id="wLang">' + ['中文','英语','日语','韩语','泰语','越南语','马来语','印尼语','西班牙语'].map(l => '<option' + (WIZ.language===l?' selected':'') + '>' + l + '</option>').join('') + '</select></div>' +
         '<div class="field"><label>方言音色</label><select id="wDial">' + ['普通话','广东','四川','河南','湖南','湖北','上海','闽南','山东'].map(d => '<option' + (WIZ.dialect===d?' selected':'') + '>' + d + '</option>').join('') + '</select></div>' +
-      '</div>' +
+      '</div></details>' +
       '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px">' +
         '<button class="btn primary" id="wGenScript" type="button">✨ 一键生成分段话术（AI/行业引擎）</button>' +
         '<button class="btn" id="wFixCompliance" type="button">🛡️ 合规一键洗白</button>' +
@@ -2444,7 +2447,7 @@ function systemHTML() {
     '<div class="field"><label>默认音色</label><input id="ttsVoice" value="' + esc(s.ttsVoice || '') + '" placeholder="longxiaochun / alloy"></div>' +
     '<div class="field"><label>复刻目标模型</label><input id="voiceCloneTargetModel" value="' + esc(s.voiceCloneTargetModel || 'cosyvoice-v3.5-flash') + '" placeholder="cosyvoice-v3.5-flash"></div>' +
     '</div><div style="margin-top:16px"><button class="btn primary" id="saveTts">保存语音配置</button><button class="btn" id="testTts" style="margin-left:8px">测试合成</button></div>' +
-    '<div class="tip" id="ttsStatus">当前：' + (s.ttsProvider ? ('已选择 ' + esc(s.ttsProvider) + '，保存后生效') : '未配置 —— 播控与话术照常可用，但不会出声（浏览器朗读兜底）') + '</div></div>' +
+    '<div class="tip" id="ttsStatus">当前生效来源：' + ((CTX && CTX.ttsSourceMode === 'tenant') ? '本企业自有配置' : (CTX && CTX.ttsSourceMode === 'platform') ? '平台托管算力池（本企业未填 Key 时自动兜底，按合成字数扣费）' : '未配置 —— 播控与话术照常可用，但不会出声（浏览器朗读兜底）') + '。接口地址留空用官方默认；火山填域名也会自动补全 /api/v1/tts。</div></div>' +
     '<div class="panel box" style="grid-column:1/-1"><h3>AI 引擎</h3>' +
     '<div class="form-grid">' +
     '<div class="field"><label>引擎模式</label><select id="aiProvider"><option value="local"' + ((s.aiProvider || 'local') === 'local' ? ' selected' : '') + '>本地模板引擎（免费，效果稳定）</option><option value="openai"' + (s.aiProvider === 'openai' ? ' selected' : '') + '>真实大模型（OpenAI 兼容接口）</option></select></div>' +
@@ -2478,6 +2481,25 @@ function bindSystem() {
   $('#btnReset').onclick = async () => { if (!confirm('确认重置为演示数据？当前企业数据将被覆盖。')) return; await api('/api/action/resetDemo','POST',{}); toast('已重置'); await reload(); };
 
   const saveTts = $('#saveTts');
+  const ttsProvSel = $('#ttsProvider');
+  if (ttsProvSel) {
+    const TTS_EXAMPLES = {
+      aliyun: { url: '留空用官方默认（dashscope.aliyuncs.com）', model: 'cosyvoice-v3.5-flash', voice: 'longxiaochun' },
+      volc: { url: '留空用官方默认；填域名会自动补全 /api/v1/tts', model: '火山 AppID（控制台应用 ID）', voice: 'BV001_streaming' },
+      openai: { url: 'https://api.openai.com/v1（填到 /v1 即可）', model: 'tts-1', voice: 'alloy' },
+      custom: { url: '自建服务完整地址，如 https://tts.example.com/synth', model: '（按自建服务约定）', voice: '（按自建服务约定）' },
+      '': { url: '留空用官方默认', model: 'cosyvoice-v3.5-flash / volc appid', voice: 'longxiaochun / alloy' }
+    };
+    const applyTtsExamples = () => {
+      const ex = TTS_EXAMPLES[ttsProvSel.value] || TTS_EXAMPLES[''];
+      const u = $('#ttsBaseUrl'), m = $('#ttsModel'), v = $('#ttsVoice');
+      if (u) u.placeholder = ex.url;
+      if (m) m.placeholder = ex.model;
+      if (v) v.placeholder = ex.voice;
+    };
+    ttsProvSel.onchange = applyTtsExamples;
+    applyTtsExamples();
+  }
   if (saveTts) saveTts.onclick = async () => {
     try {
       await api('/api/saveSettings','POST',{
@@ -3231,6 +3253,7 @@ function bindPage(m) {
   document.querySelectorAll('[data-act]').forEach(b => b.onclick = () => {
     const act = m.actions[Number(b.dataset.act)];
     if (act && act.customFn === 'openPackageCheckout') return openPackageCheckout();
+    if (act && act.customFn === 'goBilling') return navigate('billing');
     openAction(m, act);
   });
   document.querySelectorAll('[data-rowact]').forEach(b => b.onclick = async () => {

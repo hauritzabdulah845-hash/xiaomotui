@@ -51,6 +51,8 @@ const OFFLINE_COLLS = new Set([
   'videoGenTasks', 'emailPush', 'mapConfig', 'identity',
 ]);
 
+/* 离线化（合规与外部能力边界）：以下动作无外部服务/无消费者，前端统一置灰并返回明确提示。
+   对应 case 实现已删除（2026-12-04 B批清理，含无消费者的 controlLive），恢复时从 git 历史取回。 */
 const OFFLINE_ACTIONS = new Set([
   'generateCopy', 'generatePortrait', 'checkIndexing', 'autoIndexing', 'shareIndexing',
   'generateOpinion', 'regenerateOpinion', 'cancelOpinion', 'generateImage',
@@ -58,7 +60,7 @@ const OFFLINE_ACTIONS = new Set([
   'generateVideo', 'collectTenders', 'collectMap', 'exportSelected', 'importRows',
   'sendEmail', 'publishSite', 'qrLink', 'pauseTask', 'generateMaterialCopy',
   'syncIndustryResource', 'exportQA', 'importQA', 'spawnAcq', 'executeClip',
-  'generateHotArticle', 'submitStateMedia', 'verifyIdentity',
+  'generateHotArticle', 'submitStateMedia', 'verifyIdentity', 'controlLive',
 ]);
 
 const ROOT = __dirname;
@@ -2107,45 +2109,6 @@ async function handleAction(action, p, req) {
       ].join('\n');
       return { content, notice, item, blocks: paras.length };
     }
-    case 'generateCopy': {
-      charge('算力', 3, 'AI 文案生成');
-      const n = Math.max(1, Math.min(Number(p.count) || 3, 10));
-      const r = await ai.generate({
-        system: ai.SYS.copy,
-        user: `关键词：${p.keyword || '全域营销'}\n行业：${p.industry || '企业服务'}\n创作类型：${p.type || '关键词创作'}\n请生成 ${n} 条，每条独立一行，不要编号。`
-      }, () => generateCopy(p));
-      const item = { id: uid(), title: `${p.keyword || '文案'}-AI生成`, type: p.type || '关键词创作', keyword: p.keyword || '', content: r.content, source: r.source, status: '待发布', createdAt: now() };
-      DB.articles.unshift(item); saveDB(); return { content: r.content, source: r.source, item };
-    }
-    case 'generatePortrait': {
-      charge('算力', 4, 'AI 企业画像');
-      const r = await ai.generate({
-        system: ai.SYS.article,
-        user: `企业名称：${p.name || '示例企业'}\n所属行业：${p.industry || '企业服务'}\n补充标签：${p.tags || '无'}\n请输出一段 200 字左右的企业画像，包含主营业务、目标客户、核心优势、内容营销建议四部分。`
-      }, () => generatePortrait(p));
-      const item = { id: uid(), name: p.name || '示例企业', industry: p.industry || '企业服务', profile: r.content, tags: p.tags || '', status: '已生成', source: r.source, createdAt: now() };
-      DB.companies.unshift(item); saveDB(); return { content: r.content, source: r.source, item };
-    }
-    case 'checkIndexing': {
-      const platforms = Array.isArray(p.platforms) && p.platforms.length ? p.platforms : ['豆包', '元宝', '千问', '文心'];
-      const created = platforms.map(platform => ({ id: uid(), word: p.word || '', platform, status: Math.random() > 0.4 ? '已收录' : '未收录', queryTime: now() }));
-      DB.indexingTasks.unshift(...created); saveDB(); return { items: created };
-    }
-    case 'generateOpinion': {
-      charge('算力', 8, 'AI 舆情分析');
-      const r = await ai.generate({
-        system: ai.SYS.opinion,
-        user: `品牌：${p.brand || '未填写'}\n主要竞品：${p.competitor || '未填写'}\n请输出一份舆情分析报告，包含：整体声量判断、主要讨论方向、潜在风险点、三条可执行建议。`
-      }, () => generateOpinion(p));
-      const item = { id: uid(), brand: p.brand || '', competitor: p.competitor || '', status: '已完成', summary: r.content, source: r.source, createdAt: now() };
-      DB.opinionReports.unshift(item); saveDB(); return { content: r.content, source: r.source, item };
-    }
-    /**
-     * 训练音色：真实复刻优先。
-     * - 传 sampleDataUrl（录音 / 上传的 base64）→ 落盘到 data/voice-samples，再用公网 URL 调服务商复刻
-     * - 未配置服务商 → 演示模式，本地建档并标记 mode='demo'
-     * - 真实模式下 providerVoiceId 可直接用于 TTS 的 voice 参数
-     */
     case 'trainVoice': {
       const settings = resolveTenantTtsSettings(DB.settings || {});
       const cap = voiceClone.describe(settings);
@@ -2288,47 +2251,12 @@ async function handleAction(action, p, req) {
       saveDB();
       return { item };
     }
-    case 'generateImage': {
-      const item = { id: uid(), title: p.title || 'AI生成图片', style: p.style || '宣传海报', size: p.size || '1080x1440', status: '生成成功', createdAt: now() };
-      DB.aiImages.unshift(item); saveDB(); return { item };
-    }
-    case 'executePublish': {
-      const task = DB.publishTasks.find(x => x.id === p.id);
-      if (!task) throw new Error('任务不存在');
-      if (task.status === '已暂停') throw new Error('任务已暂停，请先恢复');
-      const inc = Math.max(1, Number(task.dailyCount || 1));
-      task.status = '进行中';
-      task.published = Number(task.published || 0) + inc;
-      const platforms = String(task.platform || '综合门户').split(/[,，]/).map(x => x.trim()).filter(Boolean);
-      for (let i = 0; i < Math.min(inc, 5); i++) {
-        (DB.publishDetails || (DB.publishDetails = [])).unshift({ id: uid(), task: task.name, article: task.article || '', platform: platforms[rand(platforms.length)] || '综合门户', time: now(), status: '发布成功' });
-      }
-      logTask('全渠道发布', task.channel || '发布任务', '执行 ' + inc + ' 篇，平台 ' + task.platform);
-      saveDB(); return { item: task };
-    }
-    case 'executeAcq': {
-      const item = { id: uid(), type: p.type || '关键词获客', platform: p.platform || '抖音', keyword: p.keyword || '', count: Number(p.count) || 50, account: p.account || '', status: '执行中', createdAt: now() };
-      DB.acqTasks.unshift(item); saveDB();
-      setTimeout(() => { completeAcq(item); saveDB(); }, 3000);
-      return { item };
-    }
-    case 'executeMatrix': {
-      const task = DB.matrixTasks.find(x => x.id === p.id);
-      if (!task) throw new Error('任务不存在');
-      if (task.status === '已暂停') throw new Error('任务已暂停，请先恢复');
-      const inc = Math.max(1, Number(task.dailyCount || 5));
-      task.status = '进行中';
-      task.published = Math.min(Number(task.total) || 100, Number(task.published || 0) + inc);
-      if (task.published >= Number(task.total) || !task.continuous) task.status = '已完成';
-      logTask('矩阵任务', task.name || '矩阵执行', '本次发布 ' + inc + ' 条，累计 ' + task.published);
-      saveDB(); return { item: task };
-    }
     case 'recharge': {
       const cx = store.context() || {};
       const canAdjust = cx.tenantId === PLATFORM_TENANT || cx.impersonate || process.env.ALLOW_DEMO_RECHARGE === '1';
       if (!canAdjust) throw new Error('自助充值请通过「在线购买套餐」下单或兑换卡密');
-      const amt = Number(p.amount) || 0;
-      if (!amt) throw new Error('充值数量不能为 0');
+      const amt = Number(p.amount ?? p.points) || 0;
+      if (!amt) throw new Error('充值数量不能为 0（参数 amount）');
       DB.ledgers.unshift({ id: uid(), type: p.type || '算力', direction: amt >= 0 ? '收入' : '支出', amount: Math.abs(amt), reason: p.reason || '平台调账', createdAt: now() });
       saveDB(); return { ok: true };
     }
@@ -2359,78 +2287,6 @@ async function handleAction(action, p, req) {
     }
 
     /* ---- GEO 增长动作 ---- */
-    case 'distillKeywords': {
-      const words = String(p.words || '').split(/[,，\n]/).map(x => x.trim()).filter(Boolean);
-      if (!words.length) throw new Error('请输入待蒸馏关键词');
-      const created = words.map(w => ({ id: uid(), word: w, type: p.type || '搜索词', heat: p.heat || '中', status: '已蒸馏', createdAt: now() }));
-      DB.keywords.unshift(...created); logTask('企业关键词库', '关键词蒸馏', '蒸馏 ' + created.length + ' 个词');
-      saveDB(); return { items: created };
-    }
-    case 'explodeVideo': {
-      const copies = String(p.content || '').split(/[。！？\n]/).map(x => x.trim()).filter(Boolean);
-      const lines = copies.length ? copies : ['开场 3 秒抛出痛点', '中段用真实案例建立信任', '结尾引导私信领取方案'];
-      const task = { id: uid(), title: p.title || '爆款视频拆解', type: p.type || '视频链接拆解', source: p.source || '', status: '解析成功', items: lines.length, createdAt: now() };
-      DB.explodeTasks.unshift(task);
-      lines.forEach((line, i) => {
-        DB.explodeCopies.unshift({ id: uid(), title: (p.title || '爆款拆解') + '-文案' + (i + 1), source: p.source || '视频拆解', content: line, status: '可入库', createdAt: now() });
-      });
-      if (p.toMaterial !== false) DB.materials.unshift({ id: uid(), type: '文案', title: p.title || '爆款拆解文案', category: '行业资源', content: lines.join('\n'), tags: '爆款拆解', createdAt: now() });
-      logTask('爆款拆解', task.type, '产出 ' + lines.length + ' 条文案');
-      saveDB(); return { item: task, content: lines.join('\n') };
-    }
-    case 'generateVideo': {
-      const item = { id: uid(), name: p.name || '数字人视频', image: p.image || '', voice: p.voice || '', script: p.script || '', status: '合成中', createdAt: now() };
-      DB.videoGenTasks.unshift(item); saveDB();
-      setTimeout(() => { item.status = '已完成'; item.finishedAt = now(); logTask('数字人', '视频合成', item.name); saveDB(); }, 5000);
-      return { item };
-    }
-    case 'shareIndexing': {
-      const q = encodeURIComponent(p.word || '');
-      return { url: 'http://127.0.0.1:' + PORT + '/#/indexing?word=' + q, word: p.word || '' };
-    }
-    case 'collectTenders': {
-      const buyers = ['某某集团', '市教育局', '区卫健委', '某银行分行', '城投公司'];
-      const platforms = ['中国政府采购网', '招标网', '公共资源交易中心', '企业采购平台'];
-      const created = [];
-      const n = Math.max(1, Math.min(Number(p.count) || 3, 10));
-      for (let i = 0; i < n; i++) created.unshift({ id: uid(), title: (p.keyword || '数字化项目') + '招标公告-' + (i + 1), buyer: p.buyer || buyers[rand(buyers.length)], platform: p.platform || platforms[rand(platforms.length)], date: p.date || now().slice(0, 10), contact: '028-88' + String(100000 + rand(899999)), detail: '需求内容：' + (p.keyword || '数字化建设') + '，详见公告正文。', status: '已采集', createdAt: now() });
-      DB.tenders.unshift(...created); logTask('招标信息采集', '采集', '新增 ' + n + ' 条');
-      saveDB(); return { items: created };
-    }
-    case 'collectMap': {
-      const cfg = Object.fromEntries((DB.mapConfig || []).map(x => [x.key, x.value]));
-      const key = String(cfg.amapKey || '').trim();
-      const city = p.city || cfg.city || '成都';
-      const keyword = p.keyword || cfg.keyword || '餐饮';
-      const radius = Number(p.radius || cfg.radius || 3000);
-      let items = [], source = '本地演示数据';
-      if (key) {
-        try {
-          const url = 'https://restapi.amap.com/v3/place/text?key=' + encodeURIComponent(key) + '&keywords=' + encodeURIComponent(keyword) + '&city=' + encodeURIComponent(city) + '&offset=20&output=json';
-          const r = await fetch(url); const j = await r.json();
-          if (j.status === '1' && Array.isArray(j.pois)) {
-            items = j.pois.map(poi => ({ id: uid(), name: poi.name, tag: poi.tag || '', address: [poi.adname, poi.address].filter(Boolean).join(''), phone: poi.tel || '', hours: poi.businessarea || '', city, status: '未收藏', source: '高德地图', createdAt: now() }));
-            source = '高德地图实时数据';
-          }
-        } catch (e) { source = '高德接口不可用，已回退本地演示数据'; }
-      }
-      if (!items.length) {
-        const names = [keyword + '体验店', keyword + '旗舰店', '本地' + keyword + '服务中心'];
-        items = names.map((name, i) => ({ id: uid(), name: name + '(' + city + '店' + (i + 1) + ')', tag: keyword, address: city + '市' + ['锦江区', '武侯区', '成华区'][i % 3] + '示例路' + (i + 1) + '号', phone: '028-88' + String(100000 + rand(899999)), hours: '09:00-21:00', city, radius, status: '未收藏', source: '本地演示数据', createdAt: now() }));
-      }
-      DB.mapCustomers.unshift(...items); logTask('地图获客', '采集', city + '/' + keyword + '，' + items.length + ' 条（' + source + '）');
-      saveDB(); return { items, source };
-    }
-    case 'exportSelected': {
-      const list = (DB[p.coll] || []).filter(x => (p.ids || []).includes(x.id));
-      return { rows: list, filename: (p.coll || 'data') + '.json' };
-    }
-    case 'importRows': {
-      if (!Array.isArray(p.rows) || !Array.isArray(DB[p.coll])) throw new Error('目标集合或数据格式错误');
-      const added = p.rows.map(r => Object.assign({ id: uid(), createdAt: now() }, r));
-      DB[p.coll].unshift(...added); logTask('数据导入', p.coll, '导入 ' + added.length + ' 条');
-      saveDB(); return { count: added.length };
-    }
     case 'testAutoReply': {
       const text = String(p.content || '');
       // 先过合规过滤，再决定是否命中关键词——避免客户设的关键词被用来回风险内容
@@ -2517,36 +2373,6 @@ async function handleAction(action, p, req) {
         reply: mergedReply
       };
     }
-    case 'sendEmail': {
-      const item = { id: uid(), subject: p.subject || '未命名邮件', recipients: p.recipients || '', content: p.content || '', time: p.time || now(), status: '已发送', createdAt: now() };
-      DB.emailPush.unshift(item); logTask('邮件推送', '发送', item.subject); saveDB(); return { item };
-    }
-    case 'publishSite': {
-      const s = DB.settings || {};
-      const eh = v => String(v || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-      const types = ['产品服务', '新闻资讯', '用户案例', '全景VR', 'PDF', '活动海报', '报价单', '智能客服', '友情链接'];
-      const sections = types.map(t => {
-        const list = (DB.sitePages || []).filter(x => x.type === t && x.status === '已发布');
-        if (!list.length) return '';
-        return '<section><h2>' + t + '</h2>' + list.map(x => '<article><h3>' + eh(x.title) + '</h3><p>' + eh(x.content) + '</p></article>').join('') + '</section>';
-      }).join('');
-      const html = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + eh(s.platformName || '微官网') + '</title>' +
-        '<style>body{margin:0;font:15px/1.7 -apple-system,"Microsoft YaHei",sans-serif;color:#1b2437;background:#f6f8fc}header{background:#fff;border-bottom:1px solid #e4e9f3;padding:34px 24px;text-align:center}header h1{margin:0;font-size:28px}header p{color:#66748d;margin:8px 0 0}main{max-width:880px;margin:0 auto;padding:28px 20px 70px}section{background:#fff;border:1px solid #e4e9f3;border-radius:14px;padding:20px 24px;margin-bottom:16px}h2{font-size:17px;margin:0 0 14px;padding-left:10px;border-left:4px solid #3457d5}article{border-bottom:1px solid #eef1f7;padding:10px 0}article:last-child{border-bottom:none}h3{font-size:15px;margin:0 0 4px}article p{margin:0;color:#5b6880;white-space:pre-wrap}footer{text-align:center;color:#8a95a9;font-size:12px;padding:20px}</style></head><body>' +
-        '<header><h1>' + eh(s.platformName || '微官网') + '</h1><p>' + eh(s.slogan || '') + '</p><p>' + eh(s.contact || '') + '</p></header><main>' + (sections || '<section><h2>站点内容</h2><article><p>暂无已发布内容，请先在微官网内容管理中添加。</p></article></section>') + '</main><footer>由智讯云播 Zhixun LiveCloud 生成</footer></body></html>';
-      fs.mkdirSync(path.join(PUBLIC, 'site'), { recursive: true });
-      fs.writeFileSync(path.join(PUBLIC, 'site', 'index.html'), html, 'utf8');
-      const rec = (DB.siteConfig || []).find(x => x.key === 'serviceStatus');
-      if (rec) rec.value = '已发布';
-      logTask('微官网', '发布站点', '已生成 /site/index.html');
-      saveDB(); return { url: '/site/index.html', publishedAt: now() };
-    }
-    case 'qrLink': {
-      const target = p.url || ('http://127.0.0.1:' + PORT + '/site/index.html');
-      return { url: target, qr: 'https://api.qrserver.com/v1/create-qr-code/?size=320x320&data=' + encodeURIComponent(target) };
-    }
-
-    /* ---- AI 直播动作 ---- */
-    /* 开播任务：新建 / 修改（含话术分段） */
     case 'saveLiveTask': {
       const patch = Object.assign({}, p);
       const id = patch.id;
@@ -2920,18 +2746,6 @@ async function handleAction(action, p, req) {
       };
     }
 
-    case 'controlLive': {
-      const room = (DB.liveRooms || []).find(x => x.id === p.id);
-      if (!room) throw new Error('直播间不存在');
-      const cmd = p.command || '开播';
-      if (cmd === '开播') { room.status = '直播中'; room.startedAt = now(); }
-      else if (cmd === '停播') { room.status = '已停播'; room.stoppedAt = now(); }
-      else if (cmd === '重进') { room.status = '直播中'; room.rejoinedAt = now(); }
-      else if (cmd === '定时播报') { room.status = '定时等待'; room.planTime = p.time || ''; }
-      else throw new Error('未知直播指令');
-      logTask('AI直播', cmd, room.name + '（' + room.status + '）');
-      saveDB(); return { item: room };
-    }
     case 'sendLiveChat': return await ingestChat(p);
     case 'generateSyntheticAudio': {
       const script = (DB.scripts || []).find((x) => x.id === (p.scriptId || p.id));
@@ -2989,7 +2803,7 @@ async function handleAction(action, p, req) {
           };
           DB.syntheticLedgers.unshift(failItem);
           saveDB();
-          return { ok: false, configured: true, item: failItem, msg: 'TTS 合成调用失败，请检查密钥、音色与网络配置' };
+          return { ok: false, configured: true, item: failItem, msg: 'TTS 合成调用失败：' + ((resTts && resTts.reason) || '请检查密钥、音色与网络配置') };
         }
         files.push(resTts.file);
         providerUsed = resTts.provider || providerUsed;
@@ -3067,14 +2881,6 @@ async function handleAction(action, p, req) {
       DB.balanceExchange.unshift({ id: uid(), from, to, amount, rate, createdAt: now() });
       saveDB(); return { ok: true, credited };
     }
-    case 'verifyIdentity': {
-      const rec = (DB.identity || [])[0] || {};
-      rec.name = p.name || rec.name || ''; rec.idCard = p.idCard || rec.idCard || ''; rec.phone = p.phone || rec.phone || '';
-      rec.status = '审核中'; rec.updatedAt = now();
-      if (!rec.id) { rec.id = uid(); rec.createdAt = now(); DB.identity.unshift(rec); }
-      setTimeout(() => { rec.status = '已认证'; rec.finishedAt = now(); saveDB(); }, 5000);
-      saveDB(); return { item: rec };
-    }
     case 'createUser': {
       if (!p.username || !p.password) throw new Error('账号与密码不能为空');
       if (DB.users.some(u => u.username === p.username)) throw new Error('账号已存在');
@@ -3130,110 +2936,6 @@ async function handleAction(action, p, req) {
       const kicked = store.deleteUserSessions(u.id, ctx0.token || '');
       saveDB();
       return { ok: true, kicked, level: chk.level, msg: '密码已更新' + (kicked ? '，已在 ' + kicked + ' 台其它设备退出登录' : '') };
-    }
-    case 'regenerateOpinion': { const r = await handleAction('generateOpinion', p, req); return r; }
-    case 'cancelOpinion': {
-      const r = (DB.opinionReports || []).find(x => x.id === p.id); if (!r) throw new Error('报告不存在');
-      r.status = '已取消'; saveDB(); return { item: r };
-    }
-    case 'pauseTask': case 'resumeTask': {
-      const coll = p.coll || 'matrixTasks';
-      const t = (DB[coll] || []).find(x => x.id === p.id); if (!t) throw new Error('任务不存在');
-      t.status = action === 'pauseTask' ? '已暂停' : '进行中';
-      logTask('任务管理', action === 'pauseTask' ? '暂停' : '恢复', t.name || t.type || p.id);
-      saveDB(); return { item: t };
-    }
-
-    /* ---- 第二轮：对齐原版业务动作 ---- */
-    case 'generateMaterialCopy': {
-      charge('算力', 2, 'AI 素材文案');
-      const style = p.style || '爆款标题';
-      const kw = p.keyword || '全域营销';
-      const industry = p.industry || '企业服务';
-      const r = await ai.generate({
-        system: ai.SYS.copy,
-        user: `行业：${industry}\n关键词：${kw}\n文案风格：${style}\n请生成 3 条，每条独立一行，不要编号与解释。`
-      }, () => {
-        const bank = {
-          '爆款标题': ['90%的' + industry + '老板都不知道的' + kw + '方法', '为什么你做' + kw + '总没效果？这3点最关键', kw + '实操清单：从0到1的完整路径'],
-          '口播文案': ['大家好，今天用一个真实案例讲清楚' + kw + '。', '很多' + industry + '朋友问我' + kw + '怎么做，其实就三步。', '如果你也在为' + kw + '发愁，这条视频建议看完。'],
-          '种草文案': ['亲测这套' + kw + '方案，' + industry + '场景真的好用。', '被同行问了无数次的' + kw + '工具，今天一次性分享。', '用完才发现，' + kw + '原来可以这么省力。'],
-          '引导式文案': ['想要' + kw + '完整方案？评论区扣「方案」。', '关于' + kw + '你最想解决哪一步？留言告诉我。', '点个关注，下条讲' + kw + '最容易踩的坑。']
-        };
-        return (bank[style] || bank['爆款标题']).join('\n');
-      });
-      const item = { id: uid(), type: '文案', title: p.title || (style + '-' + kw), category: 'AI生成', content: r.content, source: r.source, tags: style + ',' + kw, createdAt: now() };
-      DB.materials.unshift(item); logTask('企业素材库', 'AI文案生成', style + '：' + item.title);
-      saveDB(); return { content: r.content, source: r.source, item };
-    }
-    case 'syncIndustryResource': {
-      const industry = p.industry || '企业服务';
-      const count = Math.max(1, Math.min(Number(p.count) || 3, 10));
-      const created = [];
-      for (let i = 0; i < count; i++) created.unshift({ id: uid(), type: '文案', title: industry + '行业报告-' + (i + 1), category: '行业资源', content: industry + '行业趋势与标杆案例汇编（同步自公共资源库）第' + (i + 1) + '期。', tags: industry + ',行业资源', createdAt: now() });
-      DB.materials.unshift(...created); logTask('企业素材库', '行业资源同步', industry + ' 同步 ' + count + ' 条');
-      saveDB(); return { items: created };
-    }
-    case 'exportQA': {
-      const q = h => '"' + String(h == null ? '' : h).replace(/"/g, '""') + '"';
-      const lines = ['question,answer'].concat((DB.qa || []).map(x => q(x.question) + ',' + q(x.answer)));
-      return { csv: lines.join('\n'), filename: '智能客服问答库.csv', count: (DB.qa || []).length };
-    }
-    case 'importQA': {
-      const text = String(p.csv || '');
-      const unquote = s => s.trim().replace(/^"|"$/g, '').replace(/""/g, '"');
-      const parsed = [];
-      const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
-        if (i === 0 && /^question/i.test(line)) continue;
-        const idx = line.indexOf(',');
-        const question = unquote(idx >= 0 ? line.slice(0, idx) : line);
-        const answer = unquote(idx >= 0 ? line.slice(idx + 1) : '');
-        if (question) parsed.push({ id: uid(), question, answer: answer || question, createdAt: now() });
-      }
-      if (!parsed.length) throw new Error('未解析到有效问答，请检查 CSV 格式（首行可为 question,answer）');
-      DB.qa.unshift(...parsed); logTask('智能客服', '导入问答', '导入 ' + parsed.length + ' 条');
-      saveDB(); return { count: parsed.length };
-    }
-    case 'spawnAcq': {
-      const typeMap = { batchFollow: '批量关注', commentPeer: '同行视频留言', followAndDM: '关注并私信粉丝' };
-      const type = typeMap[p.kind] || p.kind || '批量关注';
-      const item = { id: uid(), type, platform: p.platform || '抖音', keyword: p.keyword || '', count: Number(p.count) || 30, account: p.account || '', status: '执行中', createdAt: now() };
-      DB.acqTasks.unshift(item); saveDB();
-      setTimeout(() => { completeAcq(item); saveDB(); }, 2500);
-      return { item };
-    }
-    case 'executeClip': {
-      const effects = ['淡入淡出', '推拉转场', '闪白', '旋转', '故障风', '缩放', '模糊切换', '遮罩擦除'];
-      const picked = [];
-      const n = Math.max(2, Math.min(Number(p.effects) || 4, 8));
-      while (picked.length < n) { const e = effects[rand(effects.length)]; if (!picked.includes(e)) picked.push(e); }
-      const item = { id: uid(), title: p.title || '智能剪辑工程', type: p.type || '智能剪辑', duration: p.duration || '01:30', effects: picked.join('、'), status: '已完成', createdAt: now() };
-      DB.clips.unshift(item); logTask('智能剪辑', '执行剪辑', item.title + '，' + n + ' 个转场特效');
-      saveDB(); return { item };
-    }
-    case 'generateHotArticle': {
-      charge('算力', 10, 'AI 爆文复刻');
-      const src = p.sourceTitle || '标杆爆文';
-      const kw = p.keyword || '全域营销';
-      const r = await ai.generate({
-        system: ai.SYS.article,
-        user: `参考爆款选题：《${src}》\n我的关键词：${kw}\n请复刻这篇文章的结构与节奏，写一篇 800 字左右的新文章，标题另起一行。`
-      }, () => '【选题复刻】参考《' + src + '》的结构与节奏，围绕「' + kw + '」重新组织内容。\n\n一、痛点开场：用' + kw + '场景里最常见的失误切入，3 秒抓住注意力。\n二、认知反转：给出与常识相反但可验证的结论。\n三、方法拆解：分 3 步给出可照做的操作清单。\n四、案例佐证：用一个真实数据说明效果。\n五、行动引导：结尾引导收藏与私信领取资料。\n\n—— 本报告由爆文复刻引擎基于结构模板生成，请人工审校后发布。');
-      const item = { id: uid(), title: p.title || ('【复刻】' + src + '-' + kw), type: '爆文复刻', keyword: kw, content: r.content, source: r.source, status: '待发布', createdAt: now() };
-      DB.articles.unshift(item); logTask('内容创作', '爆文复刻', item.title);
-      saveDB(); return { content: r.content, source: r.source, item };
-    }
-    case 'submitStateMedia': {
-      const level = p.level || '省级';
-      const pkg = p.pkg || '标准套餐';
-      const media = { '中央级': ['人民网', '新华网', '央视网'], '省级': ['腾讯网', '新浪', '网易', '搜狐', '凤凰网'], '市级': ['地方门户', '行业垂直媒体'] }[level] || ['腾讯网', '新浪'];
-      const item = { id: uid(), name: p.name || ('官媒投稿-' + (p.industry || '综合') + '-' + level), channel: '官媒', platform: media.join(','), article: p.article || '', region: p.region || '全国', industry: p.industry || '综合', level, pkg, dailyCount: 1, published: 0, status: '待执行', createdAt: now() };
-      DB.publishTasks.unshift(item);
-      media.forEach(m => DB.publishDetails.unshift({ id: uid(), task: item.name, article: item.article, platform: m, time: now(), status: '待投稿' }));
-      logTask('全渠道发布', '官媒投稿', item.name + '，' + media.length + ' 家媒体');
-      saveDB(); return { item };
     }
     case 'platformCaps': {
       const rows = caps.listPlatforms();
@@ -3292,14 +2994,6 @@ async function handleAction(action, p, req) {
       DB.settings.voiceSlots = Number(DB.settings.voiceSlots || 0) + n;
       logTask('声音克隆', '购买槽位', n + ' 个，消耗 ' + cost + ' 算力');
       saveDB(); return { slots: DB.settings.voiceSlots, cost };
-    }
-    case 'autoIndexing': {
-      const words = (DB.keywords || []).slice(0, Math.max(1, Math.min(Number(p.words) || 3, 10)));
-      const platforms = (p.platforms && p.platforms.length ? p.platforms : ['豆包', '元宝', '千问']);
-      const created = [];
-      words.forEach(w => platforms.forEach(pl => created.push({ id: uid(), word: w.word, platform: pl, status: Math.random() > 0.4 ? '已收录' : '未收录', queryTime: now(), mode: '自动查收录' })));
-      DB.indexingTasks.unshift(...created); logTask('AI查收录', '自动查收录', words.length + ' 词 × ' + platforms.length + ' 平台');
-      saveDB(); return { items: created, count: created.length };
     }
     case 'saveTaskAdvanced': {
       const t = mustTask(p.id);
@@ -3620,7 +3314,7 @@ async function handleAction(action, p, req) {
 
     /** 矩阵同屏批量控制（批量暂停 / 恢复 / 统一切品 / 广播垫音） */
     case 'matrixBatchControl': {
-      const cmd = String(p.command || '').trim();
+      const cmd = String(p.command || p.action || '').trim();
       const targetIds = Array.isArray(p.taskIds) && p.taskIds.length
         ? new Set(p.taskIds)
         : null;
