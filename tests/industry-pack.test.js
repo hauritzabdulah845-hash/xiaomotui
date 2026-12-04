@@ -160,6 +160,14 @@ test('集成：scriptAssets 呈现行业包；applyIndustryPack 一键启用问�
   assert.equal(again.j.code, 200);
   assert.equal(again.data.qaAdded, 0);
   assert.ok(again.data.qaSkipped >= 6);
+  assert.equal(again.data.scriptSkipped, true, '重复启用应复用已有行业包话术');
+
+  // 话术库中行业包话术只有一条（种子示例 + 启用不重复生成）
+  const scripts2 = await req('/api/scripts', { token: tenantToken });
+  const s2List = Array.isArray(scripts2.data) ? scripts2.data : (scripts2.data && scripts2.data.list) || [];
+  const packScripts = s2List.filter((x) => x.source === 'industry-pack' && x.industry === '私域经营打法');
+  assert.equal(packScripts.length, 1, '行业包话术不应重复生成，实际 ' + packScripts.length);
+  assert.equal(again.data.item.id, packScripts[0].id, '应复用已有话术记录');
 
   // 启用后弹幕命中问答规则
   const chat = await req('/api/action/sendLiveChat', {

@@ -2080,17 +2080,21 @@ async function handleAction(action, p, req) {
       };
     }
     case 'applyIndustryPack': {
-      // 一键启用重点行业包：生成话术记录 + 启用问答规则（同关键词已存在则跳过）
+      // 一键启用重点行业包：生成话术记录 + 启用问答规则（同关键词已存在则跳过；话术已存在则复用不重复生成）
       const pack = live.getIndustryPack(p.industry || '私域经营打法');
       if (!pack) throw new Error('未找到该行业包');
       const blocks = live.buildPackScript(pack, { seed: String(p.seed || 'pack'), group: p.group || '粉丝群' });
       const content = blocks.map((b) => '【' + b.name + '】' + b.text).join('\n\n');
-      const item = {
-        id: uid(), scene: '普通直播', product: pack.industry, industry: pack.industry,
-        type: '行业模板', source: 'industry-pack', content,
-        riskLevel: live.auditText(content).level, createdAt: now(),
-      };
-      DB.scripts.unshift(item);
+      let item = (DB.scripts || []).find((s) => s.source === 'industry-pack' && s.industry === pack.industry);
+      const scriptSkipped = !!item;
+      if (!item) {
+        item = {
+          id: uid(), scene: '普通直播', product: pack.industry, industry: pack.industry,
+          type: '行业模板', source: 'industry-pack', content,
+          riskLevel: live.auditText(content).level, createdAt: now(),
+        };
+        DB.scripts.unshift(item);
+      }
       if (!Array.isArray(DB.autoReplies)) DB.autoReplies = [];
       let qaAdded = 0, qaSkipped = 0;
       for (const q of pack.qaRules || []) {
@@ -2105,10 +2109,10 @@ async function handleAction(action, p, req) {
       saveDB();
       const preflight = live.preflightFor(pack.industry);
       return {
-        item, blocks: blocks.length, qaAdded, qaSkipped, preflight,
-        notice: '已启用「' + pack.label + '」：话术 ' + blocks.length + ' 段已入库，问答规则新增 ' + qaAdded + ' 条' +
+        item, blocks: blocks.length, qaAdded, qaSkipped, scriptSkipped, preflight,
+        notice: '已启用「' + pack.label + '」：话术 ' + blocks.length + ' 段' + (scriptSkipped ? '已在话术库（未重复生成）' : '已入库') + '，问答规则新增 ' + qaAdded + ' 条' +
           (qaSkipped ? '（' + qaSkipped + ' 条同关键词已存在跳过）' : '') +
-          '。\n合规口径：' + (pack.complianceNote || '') +
+          '。\n合规口径：' + String(pack.complianceNote || '').replace(/^合规口径：/, '') +
           '\n开播自检（' + preflight.length + ' 条）：\n' + preflight.map((x) => '☐ ' + x).join('\n'),
       };
     }
