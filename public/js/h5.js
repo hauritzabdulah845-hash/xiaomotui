@@ -960,7 +960,7 @@
           </div>
           <div style="display:flex;gap:7px">
             <button class="m-btn sm" id="heroRedeemBtn">${IC.ticket} 兑卡密</button>
-            <button class="m-btn sm primary" id="heroGoLiveBtn">${IC.mic} 去开播</button>
+            <button class="m-btn primary" id="heroGoLiveBtn" style="padding:10px 20px;font-size:14px">${IC.mic} 去开播</button>
           </div>
         </div>
         <div class="metrics-row">
