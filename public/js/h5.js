@@ -674,7 +674,7 @@
     const br = STATE.brand || {};
     const bName = br.name || '智讯云播 · 直播语音';
     const bSlogan = br.slogan || '一人控多场 · AI 助播 · 8 种音频编排 · 实时弹幕场控';
-    const tr = br.trial || { days: 3, liveHours: 2, ttsChars: 20000 };
+    const tr = br.trial || { days: 14, liveHours: 10, ttsChars: 130000 };
     const brandCode = br.code || new URLSearchParams(location.search).get('brand') || '';
     root.innerHTML = `
       <div class="auth-screen">

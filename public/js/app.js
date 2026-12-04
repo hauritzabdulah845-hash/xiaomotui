@@ -60,6 +60,14 @@ function badge(v) {
     : /失败|未收录|未激活|停用|暂停/.test(s) ? 'danger' : '';
   return '<span class="badge ' + cls + '">' + esc(s) + '</span>';
 }
+/** 弹幕采集状态 → 人话（waiting = 待连接，未真正连通，不得显示为已监听） */
+function colStatusText(s) {
+  return {
+    waiting: '待连接（请打开伴侣/扩展）', listening: '待连接（请打开伴侣/扩展）',
+    connecting: '连接中', running: '已连接·采集中', reconnecting: '重连中',
+    error: '连接失败', stopped: '已停止'
+  }[String(s || '')] || String(s || '');
+}
 
 /* ---------------- 模块定义 ---------------- */
 const F = (k, l, t, o, full) => ({ k, l, t: t || 'text', o: o || [], full: !!full });
@@ -192,7 +200,7 @@ function renderLogin() {
   const draw = () => {
     const bName = (BRAND && BRAND.name) || '智讯云播';
     const bSlogan = (BRAND && BRAND.slogan) || '智讯网络科技 · 直播语音中控';
-    const tr = (BRAND && BRAND.trial) || { days: 3, liveHours: 2, ttsChars: 20000 };
+    const tr = (BRAND && BRAND.trial) || { days: 14, liveHours: 10, ttsChars: 130000 };
     const brandCode = (BRAND && BRAND.code) || new URLSearchParams(location.search).get('brand') || '';
     $('#loginRoot').innerHTML = '<div class="login-page"><div class="login-card">' +
       '<h1>' + esc(bName) + '</h1><p>' + esc(bSlogan) + '</p>' +
@@ -207,8 +215,8 @@ function renderLogin() {
           '<div class="field"><label>手机号</label><input id="rp" placeholder="选填，便于平台联系"></div>' +
           '<div class="field"><label>登录账号 <i>*</i></label><input id="ru" placeholder="4-20 位字母、数字或下划线"></div>' +
           '<div class="field"><label>密码 <i>*</i></label><input id="rw" type="password" placeholder="10 位以上（含大小写与数字）"></div>' +
-          '<button class="btn primary" id="regBtn">开通试用（' + (tr.days || 3) + ' 天）</button>') +
-      '<div class="tip">' + (tab === 'login' ? ('忘记密码请联系企业管理员' + (BRAND && BRAND.supportContact ? (' · 客服 ' + esc(BRAND.supportContact)) : '或平台客服。')) : ('开通即送 ' + (tr.liveHours || 2) + ' 小时直播时长 + ' + (tr.ttsChars || 20000) + ' 合成字符，' + (tr.days || 3) + ' 天免费体验。')) + '</div>' +
+          '<button class="btn primary" id="regBtn">开通试用（' + (tr.days || 14) + ' 天）</button>') +
+      '<div class="tip">' + (tab === 'login' ? ('忘记密码请联系企业管理员' + (BRAND && BRAND.supportContact ? (' · 客服 ' + esc(BRAND.supportContact)) : '或平台客服。')) : ('开通即送 ' + (tr.liveHours || 10) + ' 小时直播时长 + ' + (tr.ttsChars || 130000) + ' 合成字符，' + (tr.days || 14) + ' 天免费体验。')) + '</div>' +
       '<div style="margin-top:14px;padding-top:12px;border-top:1px dashed var(--line);text-align:center">' +
         '<a href="/app.html' + (brandCode ? ('?brand=' + encodeURIComponent(brandCode)) : '') + '" style="font-size:13px;font-weight:600;color:var(--brand)">📱 进入移动端 APP (H5) 预览台 →</a>' +
       '</div>' +
@@ -922,7 +930,7 @@ function dashboardHTML() {
   const wizardHtml =
     '<div class="wizard-shell">' +
       '<div class="wizard-head">' +
-        '<div><h2>⚡ 三步极速开播向导</h2><span class="muted">5秒备好音色 · AI 生成合规话术 · 13 平台弹幕直连一键开播</span></div>' +
+        '<div><h2>⚡ 三步极速开播向导</h2><span class="muted">5秒备好音色 · AI 生成合规话术 · 13 平台弹幕接入（伴侣/扩展或签名服务）一键开播</span></div>' +
         '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-go="console">直接进云播控大屏 (' + live.length + ' 场直播中)</button></div>' +
       '</div>' +
       '<div class="wizard-steps">' + stepTabs + '</div>' +
@@ -1100,7 +1108,13 @@ function bindDashboard() {
       const tid = saved.item.id;
       await api('/api/action/startLiveTask', 'POST', { id: tid });
       if (WIZ.shareUrl) {
-        await api('/api/barrage/start', 'POST', { taskId: tid, shareUrl: WIZ.shareUrl, mode: 'auto' }).catch(() => {});
+        try {
+          const col = await api('/api/barrage/start', 'POST', { taskId: tid, shareUrl: WIZ.shareUrl, mode: 'auto' });
+          if (col && col.status === 'error') toast('⚠️ 弹幕采集启动失败：' + (col.lastError || '连接异常') + '（直播已开始，可在播控台重试）');
+          else if (col && (col.status === 'waiting' || col.status === 'listening')) toast('📡 弹幕待连接：请在播控台打开伴侣脚本/扩展，收到弹幕后自动变为已连接');
+        } catch (e) {
+          toast('⚠️ 弹幕采集启动失败：' + e.message + '（直播已开始，可在播控台重试接弹幕）');
+        }
       }
       LIVE_ID = tid;
       WIZ_JUST_LAUNCHED = true;
@@ -1429,7 +1443,9 @@ async function loadConsole() {
           '</div>' +
           '<div class="tip" style="margin-top:8px">' +
             (activeCol
-              ? ('通道：<b>' + esc(activeCol.platformName || activeCol.platform) + '</b> (' + esc(activeCol.mode) + ') · ' + badge(activeCol.status) +
+              ? ('通道：<b>' + esc(activeCol.platformName || activeCol.platform) + '</b> (' + esc(activeCol.mode) + ') · ' + badge(colStatusText(activeCol.status)) +
+                  (activeCol.status === 'waiting' ? ' <span class="warn-t">（尚未收到弹幕事件，打开伴侣脚本/扩展后自动变为已连接）</span>' : '') +
+                  (activeCol.status === 'error' && activeCol.lastError ? ' <span class="warn-t">（' + esc(activeCol.lastError) + '）</span>' : '') +
                   (activeCol.status === 'reconnecting' ? (' <span class="warn-t">（第 ' + (activeCol.reconnectCount || 1) + ' 次自动重连中）</span>') : '') +
                   ' · 已采 <b>' + ((activeCol.stats && activeCol.stats.total) || 0) + '</b> 条（问答 ' + ((activeCol.stats && activeCol.stats.reply) || 0) + ' / 礼物 ' + ((activeCol.stats && activeCol.stats.gift) || 0) + '）')
               : '未启动直连 · SignWSS：' + ((bCat.config && bCat.config.signConfigured) ? '已配' : '未配（可用 B站直连 / Chrome 扩展 / 伴侣脚本）')) +
@@ -3387,7 +3403,7 @@ async function loadOem() {
       return '<tr>' +
         '<td><b>' + esc(b.name) + '</b><div class="muted mono">' + esc(b.code) + (b.domain ? (' · ' + esc(b.domain)) : '') + '</div></td>' +
         '<td><span style="display:inline-block;width:14px;height:14px;border-radius:4px;vertical-align:middle;background:' + esc(b.primaryColor || '#2f6bff') + '"></span> <span class="mono">' + esc(b.primaryColor || '#2f6bff') + '</span></td>' +
-        '<td>' + (tr.days || 3) + '天 / ' + (tr.liveHours || 2) + 'h / ' + (tr.ttsChars || 20000) + '字</td>' +
+        '<td>' + (tr.days || 14) + '天 / ' + (tr.liveHours || 10) + 'h / ' + (tr.ttsChars || 130000) + '字</td>' +
         '<td>' + badge(b.status || '启用') + '</td>' +
         '<td class="ops"><a class="btn mini" href="/?brand=' + encodeURIComponent(b.code) + '" target="_blank">预览入口</a>' +
         (isCustom ? '<button data-edit-brand="' + esc(b.id) + '">编辑</button><button class="danger" data-del-brand="' + esc(b.id) + '" data-name="' + esc(b.name) + '">删除</button>' : '<span class="muted">内置默认</span>') +
@@ -3495,7 +3511,7 @@ function openBrandModal(existing) {
     supportContact: b.supportContact || '',
     trialDays: tr.days != null ? tr.days : 3,
     trialHours: tr.liveHours != null ? tr.liveHours : 2,
-    trialChars: tr.ttsChars != null ? tr.ttsChars : 20000,
+    trialChars: tr.ttsChars != null ? tr.ttsChars : 130000,
     androidApkUrl: dl.androidApkUrl || '',
     iosTestflightUrl: dl.iosTestflightUrl || '',
     windowsClientUrl: dl.windowsClientUrl || '',
