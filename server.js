@@ -147,6 +147,10 @@ function checkPwd(input, stored) {
 function seed() {
   const t = Date.now();
   const day = (d) => new Date(t + d * 86400000).toISOString().slice(0, 10);
+  // 重点行业包示例：私域经营打法（普通直播 + 定稿话术，新租户开箱可见可改）
+  const privatePack = live.getIndustryPack('私域经营打法');
+  const privatePackBlocks = privatePack ? live.buildPackScript(privatePack, { seed: 'seed' }) : [];
+  const privatePackScriptId = uid();
   const d = {
     meta: { version: '1.2.0', createdAt: now(), name: '智讯云播 Zhixun LiveCloud · 直播语音版' },
     users: [
@@ -223,7 +227,13 @@ function seed() {
       }
     ],
     scripts: [
-      { id: uid(), scene: '带货直播', product: '企业数字化营销课程', content: '【开场】欢迎来到直播间，今天给大家带来一套真正能落地的数字化营销方法……【互动】想要资料的扣1……【逼单】今晚下单附赠私域答疑群名额……', createdAt: now() }
+      { id: uid(), scene: '带货直播', product: '企业数字化营销课程', content: '【开场】欢迎来到直播间，今天给大家带来一套真正能落地的数字化营销方法……【互动】想要资料的扣1……【逼单】今晚下单附赠私域答疑群名额……', createdAt: now() },
+      ...(privatePack ? [{
+        id: privatePackScriptId, scene: '普通直播', product: '私域经营打法',
+        industry: '私域经营打法', type: '行业模板', source: 'industry-pack',
+        content: privatePackBlocks.map((b) => '【' + b.name + '】' + b.text).join('\n\n'),
+        riskLevel: 'ok', createdAt: now(),
+      }] : []),
     ],
     customers: [
       { id: uid(), name: '王女士', platform: '抖音', tag: '意向客户', phone: '139****2210', address: '四川成都', source: '关键词获客', status: '跟进中', createdAt: now() },
@@ -318,7 +328,20 @@ function seed() {
         insert: { enabled: true, idleSeconds: 90, maxPerHour: 15, templates: [] },
         progress: { elapsedMs: 0, runningSince: 0, startedAt: 0, pausedAt: 0, lastChatAt: 0, insertCount: 0 },
         createdAt: now()
-      }
+      },
+      ...(privatePack ? [{
+        id: uid(), name: '示例 · 私域经营打法《不出门、不开口、可复制》', seatId: '', platform: '抖音',
+        liveUrl: 'https://live.douyin.com/000000000', roomId: '000000000',
+        scriptId: privatePackScriptId, status: '未开播', mode: '全自动',
+        liveType: '普通', industry: '私域经营打法',
+        language: '中文', dialect: '普通话',
+        stream: privatePackBlocks.map((b) => ({ key: b.key, name: b.name, text: b.text, minutes: 0, loop: !!b.loop })),
+        voice: { anchor: '', partners: [], rotateMinutes: 15 },
+        tellTime: { enabled: true, style: '完整', intervalMinutes: 0, template: '', quietStart: '23:00', quietEnd: '08:00', withOnline: true, anchorAt: 0 },
+        insert: { enabled: true, idleSeconds: 90, maxPerHour: 15, templates: [] },
+        progress: { elapsedMs: 0, runningSince: 0, startedAt: 0, pausedAt: 0, lastChatAt: 0, insertCount: 0 },
+        createdAt: now()
+      }] : [])
     ],
     /* 播报流水：话术 / 报时 / 插话 每次进段落都记一条，供复盘 */
     livePlayLogs: [],
@@ -1102,6 +1125,31 @@ function blankTenantData(companyName, adminUser, brand) {
       { id: uid(), type: '关键词', keyword: '怎么拍|链接|在哪买', reply: '点屏幕下方购物车 1 号链接就能直接拍，现在下单优先安排发货~', enabled: '启用', matchType: '包含', priority: 8, minIntervalSeconds: 12, createdAt: now() },
       { id: uid(), type: '关键词', keyword: '发货|快递|几天到', reply: '今天拍下的订单 48 小时内按顺序发出，支持七天无理由退换~', enabled: '启用', matchType: '包含', priority: 6, minIntervalSeconds: 15, createdAt: now() }
     ];
+    // 重点行业包示例：私域经营打法（普通直播 + 定稿话术，新租户开箱可见可改）
+    const privatePack = live.getIndustryPack('私域经营打法');
+    if (privatePack) {
+      const packBlocks = live.buildPackScript(privatePack, { seed: 'seed' });
+      const packScriptId = uid();
+      base.scripts = [{
+        id: packScriptId, scene: '普通直播', product: '私域经营打法',
+        industry: '私域经营打法', type: '行业模板', source: 'industry-pack',
+        content: packBlocks.map((b) => '【' + b.name + '】' + b.text).join('\n\n'),
+        riskLevel: 'ok', createdAt: now(),
+      }];
+      base.liveTasks = [{
+        id: uid(), name: '示例 · 私域经营打法《不出门、不开口、可复制》', seatId: '', platform: '抖音',
+        liveUrl: 'https://live.douyin.com/000000000', roomId: '000000000',
+        scriptId: packScriptId, status: '未开播', mode: '全自动',
+        liveType: '普通', industry: '私域经营打法',
+        language: '中文', dialect: '普通话',
+        stream: packBlocks.map((b) => ({ key: b.key, name: b.name, text: b.text, minutes: 0, loop: !!b.loop })),
+        voice: { anchor: '', partners: [], rotateMinutes: 15 },
+        tellTime: { enabled: true, style: '完整', intervalMinutes: 0, template: '', quietStart: '23:00', quietEnd: '08:00', withOnline: true, anchorAt: 0 },
+        insert: { enabled: true, idleSeconds: 90, maxPerHour: 15, templates: [] },
+        progress: { elapsedMs: 0, runningSince: 0, startedAt: 0, pausedAt: 0, lastChatAt: 0, insertCount: 0 },
+        createdAt: now()
+      }];
+    }
   }
 
   base.notices = [{
@@ -2023,11 +2071,45 @@ async function handleAction(action, p, req) {
     case 'scriptAssets': {
       return {
         industries: live.listIndustries(),
+        industryPacks: live.listIndustryPacks(),
         styles: live.listStyles(),
         snippets: live.listSnippetBank(),
         platforms: Object.keys(live.PLATFORMS).map((k) => ({ key: k, label: live.PLATFORMS[k].label, style: live.PLATFORMS[k].style })),
         scenes: Object.keys(live.SCENES).map((k) => ({ key: k, label: live.SCENES[k].label, hint: live.SCENES[k].hint })),
         aiConfigured: ai.configured(),
+      };
+    }
+    case 'applyIndustryPack': {
+      // 一键启用重点行业包：生成话术记录 + 启用问答规则（同关键词已存在则跳过）
+      const pack = live.getIndustryPack(p.industry || '私域经营打法');
+      if (!pack) throw new Error('未找到该行业包');
+      const blocks = live.buildPackScript(pack, { seed: String(p.seed || 'pack'), group: p.group || '粉丝群' });
+      const content = blocks.map((b) => '【' + b.name + '】' + b.text).join('\n\n');
+      const item = {
+        id: uid(), scene: '普通直播', product: pack.industry, industry: pack.industry,
+        type: '行业模板', source: 'industry-pack', content,
+        riskLevel: live.auditText(content).level, createdAt: now(),
+      };
+      DB.scripts.unshift(item);
+      if (!Array.isArray(DB.autoReplies)) DB.autoReplies = [];
+      let qaAdded = 0, qaSkipped = 0;
+      for (const q of pack.qaRules || []) {
+        if (DB.autoReplies.some((r) => r.keyword === q.keyword)) { qaSkipped++; continue; }
+        DB.autoReplies.unshift({
+          id: uid(), type: q.type || '关键词回复', keyword: q.keyword, reply: q.reply,
+          matchType: q.matchType || '包含', priority: Number(q.priority) || 5,
+          minIntervalSeconds: 5, enabled: '启用', pack: pack.industry, createdAt: now(),
+        });
+        qaAdded++;
+      }
+      saveDB();
+      const preflight = live.preflightFor(pack.industry);
+      return {
+        item, blocks: blocks.length, qaAdded, qaSkipped, preflight,
+        notice: '已启用「' + pack.label + '」：话术 ' + blocks.length + ' 段已入库，问答规则新增 ' + qaAdded + ' 条' +
+          (qaSkipped ? '（' + qaSkipped + ' 条同关键词已存在跳过）' : '') +
+          '。\n合规口径：' + (pack.complianceNote || '') +
+          '\n开播自检（' + preflight.length + ' 条）：\n' + preflight.map((x) => '☐ ' + x).join('\n'),
       };
     }
     case 'fixScriptCompliance': {
@@ -2269,8 +2351,9 @@ async function handleAction(action, p, req) {
       } else {
         lines.push('', '导流表述：未发现 ✓');
       }
-      lines.push('', '开播前自检（8 条）：');
-      live.PREFLIGHT.forEach(x => lines.push('☐ ' + x));
+      const preflight = live.preflightFor(p.industry || '');
+      lines.push('', '开播前自检（' + preflight.length + ' 条' + (p.industry && live.getIndustryPack(p.industry) ? '，含「' + p.industry + '」行业增项' : '') + '）：');
+      preflight.forEach(x => lines.push('☐ ' + x));
       return { content: lines.join('\n'), audit };
     }
     case 'filterBarrage': {
