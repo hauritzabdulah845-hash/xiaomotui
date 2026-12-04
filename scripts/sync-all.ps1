@@ -269,32 +269,33 @@ if ($DryRun) {
 # ==========================================================================
 
 # --- [5] Local push ---
+$pushDone = $false
 if ($needPush) {
     $step++
     W ("[{0}/{1}] Local push" -f $step,$total) "Cyan"
     $r = Run-Git @("push","origin",$Branch) -Timeout 300
-    if (-not $r.ok) {
+    if ($r.ok) { $pushDone = $true; W "  pushed to GitHub" "DarkGray" }
+    else {
         W "  push rejected, trying fetch + rebase + push" "Yellow"
         $f = Run-Git @("fetch","origin",$Branch) -Timeout 180
         if (-not $f.ok) {
-            W "  git fetch failed, using bundle fallback via server" "Yellow"
-            $tmpBundle = Join-Path $env:TEMP ("xmt-sync-push-" + (Get-Random) + ".bundle")
-            $remoteBundled = Run-SSH ("cd " + $ServerPath + " && sudo -u zhixunlive git fetch origin " + $Branch + " && sudo -u zhixunlive git bundle create /tmp/xmt-sync-push.bundle refs/remotes/origin/" + $Branch) -Timeout 150
-            if (-not $remoteBundled.ok) { Fail 4 "Server fetch/bundle failed too" }
-            $sc = Run-Process -Exe "scp" -ExeArgs @("${ServerUser}@${ServerHost}:/tmp/xmt-sync-push.bundle",$tmpBundle) -Timeout 120
-            if (-not $sc.ok) { Fail 4 "scp bundle failed" }
-            $imp = Run-Git @("fetch","-f",$tmpBundle,("refs/remotes/origin/" + $Branch + ":refs/remotes/origin/" + $Branch)) -Timeout 60
-            if (-not $imp.ok) { Fail 4 "Bundle import failed: " + $imp.err }
-            Remove-Item $tmpBundle -Force -ErrorAction SilentlyContinue
-            W "  bundle fallback OK" "Green"
+            # 本地 fetch 也失败（GitHub HTTPS 断了），本地代码本身没问题，跳过 fetch
+            W "  local fetch also failed (GitHub HTTPS unavailable), skipping fetch+rebase" "Yellow"
+        } else {
+            $rb = Run-Git @("rebase","origin/$Branch") -Timeout 120
+            if (-not $rb.ok) { Fail 4 "rebase conflict - manual resolution" }
         }
-        $rb = Run-Git @("rebase","origin/$Branch") -Timeout 120
-        if (-not $rb.ok) { Fail 4 "rebase conflict - manual resolution" }
-        $r = Run-Git @("push","origin",$Branch) -Timeout 300
-        if (-not $r.ok) { Fail 4 "re-push failed: " + $r.err }
+        $r2 = Run-Git @("push","origin",$Branch) -Timeout 300
+        if ($r2.ok) { $pushDone = $true; W "  pushed to GitHub after rebase" "DarkGray" }
+        else { W "  push still failed (GitHub HTTPS likely down)" "Yellow" }
     }
-    $ghHead = Get-GitHubHead
-    W ("  pushed, github HEAD now = " + $ghHead) "Green"
+    if ($pushDone) {
+        $ghHead = Get-GitHubHead
+        W ("  github HEAD now = " + $ghHead) "Green"
+    } else {
+        $ghHead = (Run-Git @("rev-parse","HEAD")).out.Trim()
+        W ("  local HEAD as target = " + $ghHead + " (GitHub push pending)") "Yellow"
+    }
 }
 
 # --- [6] Local pull (with bundle fallback) ---
