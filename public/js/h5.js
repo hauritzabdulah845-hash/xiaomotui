@@ -19,6 +19,46 @@
     return String(iso).replace('T', ' ').slice(0, 16);
   };
 
+  /* 线性 SVG 图标集（同线宽 1.8、同圆角，替代 emoji 功能图标） */
+  const ic = (p) => '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + p + '</svg>';
+  const IC = {
+    mic: ic('<path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/>'),
+    card: ic('<rect x="1" y="4" width="22" height="16" rx="2"/><line x1="1" y1="10" x2="23" y2="10"/>'),
+    ticket: ic('<path d="M3 9V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2a2.5 2.5 0 0 0 0 5v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a2.5 2.5 0 0 0 0-5z"/><path d="M13 5v2M13 11v2M13 17v2"/>'),
+    sparkles: ic('<path d="M12 3l1.9 4.6L18.5 9l-4.6 1.9L12 15.5l-1.9-4.6L5.5 9l4.6-1.4L12 3z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15zM5 16l.7 1.6L7.3 18.3l-1.6.7L5 20.6l-.7-1.6-1.6-.7 1.6-.7L5 16z"/>'),
+    shield: ic('<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/>'),
+    fileText: ic('<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>'),
+    refresh: ic('<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>'),
+    repeat: ic('<polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>'),
+    upload: ic('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>'),
+    download: ic('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>'),
+    link: ic('<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>'),
+    pencil: ic('<path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/>'),
+    bag: ic('<path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/>'),
+    chart: ic('<line x1="12" y1="20" x2="12" y2="10"/><line x1="18" y1="20" x2="18" y2="4"/><line x1="6" y1="20" x2="6" y2="16"/>'),
+    gear: ic('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>'),
+    lock: ic('<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>'),
+    phone: ic('<rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/>'),
+    list: ic('<line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>'),
+    bell: ic('<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>'),
+    megaphone: ic('<path d="M3 11l18-7v14L3 13v-2z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/>'),
+    music: ic('<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>'),
+    check: ic('<polyline points="20 6 9 17 4 12"/>'),
+    alert: ic('<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>'),
+    clock: ic('<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>'),
+    zap: ic('<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>'),
+    building: ic('<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4"/><path d="M8 6h.01M16 6h.01M12 6h.01M8 10h.01M16 10h.01M12 10h.01M8 14h.01M16 14h.01M12 14h.01"/>'),
+    package: ic('<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/>'),
+    monitor: ic('<rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>'),
+    volume: ic('<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>'),
+    volumeX: ic('<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/>'),
+    radio: ic('<circle cx="12" cy="12" r="2"/><path d="M4.93 19.07a10 10 0 0 1 0-14.14M7.76 16.24a6 6 0 0 1 0-8.49M16.24 7.76a6 6 0 0 1 0 8.49M19.07 4.93a10 10 0 0 1 0 14.14"/>'),
+    message: ic('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>'),
+    search: ic('<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>'),
+    folder: ic('<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>'),
+    pause: ic('<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>'),
+  };
+
   /* ---------------- 常量定义（对标小魔推 APP + 帮卖语音） ---------------- */
   const PLATFORMS = ['抖音', '快手', '视频号', '淘宝直播', '拼多多', '京东', '小红书', '美团', 'B站'];
   const LANGUAGES = ['中文', '英语', '日语', '韩语', '泰语', '越南语', '马来语', '印尼语', '西班牙语', '俄语', '法语', '德语'];
@@ -271,7 +311,7 @@
       if (!voiceWatchDone[v.id]) {
         voiceWatchDone[v.id] = 1;
         if (v.trainedAt && (Date.now() - Date.parse(v.trainedAt)) < 120000) {
-          toast('🎉 音色「' + v.name + '」复刻完成，可以直接开播了');
+          toast('音色「' + v.name + '」复刻完成，可以直接开播了');
         }
       }
     });
@@ -701,9 +741,9 @@
           <button class="m-btn primary block" id="h5LoginBtn" style="margin-top:6px;padding:12px">立即进入 APP</button>
 
           <div class="demo-quick-box">
-            <span>⚡ 快捷入口（首次使用推荐点右上角「免费开通」，即送试用礼包）：</span>
+            <span>快捷入口（首次使用推荐点右上角「免费开通」，即送试用礼包）：</span>
             <div style="display:flex;gap:8px">
-              <button class="m-btn sm primary" style="flex:1" id="h5GoRegQuick">✨ 30秒免费注册体验</button>
+              <button class="m-btn sm primary" style="flex:1" id="h5GoRegQuick">30秒免费注册体验</button>
               <button class="m-btn sm" style="flex:1" data-quick="admin">平台超管端 (admin)</button>
             </div>
           </div>
@@ -919,8 +959,8 @@
             </div>
           </div>
           <div style="display:flex;gap:7px">
-            <button class="m-btn sm" id="heroRedeemBtn">💳 兑卡密</button>
-            <button class="m-btn sm primary" id="heroGoLiveBtn">🎙️ 去开播</button>
+            <button class="m-btn sm" id="heroRedeemBtn">${IC.ticket} 兑卡密</button>
+            <button class="m-btn sm primary" id="heroGoLiveBtn">${IC.mic} 去开播</button>
           </div>
         </div>
         <div class="metrics-row">
@@ -981,7 +1021,7 @@
       <!-- 开播任务列表快览 -->
       <div class="card">
         <div class="card-head">
-          <span class="card-title">🎙️ 我的开播任务</span>
+          <span class="card-title">${IC.mic} 我的开播任务</span>
           <button class="card-more" id="homeNewTaskLink">+ 新建任务</button>
         </div>
         ${tasks.length ? tasks.map((t) => {
@@ -1012,7 +1052,7 @@
       <!-- 直播位状态与一键激活 -->
       <div class="card">
         <div class="card-head">
-          <span class="card-title">📡 直播位管理</span>
+          <span class="card-title">${IC.radio} 直播位管理</span>
           <button class="card-more" id="homeSeatCardBtn">位卡激活</button>
         </div>
         ${seats.length ? seats.map((s) => `
@@ -1093,7 +1133,7 @@
     return `
       <div class="card" style="border-color:rgba(245,158,11,0.35);background:var(--grad-gold)">
         <div class="card-head">
-          <span class="card-title">🏢 平台超管 · 企业租户一键进入 (${list.length})</span>
+          <span class="card-title">${IC.building} 平台超管 · 企业租户一键进入 (${list.length})</span>
           <button class="card-more" id="btnNewTenantSheet" style="color:#fcd34d">+ 开通企业</button>
         </div>
         ${list.map((t) => `
@@ -1152,7 +1192,7 @@
           <div class="app-header-sub">WebSocket 云端大脑调度 · 低水位缓冲 · 段末等待对齐</div>
         </div>
         <button class="icon-btn" id="btnToggleSound" title="本地语音朗读开关">
-          ${STATE.soundEnabled ? '🔊' : '🔇'}
+          ${STATE.soundEnabled ? IC.volume : IC.volumeX}
         </button>
       </div>
 
@@ -1162,7 +1202,7 @@
             ? tasks.map((x) => `<option value="${esc(x.id)}" ${t && x.id === t.id ? 'selected' : ''}>${esc(x.name)}（${esc(x.platform)} · ${esc(x.status)}）</option>`).join('')
             : '<option value="">暂无开播任务</option>'}
         </select>
-        ${t ? `<button class="m-btn sm" id="btnEditTaskCfg">⚙️ 配置</button>` : ''}
+        ${t ? `<button class="m-btn sm" id="btnEditTaskCfg">${IC.gear} 配置</button>` : ''}
         <button class="m-btn sm primary" id="btnCreateTask">+ 新建</button>
       </div>
 
@@ -1258,7 +1298,7 @@
           </div>
         </div>
 
-        ${LIVE_WS.waitBanner ? `<div class="wait-align-banner">⏳ ${esc(LIVE_WS.waitBanner)}</div>` : ''}
+        ${LIVE_WS.waitBanner ? `<div class="wait-align-banner">${esc(LIVE_WS.waitBanner)}</div>` : ''}
 
         ${(() => {
           const prods = (STATE.db.products || []).filter((x) => x.status !== '下架');
@@ -1267,8 +1307,8 @@
           const actP = prods.find((x) => x.id === actId) || prods[0];
           return `
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;padding:7px 10px;border-radius:10px;background:rgba(99,102,241,0.12);border:1px solid rgba(99,102,241,0.28)">
-              <span style="font-size:12.5px;color:#e0e7ff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">🛍️ 讲解：<b>${esc(actP ? actP.name : '未关联')}</b></span>
-              <button class="m-btn sm" id="btnSwitchProd" type="button" style="flex-shrink:0">🔄 切下一品</button>
+              <span style="font-size:12.5px;color:#e0e7ff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${IC.bag} 讲解：<b>${esc(actP ? actP.name : '未关联')}</b></span>
+              <button class="m-btn sm" id="btnSwitchProd" type="button" style="flex-shrink:0">${IC.refresh} 切下一品</button>
             </div>
           `;
         })()}
@@ -1277,18 +1317,18 @@
         <div class="transport-grid">
           ${!isLive && !isPaused
             ? `<button class="m-btn live-btn" id="btnStartLive">▶ 立即开播</button>`
-            : `<button class="m-btn" style="border-color:rgba(244,63,94,0.5);color:#fda4af" id="btnStopLive">⏹ 关播结算</button>`}
+            : `<button class="m-btn" style="border-color:rgba(244,63,94,0.5);color:#fda4af" id="btnStopLive">关播结算</button>`}
           <button class="m-btn" id="btnPauseResume" ${!isLive && !isPaused ? 'disabled' : ''}>
-            ${isPaused ? '▶ 继续' : '⏸ 暂停'}
+            ${isPaused ? '▶ 继续' : '暂停'}
           </button>
-          <button class="m-btn" id="btnSkipNext" ${!isLive ? 'disabled' : ''}>⏭ 下一句</button>
-          <button class="m-btn" id="btnForceInsert" ${!isLive ? 'disabled' : ''}>📢 插话</button>
+          <button class="m-btn" id="btnSkipNext" ${!isLive ? 'disabled' : ''}>下一句</button>
+          <button class="m-btn" id="btnForceInsert" ${!isLive ? 'disabled' : ''}>${IC.megaphone} 插话</button>
         </div>
 
         <div style="margin-top:10px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.08)">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
             <span id="h5DuckBadge" style="font-size:12.5px;color:${LIVE_WS.duckDucked ? '#fda4af' : 'var(--ink-2)'}">
-              ${LIVE_WS.duckEnabled ? (LIVE_WS.duckDucked ? '🎙️ 检测到真人说话 · AI 已自动压低' : '🎙️ 真人避让监听中') : '🎙️ 真人插话自动压低 AI（未开启）'}
+              ${LIVE_WS.duckEnabled ? (LIVE_WS.duckDucked ? '检测到真人说话 · AI 已自动压低' : '真人避让监听中') : '真人插话自动压低 AI（未开启）'}
             </span>
             <span id="h5DuckDb" style="font-family:monospace;font-size:12px;color:var(--ink-3)">${LIVE_WS.duckEnabled ? '-- dB' : '未监听'}</span>
             <button class="m-btn sm" id="btnToggleDuck" type="button" style="flex-shrink:0">
@@ -1302,15 +1342,15 @@
 
         <div style="margin-top:8px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08)">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px">
-            <span style="font-size:12.5px;color:var(--ink-2)">🎵 氛围底乐(口播自动压低)</span>
+            <span style="font-size:12.5px;color:var(--ink-2)">${IC.music} 氛围底乐(口播自动压低)</span>
             <button class="m-btn sm ${LIVE_WS.bgmRunning ? 'primary' : ''}" id="btnH5Bgm" type="button">${LIVE_WS.bgmRunning ? '停止底乐' : '▶ 开启底乐'}</button>
           </div>
           <div style="display:flex;gap:5px;flex-wrap:wrap">
-            <button class="chip-btn" data-h5fx="ding">🔔 叮咚</button>
-            <button class="chip-btn" data-h5fx="countdown">⏱️ 倒计时</button>
-            <button class="chip-btn" data-h5fx="applause">👏 掌声</button>
-            <button class="chip-btn" data-h5fx="rush">🔥 抢购</button>
-            <button class="chip-btn" data-h5fx="bell">📢 敲黑板</button>
+            <button class="chip-btn" data-h5fx="ding">叮咚</button>
+            <button class="chip-btn" data-h5fx="countdown">倒计时</button>
+            <button class="chip-btn" data-h5fx="applause">掌声</button>
+            <button class="chip-btn" data-h5fx="rush">抢购</button>
+            <button class="chip-btn" data-h5fx="bell">敲黑板</button>
           </div>
         </div>
       </div>
@@ -1318,7 +1358,7 @@
       ${LIVE_WS.pendingReplies.length ? `
         <div class="card" style="border-color:rgba(245,158,11,0.45)">
           <div class="card-head">
-            <span class="card-title">⏸️ 待确认半自动回复 (${LIVE_WS.pendingReplies.length})</span>
+            <span class="card-title">${IC.pause} 待确认半自动回复 (${LIVE_WS.pendingReplies.length})</span>
             <span style="font-size:12px;color:var(--ink-3)">点一下才插播</span>
           </div>
           ${LIVE_WS.pendingReplies.map((pr) => `
@@ -1326,8 +1366,8 @@
               <div><b>${esc(pr.nickname || '观众')}</b>：${esc(pr.content || '')}</div>
               <div style="color:#93c5fd;margin:4px 0">${esc(pr.text || pr.reply || '')}</div>
               <div style="display:flex;gap:6px">
-                <button class="m-btn sm primary" data-h5-prapp="${esc(pr.id)}">✅ 播</button>
-                <button class="m-btn sm" data-h5-prskp="${esc(pr.id)}">⏭ 略</button>
+                <button class="m-btn sm primary" data-h5-prapp="${esc(pr.id)}">${IC.check} 播</button>
+                <button class="m-btn sm" data-h5-prskp="${esc(pr.id)}">略</button>
               </div>
             </div>
           `).join('')}
@@ -1337,16 +1377,16 @@
       <!-- 实时弹幕互动与播报流水面板 -->
       <div class="card">
         <div class="card-head">
-          <span class="card-title">💬 实时弹幕互动 & 播报流</span>
-          <button class="card-more" id="btnBarrageConnect" type="button">📡 直播间直连(13平台)</button>
+          <span class="card-title">${IC.message} 实时弹幕互动 & 播报流</span>
+          <button class="card-more" id="btnBarrageConnect" type="button">${IC.radio} 直播间直连(13平台)</button>
         </div>
 
         <div class="quick-chips">
-          <button class="chip-btn" data-qsim="welcome">👋 欢迎进场</button>
-          <button class="chip-btn" data-qsim="follow">➕ 感谢关注</button>
-          <button class="chip-btn" data-qsim="thumb">👍 点赞感谢</button>
-          <button class="chip-btn" data-qsim="price">💰 问价格触发关键词</button>
-          <button class="chip-btn" data-qsim="slow">⏳ 慢回复(段末对齐)</button>
+          <button class="chip-btn" data-qsim="welcome">欢迎进场</button>
+          <button class="chip-btn" data-qsim="follow">感谢关注</button>
+          <button class="chip-btn" data-qsim="thumb">点赞感谢</button>
+          <button class="chip-btn" data-qsim="price">问价格触发关键词</button>
+          <button class="chip-btn" data-qsim="slow">慢回复(段末对齐)</button>
         </div>
 
         <div class="feed-list" id="liveFeedList">
@@ -1369,7 +1409,7 @@
       <!-- 本场话术分段结构快览 -->
       <div class="card">
         <div class="card-head">
-          <span class="card-title">📑 话术段落时间轴 (${(t.stream || []).length} 段)</span>
+          <span class="card-title">${IC.list} 话术段落时间轴 (${(t.stream || []).length} 段)</span>
           <button class="card-more" id="btnQuickModePick">切换播报模式</button>
         </div>
         ${(t.stream || []).map((seg, idx) => `
@@ -1500,8 +1540,8 @@
             if (bd) {
               bd.style.color = st.ducked ? '#fda4af' : 'var(--ink-2)';
               bd.textContent = st.enabled
-                ? (st.ducked ? '🎙️ 检测到真人说话 · AI 已自动压低' : '🎙️ 真人避让监听中')
-                : '🎙️ 真人插话自动压低 AI（未开启）';
+                ? (st.ducked ? '检测到真人说话 · AI 已自动压低' : '真人避让监听中')
+                : '真人插话自动压低 AI（未开启）';
             }
             if (bt) bt.textContent = st.enabled ? '关闭避让' : '开启避让';
             if (!st.enabled) {
@@ -1681,7 +1721,7 @@
 
   function openForceInsertSheet(task) {
     openSheet(
-      '📢 紧急手动插播',
+      '紧急手动插播',
       `
         <div class="form-field">
           <label>插播口播内容（下一句立即优先播报，不断音）</label>
@@ -1712,7 +1752,7 @@
 
   function openBarrageConnectSheet(task) {
     openSheet(
-      '📡 多平台弹幕直连采集',
+      '多平台弹幕直连采集',
       `
         <div style="font-size:12px;color:var(--ink-2);line-height:1.6;margin-bottom:10px">
           粘贴抖音 / B站 / 快手 / 视频号 / 淘宝 / 拼多多 / 京东 / 小红书分享口令或直播间链接。B站支持原生 WSS 直连，其它平台自动生成伴侣采集入口。
@@ -1740,7 +1780,7 @@
           if (st && st.active) {
             box.style.display = 'block';
             box.innerHTML = `当前通道：<b>${esc(st.active.platformName)}</b> · 状态 <b>${esc(st.active.status)}</b>${st.active.status === 'reconnecting' ? ` (第 ${st.active.reconnectCount || 1} 次重连)` : ''} · 已采 <b>${st.active.stats ? st.active.stats.total : 0}</b> 条`
-              + (st.extensionZipUrl ? `<br><a href="${esc(st.extensionZipUrl)}" target="_blank" style="color:var(--brand-2)">📦 下载 Chrome/Edge 扩展包(免CSP)</a>` : '')
+              + (st.extensionZipUrl ? `<br><a href="${esc(st.extensionZipUrl)}" target="_blank" style="color:var(--brand-2)">下载 Chrome/Edge 扩展包(免CSP)</a>` : '')
               + (st.companionUrl ? ` · <a href="${esc(st.companionUrl)}" target="_blank" style="color:var(--brand-2)">油猴伴侣脚本 v2.0</a>` : '');
           }
         } catch (e) {}
@@ -1759,7 +1799,7 @@
             box.style.display = 'block';
             box.innerHTML = `已启动：<b>${esc(r.platformName)}</b>（<code>${esc(r.mode)}</code> · 状态 <b>${esc(r.status)}</b>）`
               + (r.lastError ? `<br><span style="color:#fca5a5">${esc(r.lastError)}</span>` : '')
-              + (r.extensionZipUrl ? `<br><a href="${esc(r.extensionZipUrl)}" target="_blank" style="color:var(--brand-2)">📦 下载 Chrome/Edge 扩展包(推荐/防CSP)</a>` : '')
+              + (r.extensionZipUrl ? `<br><a href="${esc(r.extensionZipUrl)}" target="_blank" style="color:var(--brand-2)">下载 Chrome/Edge 扩展包(推荐/防CSP)</a>` : '')
               + (r.companionUrl ? `<br><a href="${esc(r.companionUrl)}" target="_blank" style="color:var(--brand-2)">安装浏览器弹幕伴侣脚本 (v2.0 智能选区)</a>` : '');
             addFeed('弹幕直连', `${r.platformName} (${r.mode}) -> ${r.status}`, 'reply');
             toast('已配置直连采集通道');
@@ -1792,7 +1832,7 @@
     let pickedMode = String(curMode);
 
     openSheet(
-      isEdit ? '⚙️ 播控配置 · ' + task.name : '🎙️ 新建 AI 开播任务',
+      isEdit ? '播控配置 · ' + task.name : '新建 AI 开播任务',
       `
         <div class="form-row2">
           <div class="form-field">
@@ -1903,7 +1943,7 @@
 
         <div style="margin-bottom:12px;display:flex;justify-content:space-between;align-items:center">
           <span style="font-size:12.5px;color:var(--ink-3)">夜间免打扰默认 23:00–08:00</span>
-          <button class="m-btn sm" id="btnPreviewTell" type="button">🕒 预览报时口播</button>
+          <button class="m-btn sm" id="btnPreviewTell" type="button">${IC.clock} 预览报时口播</button>
         </div>
 
         ${scripts.length ? `
@@ -2066,10 +2106,10 @@
     const list = STATE.db.scripts || [];
     box.innerHTML = `
       <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:12px">
-        <button class="m-btn primary sm" id="btnGenPro" style="padding:10px">✨ AI 多版本写稿</button>
-        <button class="m-btn sm" id="btnRewrite" style="padding:10px">🪄 口播文案改写</button>
-        <button class="m-btn sm" id="btnAuditText" style="padding:10px">🛡️ 违禁词合规自检</button>
-        <button class="m-btn sm" id="btnPrivateTpl" style="padding:10px">📦 载入私域8段样板</button>
+        <button class="m-btn primary sm" id="btnGenPro" style="padding:10px">${IC.sparkles} AI 多版本写稿</button>
+        <button class="m-btn sm" id="btnRewrite" style="padding:10px">${IC.pencil} 口播文案改写</button>
+        <button class="m-btn sm" id="btnAuditText" style="padding:10px">${IC.shield} 违禁词合规自检</button>
+        <button class="m-btn sm" id="btnPrivateTpl" style="padding:10px">${IC.package} 载入私域8段样板</button>
       </div>
 
       ${list.length ? list.map((s) => {
@@ -2140,7 +2180,7 @@
 
   function openAiScriptSheet() {
     openSheet(
-      '✨ AI 结构化多版本话术生成',
+      'AI 结构化多版本话术生成',
       `
         <div class="form-row2">
           <div class="form-field">
@@ -2231,7 +2271,7 @@
               count: Number($('#spCount').value) || 3,
             });
             closeSheet();
-            toast((r.source === 'ai' ? '✨ 大模型' : '📚 行业引擎') + '已生成 ' + (r.versions ? r.versions.length : 3) + ' 套分段口播稿');
+            toast((r.source === 'ai' ? '大模型' : '行业引擎') + '已生成 ' + (r.versions ? r.versions.length : 3) + ' 套分段口播稿');
             await reloadDB();
             switchTab('studio', 'scripts');
           } catch (e) { toast(e.message); }
@@ -2242,7 +2282,7 @@
 
   function openRewriteSheet() {
     openSheet(
-      '🪄 AI 口播化改写（消耗 3 算力）',
+      'AI 口播化改写（消耗 3 算力）',
       `
         <div class="form-field">
           <label>产品 / 主题</label>
@@ -2274,15 +2314,15 @@
   function openAuditScriptSheet(initialText, scriptItem) {
     const sample = initialText || '家人们今天这款绝对全网最低价，百分百包治百病，稳赚不赔躺赚副业，加我微信私聊领资料！';
     openSheet(
-      scriptItem ? ('📄 话术详情 · ' + (scriptItem.product || scriptItem.scene)) : '🛡️ 直播违禁词与防重工作台',
+      scriptItem ? ('话术详情 · ' + (scriptItem.product || scriptItem.scene)) : '直播违禁词与防重工作台',
       `
         <div class="form-field">
           <label>口播文案编辑与合规洗白（可用 ||| 拼接多变体防重）</label>
           <textarea class="form-textarea" id="auText" style="min-height:135px">${esc(sample)}</textarea>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
-          <button class="m-btn sm primary" id="auFix" type="button">✨ 一键自动洗白违禁词</button>
-          <button class="m-btn sm" id="auGenVar" type="button">🔄 生成防重变体池(||)</button>
+          <button class="m-btn sm primary" id="auFix" type="button">${IC.sparkles} 一键自动洗白违禁词</button>
+          <button class="m-btn sm" id="auGenVar" type="button">${IC.refresh} 生成防重变体池(||)</button>
         </div>
         <div id="auResult"></div>
       `,
@@ -2329,7 +2369,7 @@
 
     box.innerHTML = `
       <div class="hint-card ${realCap ? 'ok' : 'warn'}">
-        <div class="hint-card-title">${realCap ? '✅ 真实复刻已就绪' : '⚠️ 当前为演示模式'}</div>
+        <div class="hint-card-title">${realCap ? IC.check + ' 真实复刻已就绪' : IC.alert + ' 当前为演示模式'}</div>
         <div class="hint-card-body">${esc(cap.hint || '录制 5–30 秒样本即可生成专属音色。')}</div>
         <div class="hint-card-foot">
           <span>服务商：<b>${esc(cap.provider || '未配置')}</b></span>
@@ -2337,7 +2377,7 @@
         </div>
       </div>
 
-      <button class="m-btn primary block" id="btnNewVoice" style="margin-bottom:12px">🎙️ 录制样本 · 克隆真人音色</button>
+      <button class="m-btn primary block" id="btnNewVoice" style="margin-bottom:12px">${IC.mic} 录制样本 · 克隆真人音色</button>
 
       ${list.length ? list.map((v) => {
         const isReal = v.mode === 'real' && v.providerVoiceId;
@@ -2370,7 +2410,7 @@
             <span>${esc(v.status === '训练中' && v.lastPolledAt
               ? ('后台自动查询中 · 上次 ' + timeAgo(v.lastPolledAt))
               : (v.statusMessage || ('样本时长：' + (v.duration || '10秒'))))}</span>
-            <button class="m-btn sm" data-reclone="${esc(v.id)}">🔄 复查</button>
+            <button class="m-btn sm" data-reclone="${esc(v.id)}">复查</button>
             <button class="m-btn sm danger" data-del-voice="${esc(v.id)}">删除</button>
           </div>
         </div>`;
@@ -2415,7 +2455,7 @@
           const r = await api('/api/action/queryVoice', 'POST', { id: b.dataset.reclone });
           toast('当前状态：' + (r.item && r.item.status || '未知'));
           await reloadDB();
-        } catch (e) { toast(e.message); b.disabled = false; b.textContent = '🔄 复查'; }
+        } catch (e) { toast(e.message); b.disabled = false; b.textContent = '复查'; }
       };
     });
 
@@ -2457,7 +2497,7 @@
     const cap = STATE.voiceCap || {};
     const rule = cap.sample || {};
     openSheet(
-      '🎙️ 克隆新音色',
+      '克隆新音色',
       `
         <div class="hint-card ${cap.real ? 'ok' : 'warn'}">
           <div class="hint-card-title">${cap.real ? '真实复刻模式' : '演示模式（仅本地建档）'}</div>
@@ -2493,7 +2533,7 @@
           <label>声音样本（5–30 秒）</label>
           <div class="rec-bar">
             <button class="m-btn" id="vcRec">● 开始录音</button>
-            <button class="m-btn sm" id="vcUpload">📁 上传音频</button>
+            <button class="m-btn sm" id="vcUpload">${IC.upload} 上传音频</button>
             <span id="vcRecState" class="rec-state">未录制</span>
           </div>
           <input type="file" id="vcFile" accept="audio/*" style="display:none">
@@ -2623,7 +2663,7 @@
             <input class="form-input" id="fragSec" type="number" min="4" max="45" value="12">
           </div>
           <div class="form-field" style="display:flex;align-items:flex-end">
-            <button class="m-btn primary block" id="btnFragPick" type="button">📁 选择音频并智能切片</button>
+            <button class="m-btn primary block" id="btnFragPick" type="button">${IC.folder} 选择音频并智能切片</button>
             <input type="file" id="fragFile" accept="audio/*" style="display:none">
           </div>
         </div>
@@ -2651,7 +2691,7 @@
           <div class="list-card-foot" style="margin-top:8px">
             <span style="font-size:12px">${fmtTime(pl.createdAt)}</span>
             <div style="display:flex;gap:6px">
-              <button class="m-btn sm" data-frag-remix="${esc(pl.id)}">✨ 一键二创</button>
+              <button class="m-btn sm" data-frag-remix="${esc(pl.id)}">一键二创</button>
               <button class="m-btn sm danger" data-frag-del="${esc(pl.id)}">删除</button>
             </div>
           </div>
@@ -2684,7 +2724,7 @@
         toast('切片失败：' + (err.message || err));
         if (prog) prog.textContent = '';
       } finally {
-        btn.disabled = false; btn.textContent = '📁 选择音频并智能切片';
+        btn.disabled = false; btn.textContent = '选择音频并智能切片';
       }
     };
 
@@ -2697,7 +2737,7 @@
           await reloadDB();
         } catch (err) {
           toast(err.message || err);
-          b.disabled = false; b.textContent = '✨ 一键二创';
+          b.disabled = false; b.textContent = '一键二创';
         }
       };
     });
@@ -2724,13 +2764,13 @@
       </div>
       <div style="display:flex;gap:8px;margin-bottom:12px">
         <button class="m-btn primary" id="btnNewProd" style="flex:1">+ 新增商品素材</button>
-        <button class="m-btn" id="btnParseProdH5" style="flex:1">🔗 链接/口令抓卖点</button>
+        <button class="m-btn" id="btnParseProdH5" style="flex:1">${IC.link} 链接/口令抓卖点</button>
       </div>
       ${list.length ? list.map((pr) => `
         <div class="list-card">
           <div class="list-card-top">
             <div style="display:flex;gap:10px;align-items:center">
-              <span class="voice-avatar" style="width:36px;height:36px;font-size:15px">🛍️</span>
+              <span class="voice-avatar" style="width:36px;height:36px;font-size:15px">${IC.bag}</span>
               <div>
                 <div class="list-card-title">${esc(pr.name)}</div>
                 <div style="font-size:12.5px;color:var(--ink-3);margin-top:2px">
@@ -2746,8 +2786,8 @@
           </div>
           ${(pr.sellingPoints || []).length ? `<ul class="sp-list">${pr.sellingPoints.slice(0, 3).map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
           <div class="list-card-foot">
-            <button class="m-btn sm" data-prod-edit="${esc(pr.id)}">✏️ 编辑</button>
-            <button class="m-btn sm primary" data-prod-script="${esc(pr.id)}">✨ 生成话术</button>
+            <button class="m-btn sm" data-prod-edit="${esc(pr.id)}">${IC.pencil} 编辑</button>
+            <button class="m-btn sm primary" data-prod-script="${esc(pr.id)}">${IC.sparkles} 生成话术</button>
           </div>
         </div>
       `).join('') : '<div class="empty-state">还没有商品素材。加一条商品，AI 就能按它的卖点和参数写话术、答弹幕。</div>'}
@@ -2757,9 +2797,9 @@
     const parseBtnH5 = $('#btnParseProdH5');
     if (parseBtnH5) parseBtnH5.onclick = () => {
       openSheet(
-        '🔗 粘贴电商口令 / 链接抓取卖点',
+        '粘贴电商口令 / 链接抓取卖点',
         `<div class="form-field"><label>商品口令或团购链接文本</label><textarea class="form-textarea" id="h5ParseRaw" style="min-height:110px" placeholder="粘贴抖音口令、美团/淘宝链接文本，自动提取品名、价格与卖点"></textarea></div>`,
-        `<button class="m-btn block" id="h5ParseCancel">取消</button><button class="m-btn primary block" id="h5ParseGo">✨ 提取并预览</button>`,
+        `<button class="m-btn block" id="h5ParseCancel">取消</button><button class="m-btn primary block" id="h5ParseGo">提取并预览</button>`,
         () => {
           $('#h5ParseCancel').onclick = closeSheet;
           $('#h5ParseGo').onclick = async () => {
@@ -2790,7 +2830,7 @@
             scene: '带货直播', platform: '抖音', productId: pr.id, count: 2,
           });
           openSheet(
-            '✨ 按商品素材生成的话术',
+            '按商品素材生成的话术',
             `<div class="hint-card ok">
                <div class="hint-card-title">${esc(pr.name)}</div>
                <div class="hint-card-body">已按该商品的卖点、价格与参数生成 ${esc((r.versions || []).length)} 个版本，可直接用于开播任务。</div>
@@ -2830,7 +2870,7 @@
             }
           );
         } catch (e) { toast(e.message); }
-        finally { b.disabled = false; b.textContent = '✨ 生成话术'; }
+        finally { b.disabled = false; b.textContent = '生成话术'; }
       };
     });
   }
@@ -2839,7 +2879,7 @@
     const p = pr || { sellingPoints: [] };
     const isEdit = !!(pr && pr.id);
     openSheet(
-      isEdit ? '✏️ 编辑商品素材' : '🛍️ 新增商品素材',
+      isEdit ? '编辑商品素材' : '新增商品素材',
       `
         <div class="form-field">
           <label>商品名称 *</label>
@@ -2926,8 +2966,8 @@
     box.innerHTML = `
       <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:7px;margin-bottom:12px">
         <button class="m-btn primary sm" id="btnAddKw">+ 新增规则</button>
-        <button class="m-btn sm" id="btnTestKw">🧪 试匹配</button>
-        <button class="m-btn sm" id="btnAuditKw">🩺 规则体检</button>
+        <button class="m-btn sm" id="btnTestKw">${IC.search} 试匹配</button>
+        <button class="m-btn sm" id="btnAuditKw">${IC.check} 规则体检</button>
       </div>
       ${list.length ? list.map((r) => {
         const on = r.enabled === '启用';
@@ -2965,7 +3005,7 @@
 
     $('#btnAddKw').onclick = () => {
       openSheet(
-        '⚡ 新增弹幕关键词规则',
+        '新增弹幕关键词规则',
         `
           <div class="form-row2">
             <div class="form-field">
@@ -3025,7 +3065,7 @@
 
     $('#btnTestKw').onclick = () => {
       openSheet(
-        '🧪 弹幕规则试匹配（不消耗冷却）',
+        '弹幕规则试匹配（不消耗冷却）',
         `
           <div class="form-field">
             <label>输入模拟观众弹幕</label>
@@ -3049,7 +3089,7 @@
     $('#btnAuditKw').onclick = async () => {
       try {
         const r = await api('/api/action/auditKeywordRules', 'POST', {});
-        openSheet('🩺 关键词规则冲突体检', `<div class="mono-pre">${esc(r.content || '全部规则正常')}</div>`, `<button class="m-btn primary block" id="akClose">知道了</button>`, () => {
+        openSheet('关键词规则冲突体检', `<div class="mono-pre">${esc(r.content || '全部规则正常')}</div>`, `<button class="m-btn primary block" id="akClose">知道了</button>`, () => {
           $('#akClose').onclick = closeSheet;
         });
       } catch (e) { toast(e.message); }
@@ -3061,7 +3101,7 @@
     const list = STATE.db.greetings || [];
     box.innerHTML = `
       <div class="card" style="background:var(--grad-card)">
-        <div class="card-title" style="margin-bottom:6px">✨ 云播控内置五类实时互动语</div>
+        <div class="card-title" style="margin-bottom:6px">${IC.message} 云播控内置五类实时互动语</div>
         <div style="font-size:12px;color:var(--ink-2);line-height:1.6">
           系统已内置 <b>进场欢迎 / 关注感谢 / 点赞感谢 / 评论回复 / 整点报时</b> 滑动窗口节流器，自动将 <code>[昵称]</code> <code>[时间]</code> <code>[在线]</code> 替换为直播间实时观众数据，防止高频刷屏打断主讲。
         </div>
@@ -3100,7 +3140,7 @@
 
     $('#btnAddGreet').onclick = () => {
       openSheet(
-        '👋 新增问候语模板',
+        '新增问候语模板',
         `
           <div class="form-field">
             <label>模板名称</label>
@@ -3193,7 +3233,7 @@
       <!-- 卡密兑换与持卡夹 -->
       <div class="card">
         <div class="card-head">
-          <span class="card-title">💳 卡密兑换中心</span>
+          <span class="card-title">${IC.card} 卡密兑换中心</span>
           ${isAdmin ? `<button class="card-more" id="btnGenCards">+ 批量生卡</button>` : ''}
         </div>
         <div style="display:flex;gap:8px;margin-bottom:10px">
@@ -3218,7 +3258,7 @@
       <!-- 直播场次结算与财务对账 -->
       <div class="card">
         <div class="card-head">
-          <span class="card-title">📊 场次结算与账单流水</span>
+          <span class="card-title">${IC.chart} 场次结算与账单流水</span>
           <button class="card-more" id="btnFullStatement">完整对账单</button>
         </div>
         ${sessions.length ? sessions.slice(0, 5).map((s) => {
@@ -3231,8 +3271,8 @@
               </div>
               <div style="font-size:12px;color:var(--ink-3)">计费 ${s.minutes} 分 · 口播 ${sm.totalPlays != null ? sm.totalPlays : '-'} · 弹幕 ${sm.chatsCount != null ? sm.chatsCount : '-'} · 结算于 ${fmtTime(s.endedAt)}</div>
               <div style="display:flex;gap:6px;margin-top:6px">
-                <button class="m-btn sm" data-h5-srev="${esc(s.id)}">📊 复盘</button>
-                <button class="m-btn sm primary" data-h5-srep="${esc(s.id)}">🔁 一键复播</button>
+                <button class="m-btn sm" data-h5-srev="${esc(s.id)}">${IC.chart} 复盘</button>
+                <button class="m-btn sm primary" data-h5-srep="${esc(s.id)}">${IC.repeat} 一键复播</button>
               </div>
             </div>
           `;
@@ -3252,18 +3292,18 @@
 
       <!-- 系统与账号操作 -->
       <div class="card">
-        <div class="card-title" style="margin-bottom:10px">⚙️ 套餐充值 · 客户端 · 运维工具</div>
+        <div class="card-title" style="margin-bottom:10px">${IC.gear} 套餐充值 · 客户端 · 运维工具</div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-          <button class="m-btn sm primary" id="mineRechargeBtn">💎 在线购买套餐</button>
-          <button class="m-btn sm" id="minePreflightBtn">📋 今日自检 & 模板</button>
-          <button class="m-btn sm" id="mineClientsBtn">📥 客户端与声卡接声</button>
-          <button class="m-btn sm" id="mineCapsBtn">📱 13平台能力表</button>
-          <button class="m-btn sm" id="minePwdBtn">🔒 修改登录密码</button>
-          ${(window.ZX_SHELL && window.ZX_SHELL.ENV && window.ZX_SHELL.ENV.inShell) ? `<button class="m-btn sm" id="mineFloatBtn">🎈 悬浮控场球</button>` : ''}
-          ${isAdmin ? `<button class="m-btn sm" id="mineResetDemoBtn">🔄 恢复演示数据</button>` : ''}
+          <button class="m-btn sm primary" id="mineRechargeBtn">${IC.zap} 在线购买套餐</button>
+          <button class="m-btn sm" id="minePreflightBtn">${IC.list} 今日自检 & 模板</button>
+          <button class="m-btn sm" id="mineClientsBtn">${IC.download} 客户端与声卡接声</button>
+          <button class="m-btn sm" id="mineCapsBtn">${IC.phone} 13平台能力表</button>
+          <button class="m-btn sm" id="minePwdBtn">${IC.lock} 修改登录密码</button>
+          ${(window.ZX_SHELL && window.ZX_SHELL.ENV && window.ZX_SHELL.ENV.inShell) ? `<button class="m-btn sm" id="mineFloatBtn">悬浮控场球</button>` : ''}
+          ${isAdmin ? `<button class="m-btn sm" id="mineResetDemoBtn">${IC.refresh} 恢复演示数据</button>` : ''}
         </div>
         <div style="display:flex;gap:8px;margin-top:10px">
-          <a class="m-btn sm block" href="/" style="text-decoration:none">🖥️ 切回 PC 管理后台</a>
+          <a class="m-btn sm block" href="/" style="text-decoration:none">${IC.monitor} 切回 PC 管理后台</a>
           <button class="m-btn sm block" id="mineLogoutBtn" style="color:#fda4af;border-color:rgba(244,63,94,0.35)">退出登录</button>
         </div>
       </div>
@@ -3281,7 +3321,7 @@
       if (!code) { toast('请输入或点选一张卡密'); return; }
       try {
         const r = await api('/api/action/redeemCard', 'POST', { code });
-        toast('🎉 ' + (r.content || '兑换成功').replace(/\n/g, ' '));
+        toast('' + (r.content || '兑换成功').replace(/\n/g, ' '));
         await reloadDB();
       } catch (e) { toast(e.message); }
     };
@@ -3313,7 +3353,7 @@
           const rev = d.review || {};
           const m = rev.metrics || {};
           openSheet(
-            '📊 场次复盘 · ' + (rev.taskName || ''),
+            '场次复盘 · ' + (rev.taskName || ''),
             `
               <div class="metrics-row" style="grid-template-columns:repeat(4,1fr);margin-bottom:12px">
                 <div class="metric-box" style="padding:8px"><span>时长</span><b>${m.durationMinutes || 0}分</b></div>
@@ -3330,7 +3370,7 @@
                 ${(rev.topUnmatched || []).length ? (rev.topUnmatched || []).map((x) => `<div style="font-size:12px;padding:3px 0">${esc(x.text)}（${x.hits}次）</div>`).join('') : '<div style="font-size:12px;color:var(--ink-3)">弹幕全部命中规则</div>'}
               </div>
             `,
-            `<button class="m-btn block" id="revClose">关闭</button><button class="m-btn primary block" id="revReplay">🔁 一键复播开播</button>`,
+            `<button class="m-btn block" id="revClose">关闭</button><button class="m-btn primary block" id="revReplay">${IC.repeat} 一键复播开播</button>`,
             () => {
               $('#revClose').onclick = closeSheet;
               $('#revReplay').onclick = async () => {
@@ -3381,7 +3421,7 @@
     const unused = (STATE.db.cardKeys || []).filter((c) => c.status === '未使用');
     const seats = STATE.db.liveSeats || [];
     openSheet(
-      '💳 卡密兑换时长 / 合成字数',
+      '卡密兑换时长 / 合成字数',
       `
         <div class="form-field">
           <label>卡密编号</label>
@@ -3427,7 +3467,7 @@
 
   function openGenerateCardsSheet() {
     openSheet(
-      '🎫 批量生成卡密（管理员/分销发卡）',
+      '批量生成卡密（管理员/分销发卡）',
       `
         <div class="form-row2">
           <div class="form-field">
@@ -3473,7 +3513,7 @@
   function openSeatCardsSheet() {
     const cards = STATE.db.seatCards || [];
     openSheet(
-      '📡 直播位卡管理与核销',
+      '直播位卡管理与核销',
       `
         ${cards.length ? cards.map((c) => `
           <div class="list-card">
@@ -3518,7 +3558,7 @@
       const st = await api('/api/billing/statement');
       const sum = st.summary || {};
       openSheet(
-        '📊 多维度财务对账单',
+        '多维度财务对账单',
         `
           <div class="metrics-row" style="margin-top:0;margin-bottom:12px">
             <div class="metric-box"><span>已结算场次</span><b>${sum.sessionCount || 0}</b></div>
@@ -3533,7 +3573,7 @@
             </div>
           `).join('') : '<div class="empty-state" style="padding:12px">暂无已关播结算场次，开播后再关播即自动生成账单</div>'}
           <div style="margin-top:12px">
-            <a class="m-btn sm block" href="/api/billing/export.csv" target="_blank" style="text-decoration:none">📥 导出对账单 CSV（财务留档）</a>
+            <a class="m-btn sm block" href="/api/billing/export.csv" target="_blank" style="text-decoration:none">导出对账单 CSV（财务留档）</a>
           </div>
         `,
         `<button class="m-btn primary block" id="stClose">完成</button>`,
@@ -3547,7 +3587,7 @@
       const r = await api('/api/platform-caps');
       const list = r.platforms || [];
       openSheet(
-        '📱 13 大直播平台官方能力表',
+        '13 大直播平台官方能力表',
         `
           <div style="font-size:12px;color:var(--ink-3);margin-bottom:10px">系统在保存配置时自动按各平台真实边界收敛开关，防止误开不支持的能力：</div>
           ${list.map((p) => {
@@ -3580,7 +3620,7 @@
       const pf = await api('/api/action/getPreflight', 'POST', {});
       const tpls = STATE.db.sessionTemplates || [];
       openSheet(
-        '📋 今日开播前自检 & 场次模板',
+        '今日开播前自检 & 场次模板',
         `
           <div style="font-size:12px;color:var(--ink-2);margin-bottom:8px">开播前自检（${esc(pf.day)} · <b id="h5PfCount">${pf.doneCount || 0}/${pf.totalCount || 8}</b>）</div>
           ${(pf.items || []).map((it) => `
@@ -3589,12 +3629,12 @@
               <span>${esc(it.title)}</span>
             </label>
           `).join('')}
-          <div style="font-size:12px;color:var(--ink-2);margin:14px 0 6px">🗂️ 场次模板（一键新建并开播）</div>
+          <div style="font-size:12px;color:var(--ink-2);margin:14px 0 6px">场次模板（一键新建并开播）</div>
           ${tpls.length ? tpls.map((tp) => `
             <div class="list-card" style="padding:10px;margin-bottom:8px">
               <div class="list-card-top">
                 <div><b>${esc(tp.name)}</b><div style="font-size:12px;color:var(--ink-3)">${esc(tp.platform || '抖音')}</div></div>
-                <button class="m-btn sm primary" data-h5-tpl="${esc(tp.id)}">🚀 一键套用</button>
+                <button class="m-btn sm primary" data-h5-tpl="${esc(tp.id)}">一键套用</button>
               </div>
             </div>
           `).join('') : '<div class="empty-state" style="padding:12px">暂无场次模板（在 PC 云播控台点「存为场次模板」后同步到这里）</div>'}
@@ -3652,7 +3692,7 @@
       const pay = d.pay || {};
       const orders = d.orders || [];
       openSheet(
-        '💎 在线购买套餐 · ' + esc((d.brand && d.brand.name) || '智讯云播'),
+        '在线购买套餐 · ' + esc((d.brand && d.brand.name) || '智讯云播'),
         `
           <div style="font-size:12.5px;color:var(--ink-3);margin-bottom:8px">
             支付方式：<b>${esc(pay.configured ? pay.provider : '演示沙箱')}</b>
@@ -3694,7 +3734,7 @@
                 if (res.pay && res.pay.mockAllowed) {
                   await api('/api/pay/mock/confirm', 'POST', { orderNo: ord.orderNo });
                   closeSheet();
-                  toast('🎉 购买成功，时长与合成字数已入账');
+                  toast('购买成功，时长与合成字数已入账');
                   await reloadDB();
                   return;
                 }
@@ -3708,7 +3748,7 @@
               try {
                 await api('/api/pay/mock/confirm', 'POST', { orderNo: b.dataset.h5Mock });
                 closeSheet();
-                toast('🎉 核销成功');
+                toast('核销成功');
                 await reloadDB();
               } catch (e) { toast(e.message); }
             };
@@ -3723,7 +3763,7 @@
       const code = (STATE.brand && STATE.brand.code) || '';
       const d = await api('/api/client/downloads' + (code ? ('?brand=' + encodeURIComponent(code)) : ''));
       openSheet(
-        '📥 客户端打包与虚拟声卡接声',
+        '客户端打包与虚拟声卡接声',
         `
           <div style="font-size:12.5px;color:var(--ink-2);margin-bottom:8px">
             云控地址：<code>${esc(d.h5Url)}</code>
@@ -3760,7 +3800,7 @@
 
   function openChangePwdSheet() {
     openSheet(
-      '🔒 修改当前账号密码',
+      '修改当前账号密码',
       `
         <div class="form-field"><label>当前密码</label><input class="form-input" id="cpOld" type="password"></div>
         <div class="form-field"><label>新安全密码（≥12位，含大小写+数字+符号）</label><input class="form-input" id="cpNew" type="password" placeholder="如：XmLive@2026#88"></div>
@@ -3789,7 +3829,7 @@
   function openNoticesSheet() {
     const list = STATE.db.notices || [];
     openSheet(
-      '🔔 系统消息通知',
+      '系统消息通知',
       list.length ? list.map((n) => `
         <div class="list-card">
           <div class="list-card-top">
@@ -3814,7 +3854,7 @@
 
   function openCreateTenantSheet() {
     openSheet(
-      '🏢 平台超管 · 开通新企业租户',
+      '平台超管 · 开通新企业租户',
       `
         <div class="form-field"><label>企业名称 *</label><input class="form-input" id="ntName" placeholder="如：杭州智播文化传媒"></div>
         <div class="form-row2">
