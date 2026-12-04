@@ -205,7 +205,7 @@ function seed() {
       { id: uid(), name: '直播位-02', phone: '13800000000', status: '未激活', expiry: '', hours: 0, remark: '' }
     ],
     voiceClones: [
-      { id: uid(), name: '主播-晓雅', role: '主播', gender: '女声', language: '中文', dialect: '普通话', duration: '8秒', engine: '系统内置', scope: '私密', mode: 'builtin', provider: '', providerVoiceId: '', status: '训练完成', createdAt: now() }
+      { id: uid(), name: '主播-晓雅', role: '主播', gender: '女声', language: '中文', dialect: '普通话', duration: '8秒', engine: '系统内置', scope: '私密', mode: 'builtin', provider: '', providerVoiceId: '', providerVoices: { aliyun: 'longxiaochun', openai: 'nova' }, status: '训练完成', createdAt: now() }
     ],
     audioFragments: [],
     orders: [],
@@ -623,10 +623,12 @@ async function synthesizeFor(text, opts) {
   // 所有送 TTS 的路径（整稿合成 / 分段 / 试听 / 播控实时合成）统一走这一漏斗，
   // 在此用与播控改文同一清洗函数去掉 Markdown 符号，保证合成文本无星号残留。
   const cleanText = liveAi.cleanSpokenText(text);
-  if (!cleanText) return null;
+  if (!cleanText) return { ok: false, reason: '空文本' };
   const tid = o.tenantId || PLATFORM_TENANT;
   let settings = {};
   let voice = o.voice;
+  let unmappedPreset = false;
+  let cloneNotReady = false;
   try {
     withTenant(tid, () => {
       settings = resolveTenantTtsSettings(DB.settings || {});
@@ -639,16 +641,20 @@ async function synthesizeFor(text, opts) {
         const vc = (DB.voiceClones || []).find((x) => x.id === voice || x.providerVoiceId === voice);
         if (vc && vc.providerVoiceId) voice = vc.providerVoiceId;
         else if (vc && vc.providerVoices) {
-          // 系统预置音色：按当前 TTS 服务商取映射的厂商音色 ID；无映射保持本地 id，
-          // 合成会失败并走既有降级（试听处会明确提示「待通道映射」），不拿别的音色冒充。
+          // 系统预置音色：按当前 TTS 服务商取映射的厂商音色 ID；无映射不发本地 id
+          //（厂商必然 400 拒绝、静默无声），也不拿别的音色冒充，直接降级并给出原因。
           const mapped = voicePresets.mappedVoiceId(vc, tts.pickConfig(settings).provider);
           if (mapped) voice = mapped;
+          else unmappedPreset = true;
         }
-        else if (vc && vc.mode === 'demo') voice = vc.id; // 演示音色：交给服务商默认音色兜底
+        else if (vc && vc.mode === 'real') cloneNotReady = true; // 真实克隆尚无厂商音色 ID（训练中/失败）
+        else if (vc) voice = ''; // 种子/演示/内置音色无厂商映射：交给服务商默认音色兜底（'' → 配置默认音色）
       }
     });
-  } catch (e) { return null; }
-  if (!tts.configured(settings)) return null;
+  } catch (e) { return { ok: false, reason: '音色解析失败：' + (e && e.message ? e.message : '未知错误') }; }
+  if (unmappedPreset) return { ok: false, reason: '该音色待通道映射（当前 TTS 服务商没有对应音色）' };
+  if (cloneNotReady) return { ok: false, reason: '克隆音色尚未就绪（训练中或失败），请等训练完成或换一个音色' };
+  if (!tts.configured(settings)) return { ok: false, reason: '未配置 TTS（不影响播控，只是不出声）' };
   const ext = String(settings.ttsFormat || 'mp3').replace(/^\./, '') || 'mp3';
 
   const r = await tts.synthesize({
@@ -662,7 +668,7 @@ async function synthesizeFor(text, opts) {
     dataDir: DATA_DIR,
     config: settings,
   });
-  if (!r.ok || !r.file) return null;
+  if (!r.ok || !r.file) return { ok: false, reason: r.reason || 'TTS 合成失败' };
 
   const fname = path.basename(String(r.file));
   // 真实生成（非缓存命中）时：记录合成字数流水并温和扣减「合成字数」（不因余额为 0 阻断正在播的场次）
@@ -1109,8 +1115,8 @@ function blankTenantData(companyName, adminUser, brand) {
 
   if (companyName !== '平台控制台') {
     base.voiceClones = [
-      { id: uid(), name: '晓雅（甜美女主播）', role: '主播', gender: '女声', language: '中文', dialect: '普通话', engine: '系统内置', scope: '私密', duration: '系统内置', status: '训练完成', createdAt: now() },
-      { id: uid(), name: '沉稳男助播', role: '助播', gender: '男声', language: '中文', dialect: '普通话', engine: '系统内置', scope: '私密', duration: '系统内置', status: '训练完成', createdAt: now() }
+      { id: uid(), name: '晓雅（甜美女主播）', role: '主播', gender: '女声', language: '中文', dialect: '普通话', engine: '系统内置', scope: '私密', duration: '系统内置', status: '训练完成', mode: 'builtin', providerVoices: { aliyun: 'longxiaochun', openai: 'nova' }, createdAt: now() },
+      { id: uid(), name: '沉稳男助播', role: '助播', gender: '男声', language: '中文', dialect: '普通话', engine: '系统内置', scope: '私密', duration: '系统内置', status: '训练完成', mode: 'builtin', providerVoices: { aliyun: 'longshu', openai: 'onyx' }, createdAt: now() }
     ];
     // 系统预置音色目录（带货/普通话/方言/多语种/特色），新租户开箱即有
     voicePresets.ensurePresets(base.voiceClones, uid, now);
@@ -2608,16 +2614,17 @@ async function handleAction(action, p, req) {
         polyphoneRules: p.polyphoneRules || '',
         tenantId: cur.dataTenant || cur.tenantId,
       });
+      const ok = !!(r && r.ok && r.url);
       return {
-        ok: !!r, text, voice,
-        url: r ? r.url : '', provider: r ? r.provider : '',
-        cached: r ? !!r.cached : false,
-        billableChars: r ? (Number(r.billableChars) || 0) : 0,
-        mode: r ? 'audio' : 'text-only',
+        ok, text, voice,
+        url: ok ? r.url : '', provider: ok ? r.provider : '',
+        cached: ok ? !!r.cached : false,
+        billableChars: ok ? (Number(r.billableChars) || 0) : 0,
+        mode: ok ? 'audio' : 'text-only',
         mapped,
-        reason: r ? '' : (isPreset && !mapped
+        reason: ok ? '' : (isPreset && !mapped
           ? '该音色待通道映射（当前 TTS 服务商没有对应音色），以下为浏览器朗读参考，不代表该音色实际效果'
-          : '未生成音频，前端用浏览器朗读兜底'),
+          : ((r && r.reason) || '未生成音频，前端用浏览器朗读兜底')),
       };
     }
 
