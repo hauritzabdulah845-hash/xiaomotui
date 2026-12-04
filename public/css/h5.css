@@ -576,7 +576,7 @@ body.real-device .demo-quick-box {
 .tab-btn svg {
   width: 22px;
   height: 22px;
-  stroke-width: 1.9;
+  stroke-width: 1.8;
   transition: transform 0.18s;
 }
 
@@ -792,16 +792,22 @@ body.real-device .demo-quick-box {
 .kk-icon svg {
   width: 21px;
   height: 21px;
+  stroke-width: 1.8;
+}
+.kk-icon svg * {
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
+/* 8 宫格底色收敛到品牌色系：蓝紫渐变系 + 中性石板灰，不再彩虹拼凑 */
 .kk-c1 { background: linear-gradient(135deg, #6366f1, #4f46e5); }
-.kk-c2 { background: linear-gradient(135deg, #f43f5e, #e11d48); }
+.kk-c2 { background: linear-gradient(135deg, #3b82f6, #2563eb); }
 .kk-c3 { background: linear-gradient(135deg, #06b6d4, #0284c7); }
-.kk-c4 { background: linear-gradient(135deg, #10b981, #059669); }
-.kk-c5 { background: linear-gradient(135deg, #f59e0b, #d97706); }
-.kk-c6 { background: linear-gradient(135deg, #8b5cf6, #7c3aed); }
-.kk-c7 { background: linear-gradient(135deg, #3b82f6, #2563eb); }
-.kk-c8 { background: linear-gradient(135deg, #ec4899, #db2777); }
+.kk-c4 { background: linear-gradient(135deg, #8b5cf6, #7c3aed); }
+.kk-c5 { background: linear-gradient(135deg, #64748b, #475569); }
+.kk-c6 { background: linear-gradient(135deg, #4f46e5, #3730a3); }
+.kk-c7 { background: linear-gradient(135deg, #0ea5e9, #0369a1); }
+.kk-c8 { background: linear-gradient(135deg, #334155, #1e293b); }
 
 /* 徽章与标签 */
 .pill {
@@ -1369,12 +1375,20 @@ body.real-device .demo-quick-box {
   justify-content: center;
   box-shadow: 0 12px 28px rgba(99, 102, 241, 0.4);
   margin-bottom: 14px;
+  overflow: hidden;
 }
 
 .auth-logo svg {
   width: 30px;
   height: 30px;
   color: #fff;
+}
+
+.auth-logo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .auth-screen h2 {
