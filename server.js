@@ -2004,16 +2004,26 @@ async function handleAction(action, p, req) {
         rec.riskLevel = fixed.afterAudit.level;
         saveDB();
       }
+      const skippedCount = (fixed.skipped || []).reduce((s, x) => s + x.count, 0);
+      let notice = fixed.fixedCount > 0
+        ? '已完成一键洗白，自动替换 ' + fixed.fixedCount + ' 处风险/施压词：' + fixed.changes.map((c) => c.from + '→' + c.to).slice(0, 6).join('、')
+        : '未发现需要自动替换的违禁词（可人工查看提示明细）。';
+      if (skippedCount > 0) {
+        notice += '；另有 ' + skippedCount + ' 处在否定/禁止语境（合规提醒句，如「不能讲治疗功效」），未自动替换，请人工确认';
+      }
+      if (fixed.needsReview) notice += '；' + fixed.reviewNote;
       return {
         text: fixed.text,
         fixedCount: fixed.fixedCount,
         changes: fixed.changes,
+        skipped: fixed.skipped || [],
+        diffRatio: fixed.diffRatio,
+        needsReview: !!fixed.needsReview,
+        reviewNote: fixed.reviewNote || '',
         beforeAudit: fixed.beforeAudit,
         afterAudit: fixed.afterAudit,
         saved: !!(rec && p.save !== false),
-        notice: fixed.fixedCount > 0
-          ? '已完成一键洗白，自动替换 ' + fixed.fixedCount + ' 处风险/施压词：' + fixed.changes.map((c) => c.from + '→' + c.to).slice(0, 6).join('、')
-          : '未发现需要自动替换的违禁词（可人工查看提示明细）。',
+        notice,
       };
     }
     case 'generalizeScript': {
@@ -2184,20 +2194,40 @@ async function handleAction(action, p, req) {
         text = s ? s.content : '';
       }
       if (!text.trim()) throw new Error('请粘贴要检测的话术，或填一条已有话术的 ID');
-      const audit = live.auditText(text, { ignoreSoft: p.ignoreSoft === '是' });
+      const audit = live.auditText(text, { ignoreSoft: p.ignoreSoft === '是', platform: p.platform || '' });
       const lines = [
         '字数：' + text.length + ' 字',
         '结论：' + (audit.pass ? '未发现硬红线，可以使用' : '建议修改后再使用') +
-          '（硬红线 ' + audit.hardCount + ' 处 / 施压类 ' + audit.softCount + ' 处）'
+          '（硬红线 ' + audit.hardCount + ' 处 / 施压类 ' + audit.softCount + ' 处' +
+          (audit.negatedCount ? ' / 否定语境豁免 ' + audit.negatedCount + ' 处' : '') + '）'
       ];
-      if (audit.hits.length) {
+      const activeHits = audit.hits.filter(h => !h.negated);
+      if (activeHits.length) {
         lines.push('', '命中明细：');
-        audit.hits.slice(0, 20).forEach((h, i) => {
+        activeHits.slice(0, 20).forEach((h, i) => {
           lines.push((i + 1) + '. 「' + h.word + '」 ' + h.groupLabel + (h.level === 'soft' ? '（提示，非硬红线）' : '') + '  …' + h.snippet + '…');
         });
-        if (audit.hits.length > 20) lines.push('… 其余 ' + (audit.hits.length - 20) + ' 处略');
+        if (activeHits.length > 20) lines.push('… 其余 ' + (activeHits.length - 20) + ' 处略');
       } else {
         lines.push('', '未发现风险表述 ✓');
+      }
+      if (audit.negatedCount) {
+        lines.push('', '否定/禁止语境豁免（合规提醒句，不计红线）：');
+        audit.hits.filter(h => h.negated).slice(0, 10).forEach((h, i) => {
+          lines.push((i + 1) + '. 「' + h.word + '」 …' + h.snippet + '…');
+        });
+      }
+      const dv = audit.diversion;
+      if (dv && dv.count) {
+        lines.push('', '导流表述提示（只提示，不自动改文）：共 ' + dv.count + ' 处');
+        dv.hits.slice(0, 10).forEach((h, i) => {
+          lines.push((i + 1) + '. 「' + h.word + '」 …' + h.snippet + '…');
+        });
+        if (dv.hits.length > 10) lines.push('… 其余 ' + (dv.hits.length - 10) + ' 处略');
+        const risks = dv.platformRisk ? [dv.platformRisk] : dv.platformRisks;
+        risks.forEach((r) => lines.push('· ' + r.name + '：风险' + r.level + '——' + r.note));
+      } else {
+        lines.push('', '导流表述：未发现 ✓');
       }
       lines.push('', '开播前自检（8 条）：');
       live.PREFLIGHT.forEach(x => lines.push('☐ ' + x));
