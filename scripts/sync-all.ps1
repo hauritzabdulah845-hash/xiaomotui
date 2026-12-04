@@ -114,7 +114,8 @@ function Get-LocalHead    { (Run-Git @("rev-parse","HEAD")).out.Trim() }
 function Get-LocalRemote  { (Run-Git @("rev-parse","origin/$Branch")).out.Trim() }
 function Get-LocalDirty {
     $r = Run-Git @("status","--porcelain")
-    if (-not $r.ok) { return @() }
+    if (-not $r -or -not $r.ok) { return @() }
+    if (-not $r.out) { return @() }
     return ($r.out.Trim() -split "`n") | Where-Object { $_ -ne "" }
 }
 
@@ -318,6 +319,15 @@ if (-not $SkipTest -and ($needPush -or $needPull)) {
         W ("  [warn] tests exited " + $t.exit + " (Windows temp-dir EPERM is OK)") "Yellow"
     } else {
         W "  tests passed" "Green"
+    }
+}
+
+# --- 重新评估 needDeploy（push/pull 之后 ghHead 可能已变） ---
+if (-not $LocalOnly) {
+    $srvNow = Get-ServerHead
+    if ($srvNow -and $srvNow -ne $ghHead) {
+        $needDeploy = $true
+        W "  (re-eval) server $srvNow != github $ghHead -> need deploy" "Magenta"
     }
 }
 
