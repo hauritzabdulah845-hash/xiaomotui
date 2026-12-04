@@ -85,6 +85,7 @@
     mustChange: false,
     tab: 'home',          // home | live | studio | mine
     studioSub: 'scripts', // scripts | voices | keywords | greetings
+    voiceFilter: { language: '全部', dialect: '全部', source: 'all' },
     activeTaskId: '',
     soundEnabled: true,
     feed: [],             // 直播中控实时互动/播报流
@@ -1810,6 +1811,67 @@
   }
 
   /* -------- 开播任务新建/编辑抽屉（含 8 种播报模式、16 方言、主辅音色、报时预览） -------- */
+
+  /** 企业实名认证表单（商户端，证件号脱敏回填、明文不出前端日志） */
+  function openRealNameSheet() {
+    const a = STATE.db.realNameAuth || {};
+    const industries = ['餐饮美食', '美业丽人', '服饰穿搭', '食品生鲜', '3C数码家电', '酒旅景区', '家居日百', '教育培训', '汽车车品', '通用电商', '其他'];
+    openSheet(
+      '企业实名认证',
+      `
+        <div class="form-field">
+          <div style="font-size:13px;color:var(--ink-2);line-height:1.6">当前状态：<b>${esc(a.status || '未认证')}</b>${a.status === '已驳回' && a.reviewReason ? '<br><span style="color:#fda4af">驳回原因：' + esc(a.reviewReason) + '</span>' : ''}<br>联系人证件号加密存储，页面脱敏展示。</div>
+        </div>
+        <div class="form-field"><label>企业名称 *</label><input class="form-input" id="rnEntH5" value="${esc(a.enterpriseName || '')}" placeholder="与营业执照一致"></div>
+        <div class="form-row2">
+          <div class="form-field"><label>所属行业 *</label><select class="form-select" id="rnIndH5">${industries.map((x) => `<option ${a.industry === x ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
+          <div class="form-field"><label>统一社会信用代码 *</label><input class="form-input" id="rnCreditH5" value="${esc(a.creditCode || '')}" placeholder="18 位" maxlength="18"></div>
+        </div>
+        <div class="form-field"><label>营业执照图片 *（≤5MB）</label><input class="form-input" type="file" id="rnLicenseH5" accept="image/png,image/jpeg,image/webp">${a.licenseFile ? `<div style="font-size:12px;color:var(--ink-3);margin-top:4px">已上传：${esc(a.licenseFile)}（不重新选择则沿用）</div>` : ''}</div>
+        <div class="form-row2">
+          <div class="form-field"><label>通讯地址 *</label><input class="form-input" id="rnAddrH5" value="${esc(a.address || '')}" placeholder="省/市/区"></div>
+          <div class="form-field"><label>详细地址 *</label><input class="form-input" id="rnDetailH5" value="${esc(a.detailAddress || '')}" placeholder="街道门牌号"></div>
+        </div>
+        <div class="form-row2">
+          <div class="form-field"><label>联系人姓名 *</label><input class="form-input" id="rnContactH5" value="${esc(a.contactName || '')}"></div>
+          <div class="form-field"><label>联系人手机号 *</label><input class="form-input" id="rnPhoneH5" value="${esc(a.contactPhone || '')}" placeholder="11 位手机号" maxlength="11"></div>
+        </div>
+        <div class="form-field"><label>联系人证件号 *</label><input class="form-input" id="rnIdCardH5" value="${esc(a.contactIdCard || '')}" placeholder="18 位身份证号（脱敏显示，修改请重填）" maxlength="18"></div>
+        <div class="form-field"><label>品牌名称 *（最多 9 个，逗号分隔）</label><input class="form-input" id="rnBrandsH5" value="${esc((a.brandNames || []).join('，'))}" placeholder="如：智讯云播，云播助手"></div>
+        <div class="form-field"><label style="display:flex;align-items:center;gap:8px;font-size:13px"><input type="checkbox" id="rnPromiseH5"> 我承诺所提交资料真实、合法、有效 *</label></div>
+      `,
+      `<button class="m-btn block" id="rnCancelH5">取消</button><button class="m-btn primary block" id="rnOkH5">提交审核</button>`,
+      () => {
+        $('#rnCancelH5').onclick = closeSheet;
+        $('#rnOkH5').onclick = async () => {
+          const f = $('#rnLicenseH5') && $('#rnLicenseH5').files && $('#rnLicenseH5').files[0];
+          let licenseDataUrl = '';
+          if (f) {
+            if (f.size > 5 * 1024 * 1024) return toast('营业执照图片不能超过 5MB');
+            licenseDataUrl = await new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.onerror = reject; r.readAsDataURL(f); });
+          }
+          try {
+            const r = await api('/api/action/submitRealNameAuth', 'POST', {
+              enterpriseName: $('#rnEntH5').value.trim(),
+              industry: $('#rnIndH5').value,
+              creditCode: $('#rnCreditH5').value.trim(),
+              licenseDataUrl,
+              address: $('#rnAddrH5').value.trim(),
+              detailAddress: $('#rnDetailH5').value.trim(),
+              contactName: $('#rnContactH5').value.trim(),
+              contactPhone: $('#rnPhoneH5').value.trim(),
+              contactIdCard: $('#rnIdCardH5').value.trim(),
+              brandNames: $('#rnBrandsH5').value.trim(),
+              promise: !!$('#rnPromiseH5').checked,
+            });
+            closeSheet();
+            toast(r.msg || '已提交');
+            await reloadDB();
+          } catch (e) { toast(e.message); }
+        };
+      }
+    );
+  }
   function openTaskEditorSheet(task) {
     const isEdit = !!task;
     if (isEdit && (task.status === '直播中' || task.status === '已暂停')) {
@@ -1830,6 +1892,8 @@
       : '【开场暖场】欢迎来到直播间，新进来的朋友点个关注，今天给大家把核心福利讲透。\n【痛点拆解】很多朋友平时买同类产品容易踩坑，核心就看材质和售后。\n【卖点循环】咱们今天直播间源头直发，拍下立享专属福利价，还送运费险。\n【逼单促单】库存只剩最后十几单，看到 1 号链接还在就能拍！';
 
     let pickedMode = String(curMode);
+    let pickedLiveType = (task && task.liveType) || '带货';
+    const gb0 = (task && task.groupBuy) || {};
 
     openSheet(
       isEdit ? '播控配置 · ' + task.name : '新建 AI 开播任务',
@@ -1844,6 +1908,48 @@
             <select class="form-select" id="tkPlat">
               ${PLATFORMS.map((p) => `<option value="${esc(p)}" ${task && task.platform === p ? 'selected' : ''}>${esc(p)}</option>`).join('')}
             </select>
+          </div>
+        </div>
+
+        <div class="form-field">
+          <label>直播类型</label>
+          <div class="mode-grid" id="tkTypeGrid" style="grid-template-columns:repeat(3,1fr)">
+            ${['带货', '团购', '普通'].map((t) => `
+              <div class="mode-option ${pickedLiveType === t ? 'selected' : ''}" data-ltype="${t}">
+                <b>${t}直播</b>
+                <span>${t === '带货' ? '商品/价格机制/小黄车' : (t === '团购' ? '券核销/门店/营业时间' : '无商品，聊天互动')}</span>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+
+        <div id="tkGoodsFields" style="${pickedLiveType === '带货' ? '' : 'display:none'}">
+          <div class="form-row2">
+            <div class="form-field">
+              <label>价格机制</label>
+              <input class="form-input" id="tkPriceMech" value="${esc((task && task.priceMechanism) || '')}" placeholder="如：买一送一 / 第二件半价">
+            </div>
+            <div class="form-field">
+              <label>小黄车链接</label>
+              <input class="form-input" id="tkCartLink" value="${esc((task && task.cartLink) || '')}" placeholder="粘贴商品链接（选填）">
+            </div>
+          </div>
+        </div>
+
+        <div id="tkGroupFields" style="${pickedLiveType === '团购' ? '' : 'display:none'}">
+          <div class="form-field">
+            <label>券核销说明</label>
+            <input class="form-input" id="tkGbCoupon" value="${esc(gb0.couponNote || '')}" placeholder="如：下单后凭核销码到店使用，过期未用可退">
+          </div>
+          <div class="form-row2">
+            <div class="form-field">
+              <label>门店地址</label>
+              <input class="form-input" id="tkGbAddr" value="${esc(gb0.storeAddress || '')}" placeholder="如：春熙路 88 号 2 楼">
+            </div>
+            <div class="form-field">
+              <label>营业时间</label>
+              <input class="form-input" id="tkGbHours" value="${esc(gb0.businessHours || '')}" placeholder="如：每天 10:00–22:00">
+            </div>
           </div>
         </div>
 
@@ -1890,7 +1996,7 @@
         </div>
 
         ${products.length ? `
-          <div class="form-field">
+          <div class="form-field" id="tkProdWrap" style="${pickedLiveType === '普通' ? 'display:none' : ''}">
             <label>关联主推商品（AI 实时改写与弹幕回复严格依据该商品）</label>
             <select class="form-select" id="tkProd">
               <option value="">— 自动匹配在售商品 —</option>
@@ -2003,6 +2109,16 @@
         };
 
         $('#tkCancel').onclick = closeSheet;
+        $$('#tkTypeGrid [data-ltype]').forEach((el) => {
+          el.onclick = () => {
+            pickedLiveType = el.dataset.ltype;
+            $$('#tkTypeGrid [data-ltype]').forEach((x) => x.classList.toggle('selected', x === el));
+            const show = (id, on) => { const n = $(id); if (n) n.style.display = on ? '' : 'none'; };
+            show('#tkGoodsFields', pickedLiveType === '带货');
+            show('#tkGroupFields', pickedLiveType === '团购');
+            show('#tkProdWrap', pickedLiveType !== '普通');
+          };
+        });
         $('#tkSave').onclick = async () => {
           const tellVal = $('#tkTell').value;
           const auxId = $('#tkAuxPool') ? $('#tkAuxPool').value : '';
@@ -2010,9 +2126,17 @@
             ...(isEdit ? { id: task.id } : {}),
             name: $('#tkName').value.trim() || '未命名开播任务',
             platform: $('#tkPlat').value,
+            liveType: pickedLiveType,
+            priceMechanism: $('#tkPriceMech') ? $('#tkPriceMech').value.trim() : '',
+            cartLink: $('#tkCartLink') ? $('#tkCartLink').value.trim() : '',
+            groupBuy: {
+              couponNote: $('#tkGbCoupon') ? $('#tkGbCoupon').value.trim() : '',
+              storeAddress: $('#tkGbAddr') ? $('#tkGbAddr').value.trim() : '',
+              businessHours: $('#tkGbHours') ? $('#tkGbHours').value.trim() : '',
+            },
             language: $('#tkLang').value,
             dialect: $('#tkDialect').value,
-            productId: $('#tkProd') ? $('#tkProd').value : (task ? task.productId || '' : ''),
+            productId: pickedLiveType === '普通' ? '' : ($('#tkProd') ? $('#tkProd').value : (task ? task.productId || '' : '')),
             customerPrompt: $('#tkPrompt') ? $('#tkPrompt').value.trim() : '',
             streamText: $('#tkStream').value.trim(),
             audio: {
@@ -2107,6 +2231,7 @@
     box.innerHTML = `
       <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:12px">
         <button class="m-btn primary sm" id="btnGenPro" style="padding:10px">${IC.sparkles} AI 多版本写稿</button>
+        <button class="m-btn primary sm" id="btnVarWiz" style="padding:10px">🧩 变量改写向导</button>
         <button class="m-btn sm" id="btnRewrite" style="padding:10px">${IC.pencil} 口播文案改写</button>
         <button class="m-btn sm" id="btnAuditText" style="padding:10px">${IC.shield} 违禁词合规自检</button>
         <button class="m-btn sm" id="btnPrivateTpl" style="padding:10px">${IC.package} 载入私域8段样板</button>
@@ -2141,6 +2266,7 @@
     `;
 
     $('#btnGenPro').onclick = openAiScriptSheet;
+    if ($('#btnVarWiz')) $('#btnVarWiz').onclick = openVariableWizardSheet;
     $('#btnRewrite').onclick = openRewriteSheet;
     $('#btnAuditText').onclick = () => openAuditScriptSheet('');
     $('#btnPrivateTpl').onclick = async () => {
@@ -2176,6 +2302,108 @@
         } catch (e) { toast(e.message); }
       };
     });
+  }
+
+  /** 图片文件 → 压缩后的 JPEG data URL（最长边 1024） */
+  async function fileToImageDataUrlH5(file) {
+    const raw = await new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.onerror = reject; r.readAsDataURL(file); });
+    try {
+      const img = await new Promise((resolve, reject) => { const i = new Image(); i.onload = () => resolve(i); i.onerror = reject; i.src = raw; });
+      const scale = Math.min(1, 1024 / Math.max(img.width, img.height));
+      if (scale >= 1 && String(raw).length < 900000) return raw;
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      return c.toDataURL('image/jpeg', 0.85);
+    } catch (e) { return raw; }
+  }
+
+  /** 生成结果审核：可编辑 → 存入话术库（按图生成共用） */
+  function openScriptReviewSheet(title, content, notice, meta) {
+    const m = meta || {};
+    openSheet(
+      title,
+      `
+        ${notice ? `<div class="form-field"><div style="font-size:13px;color:var(--ink-2);line-height:1.6">${esc(notice)}</div></div>` : ''}
+        <div class="form-field">
+          <label>话术内容（可直接修改）</label>
+          <textarea class="form-textarea" id="rvContentH5" style="min-height:200px">${esc(content || '')}</textarea>
+        </div>
+      `,
+      `<button class="m-btn block" id="rvCancel">关闭</button><button class="m-btn primary block" id="rvSave">存入话术库</button>`,
+      () => {
+        $('#rvCancel').onclick = closeSheet;
+        $('#rvSave').onclick = async () => {
+          try {
+            await api('/api/scripts', 'POST', { scene: m.scene || '带货直播', product: m.product || '', content: $('#rvContentH5').value, source: m.source || 'local' });
+            closeSheet();
+            toast('已存入话术库');
+            await reloadDB();
+            switchTab('studio', 'scripts');
+          } catch (e) { toast(e.message); }
+        };
+      }
+    );
+  }
+
+  /** 变量改写向导：原文 → 变量化改写 → 效果预览 → 存入话术库 */
+  function openVariableWizardSheet() {
+    const prods = STATE.db.products || [];
+    openSheet(
+      '🧩 话术变量改写向导',
+      `
+        <div class="form-field">
+          <div style="font-size:13px;color:var(--ink-2);line-height:1.6">把原文改写成带 {选项1|选项2|选项3} 分支变量与 {产品}/{价格} 占位符的版本，播报时每组分支随机抽一个说法防重。走模型通道计费（3 算力），无通道时本地规则改写并标注来源。</div>
+        </div>
+        <div class="form-field">
+          <label>关联商品（自动替换 {产品}/{价格}）</label>
+          <select class="form-select" id="vwProdIdH5">
+            <option value="">— 不绑定商品 —</option>
+            ${prods.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}（¥${Number(p.price || 0)}）</option>`).join('')}
+          </select>
+        </div>
+        <div class="form-field">
+          <label>① 原文话术 *</label>
+          <textarea class="form-textarea" id="vwSrcH5" placeholder="粘贴要变量化改写的话术…">欢迎来到直播间，今天给大家带来夏季冰丝防晒衣，只要79元，赶紧点击下方小黄车，不要错过！</textarea>
+        </div>
+        <div class="form-field">
+          <label>② 变量化改写结果（可编辑）</label>
+          <textarea class="form-textarea" id="vwOutH5" placeholder="点下方「开始变量化改写」生成"></textarea>
+        </div>
+        <div class="form-field">
+          <label>③ 效果预览（随机抽 3 次）</label>
+          <div id="vwExamplesH5" style="font-size:13px;line-height:1.6;white-space:pre-wrap;color:var(--ink-2)">—</div>
+        </div>
+      `,
+      `<button class="m-btn block" id="vwCancel">关闭</button><button class="m-btn block" id="vwSave">存入话术库</button><button class="m-btn primary block" id="vwGo">开始变量化改写</button>`,
+      () => {
+        let vwSource = 'local';
+        $('#vwCancel').onclick = closeSheet;
+        $('#vwGo').onclick = async () => {
+          const src = $('#vwSrcH5').value.trim();
+          if (!src) return toast('请先填写原文话术');
+          try {
+            const r = await api('/api/action/variableRewrite', 'POST', { text: src, productId: $('#vwProdIdH5').value });
+            $('#vwOutH5').value = r.content || '';
+            vwSource = r.source || 'local';
+            $('#vwExamplesH5').textContent = (r.examples || []).map((e, i) => '示例' + (i + 1) + '：' + e).join('\n\n') || '—';
+            toast(r.notice || '改写完成');
+          } catch (e) { toast(e.message); }
+        };
+        $('#vwSave').onclick = async () => {
+          const v = $('#vwOutH5').value.trim();
+          if (!v) return toast('先生成改写结果');
+          const pr = (STATE.db.products || []).find((x) => x.id === $('#vwProdIdH5').value);
+          try {
+            await api('/api/scripts', 'POST', { scene: '改写文案', product: pr ? pr.name : '', content: v, source: vwSource });
+            closeSheet();
+            toast('已存入话术库');
+            await reloadDB();
+            switchTab('studio', 'scripts');
+          } catch (e) { toast(e.message); }
+        };
+      }
+    );
   }
 
   function openAiScriptSheet() {
@@ -2243,8 +2471,13 @@
             </select>
           </div>
         </div>
+        <div class="form-field">
+          <label>商品图片（按图生成用，最多 6 张）</label>
+          <input class="form-input" type="file" id="spImgs" accept="image/*" multiple>
+          <div id="spImgPrev" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"></div>
+        </div>
       `,
-      `<button class="m-btn block" id="spCancel">取消</button><button class="m-btn primary block" id="spOk">生成并合规自检</button>`,
+      `<button class="m-btn block" id="spCancel">取消</button><button class="m-btn block" id="spImgOk">📷 按图生成</button><button class="m-btn primary block" id="spOk">生成并合规自检</button>`,
       () => {
         $('#spCancel').onclick = closeSheet;
         const sel = $('#spProdSel');
@@ -2257,6 +2490,32 @@
             $('#spPrice').value = Number(pr.price || 0) + '元';
           };
         }
+        if ($('#spImgs')) $('#spImgs').onchange = () => {
+          const box = $('#spImgPrev');
+          if (box) box.innerHTML = [...$('#spImgs').files].slice(0, 6).map((f) => `<img src="${URL.createObjectURL(f)}" style="width:48px;height:48px;object-fit:cover;border-radius:8px">`).join('');
+        };
+        $('#spImgOk').onclick = async () => {
+          const files = ($('#spImgs') && $('#spImgs').files) ? [...$('#spImgs').files].slice(0, 6) : [];
+          if (!files.length) return toast('请先选择商品图片（最多 6 张）');
+          const sceneVal = $('#spScene').value;
+          const prodVal = $('#spProd').value.trim();
+          try {
+            const images = [];
+            for (const f of files) images.push(await fileToImageDataUrlH5(f));
+            const r = await api('/api/action/generateScriptFromImages', 'POST', {
+              images,
+              productId: sel ? sel.value : '',
+              product: prodVal,
+              scene: sceneVal,
+              selling: $('#spSell').value.trim(),
+              price: $('#spPrice').value.trim(),
+              industry: $('#spIndustry').value,
+              style: $('#spStyle').value,
+            });
+            closeSheet();
+            openScriptReviewSheet('📷 按图生成结果', r.content || '', r.notice || '', { scene: sceneVal, product: prodVal, source: r.source || 'local' });
+          } catch (e) { toast(e.message); }
+        };
         $('#spOk').onclick = async () => {
           try {
             const r = await api('/api/action/generateScriptPro', 'POST', {
@@ -2363,9 +2622,18 @@
 
   /* ---- 3.2 声音克隆（真实复刻 + 录音上传 + 云端状态轮询） ---- */
   function renderVoicesSub(box) {
-    const list = STATE.db.voiceClones || [];
+    const all = STATE.db.voiceClones || [];
     const cap = STATE.voiceCap || {};
     const realCap = !!cap.real;
+    const f = STATE.voiceFilter || { language: '全部', dialect: '全部', source: 'all' };
+    const list = all.filter((v) => {
+      if (f.language !== '全部' && (v.language || '中文') !== f.language) return false;
+      if (f.dialect !== '全部' && (v.dialect || '普通话') !== f.dialect) return false;
+      if (f.source === 'builtin' && v.engine !== '系统内置') return false;
+      if (f.source === 'clone' && v.engine === '系统内置') return false;
+      return true;
+    });
+    const fsel = (id, opts, val) => `<select class="form-select" id="${id}" style="flex:1;min-width:0">${opts.map((o) => `<option value="${esc(o.v)}" ${String(val) === String(o.v) ? 'selected' : ''}>${esc(o.l)}</option>`).join('')}</select>`;
 
     box.innerHTML = `
       <div class="hint-card ${realCap ? 'ok' : 'warn'}">
@@ -2379,8 +2647,16 @@
 
       <button class="m-btn primary block" id="btnNewVoice" style="margin-bottom:12px">${IC.mic} 录制样本 · 克隆真人音色</button>
 
+      <div style="display:flex;gap:8px;margin-bottom:6px">
+        ${fsel('vfLangH5', [{ v: '全部', l: '全部语种' }, ...LANGUAGES.map((x) => ({ v: x, l: x }))], f.language)}
+        ${fsel('vfDialectH5', [{ v: '全部', l: '全部方言' }, ...DIALECTS.map((x) => ({ v: x, l: x }))], f.dialect)}
+        ${fsel('vfSourceH5', [{ v: 'all', l: '全部来源' }, { v: 'builtin', l: '系统音色' }, { v: 'clone', l: '我的克隆' }], f.source)}
+      </div>
+      <div style="font-size:12px;color:var(--ink-3);margin-bottom:10px">共 ${list.length} / ${all.length} 个音色 · 标「待通道映射」的系统音色暂无厂商对应音色，试听为浏览器朗读参考</div>
+
       ${list.length ? list.map((v) => {
         const isReal = v.mode === 'real' && v.providerVoiceId;
+        const mapped = v.providerVoices ? Object.keys(v.providerVoices).some((k) => String(v.providerVoices[k] || '').trim()) : true;
         const badge = v.status === '训练失败'
           ? '<span class="pill danger">训练失败</span>'
           : (v.status === '训练中'
@@ -2393,8 +2669,8 @@
             <div style="display:flex;gap:10px;align-items:center">
               <span class="voice-avatar" style="width:36px;height:36px;font-size:14px">${esc((v.name || '音').slice(0, 1))}</span>
               <div>
-                <div class="list-card-title">${esc(v.name)} ${isReal ? '<span class="pill live-s">真实</span>' : '<span class="pill muted">演示</span>'}</div>
-                <div style="font-size:12.5px;color:var(--ink-3);margin-top:2px">${esc(v.role || '主播')} · ${esc(v.gender || '女声')} · ${esc(v.language || '中文')} · ${esc(v.dialect || '普通话')}</div>
+                <div class="list-card-title">${esc(v.name)} ${isReal ? '<span class="pill live-s">真实</span>' : (v.engine === '系统内置' ? '<span class="pill muted">系统</span>' : '<span class="pill muted">演示</span>')}${v.engine === '系统内置' && v.providerVoices ? (mapped ? ' <span class="pill ok">已映射</span>' : ' <span class="pill warn">待通道映射</span>') : ''}</div>
+                <div style="font-size:12.5px;color:var(--ink-3);margin-top:2px">${esc(v.role || '主播')} · ${esc(v.gender || '女声')} · ${esc(v.language || '中文')} · ${esc(v.dialect || '普通话')}${v.style ? ' · ' + esc(v.style) : ''}</div>
               </div>
             </div>
             ${badge}
@@ -2411,13 +2687,20 @@
               ? ('后台自动查询中 · 上次 ' + timeAgo(v.lastPolledAt))
               : (v.statusMessage || ('样本时长：' + (v.duration || '10秒'))))}</span>
             <button class="m-btn sm" data-reclone="${esc(v.id)}">复查</button>
+            ${v.engine !== '系统内置' ? `<button class="m-btn sm" data-retrain="${esc(v.id)}">再训练 ${Number(v.trainCount) || 0}/15</button>` : ''}
             <button class="m-btn sm danger" data-del-voice="${esc(v.id)}">删除</button>
           </div>
         </div>`;
-      }).join('') : '<div class="empty-state">还没有克隆音色，录一段 5–30 秒的样本就能生成专属音色</div>'}
+      }).join('') : '<div class="empty-state">当前筛选下没有音色，换个语种/方言试试，或录一段样本克隆自己的声音</div>'}
     `;
 
     $('#btnNewVoice').onclick = () => openVoiceCloneSheet();
+    const bindVf = (id, key) => { const el = $(id); if (el) el.onchange = () => { STATE.voiceFilter[key] = el.value; renderStudioTab(); }; };
+    bindVf('#vfLangH5', 'language'); bindVf('#vfDialectH5', 'dialect'); bindVf('#vfSourceH5', 'source');
+
+    $$('[data-retrain]', box).forEach((b) => {
+      b.onclick = () => openRetrainSheet(b.dataset.retrain);
+    });
 
     $$('[data-try-voice]', box).forEach((b) => {
       b.onclick = async () => {
@@ -2490,6 +2773,44 @@
       u.lang = 'zh-CN'; u.rate = 1.02;
       speechSynthesis.speak(u);
     } catch (e) { /* ignore */ }
+  }
+
+  /** 声音再训练：追加样本（≤15 次，演示模式只记录不真训） */
+  function openRetrainSheet(voiceId) {
+    const v = (STATE.db.voiceClones || []).find((x) => x.id === voiceId);
+    if (!v) return;
+    openSheet(
+      '声音再训练 · ' + v.name,
+      `
+        <div class="form-field">
+          <div style="font-size:13px;color:var(--ink-2);line-height:1.6">给「${esc(v.name)}」追加一段更清晰的样本重新训练（已用 ${Number(v.trainCount) || 0}/15 次）。建议 5–30 秒、安静环境、与原样本同一人声。演示模式下只记录样本，不真正提交服务商。</div>
+        </div>
+        <div class="form-field">
+          <label>训练样本音频</label>
+          <input class="form-input" type="file" id="rtFileH5" accept="audio/*">
+        </div>
+        <div class="form-field">
+          <label>样本时长（秒，可选）</label>
+          <input class="form-input" type="number" id="rtSecsH5" min="1" max="120" placeholder="如 12">
+        </div>
+      `,
+      `<button class="m-btn block" id="rtCancel">取消</button><button class="m-btn primary block" id="rtOk">提交再训练</button>`,
+      () => {
+        $('#rtCancel').onclick = closeSheet;
+        $('#rtOk').onclick = async () => {
+          const f = $('#rtFileH5') && $('#rtFileH5').files && $('#rtFileH5').files[0];
+          if (!f) return toast('请先选择样本音频文件');
+          const dataUrl = await new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.onerror = reject; r.readAsDataURL(f); });
+          const ext = (f.name.split('.').pop() || 'wav').toLowerCase();
+          try {
+            const r = await api('/api/action/retrainVoice', 'POST', { id: voiceId, sampleDataUrl: dataUrl, sampleExt: ext, sampleSeconds: Number($('#rtSecsH5').value) || 0 });
+            toast((r && r.notice) || '再训练已提交');
+            closeSheet();
+            await reloadDB();
+          } catch (e) { toast(e.message); }
+        };
+      }
+    );
   }
 
   /** 录音 / 上传样本 → base64 → trainVoice */
@@ -3230,6 +3551,19 @@
         </div>
       </div>
 
+      <!-- 企业实名认证 -->
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">🪪 企业实名认证</span>
+          <span class="pill ${((STATE.db.realNameAuth || {}).status === '已认证') ? 'ok' : (((STATE.db.realNameAuth || {}).status === '已驳回') ? 'danger' : 'muted')}">${esc((STATE.db.realNameAuth || {}).status || '未认证')}</span>
+        </div>
+        <div style="font-size:12.5px;color:var(--ink-2);line-height:1.6">
+          ${(STATE.db.realNameAuth || {}).enterpriseName ? esc((STATE.db.realNameAuth || {}).enterpriseName) + ' · ' : ''}提交企业资料供平台审核，证件号加密存储、脱敏展示。
+          ${((STATE.db.realNameAuth || {}).status === '已驳回' && (STATE.db.realNameAuth || {}).reviewReason) ? '<br><span style="color:#fda4af">驳回原因：' + esc((STATE.db.realNameAuth || {}).reviewReason) + '</span>' : ''}
+        </div>
+        <button class="m-btn primary block" id="mineRealNameBtn" style="margin-top:8px">${((STATE.db.realNameAuth || {}).status === '已驳回') ? '修改后重新提交' : '填写 / 查看认证资料'}</button>
+      </div>
+
       <!-- 卡密兑换与持卡夹 -->
       <div class="card">
         <div class="card-head">
@@ -3280,7 +3614,7 @@
         ${ledgers.slice(0, 5).map((l) => `
           <div style="display:flex;justify-content:space-between;padding:7px 2px;border-bottom:1px solid var(--line);font-size:12px">
             <div>
-              <div style="color:#fff">${esc(l.reason || l.type)}</div>
+              <div style="color:#fff">${esc(l.reason || l.type)}${l.bizType ? ` <span class="pill muted" style="font-size:12px;padding:0 5px">${esc(l.bizType)}</span>` : ''}</div>
               <div style="font-size:12px;color:var(--ink-3)">${fmtTime(l.createdAt)}</div>
             </div>
             <b style="color:${l.direction === '收入' ? 'var(--ok)' : '#fda4af'}">
@@ -3330,6 +3664,7 @@
     if (genBtn) genBtn.onclick = openGenerateCardsSheet;
 
     $('#btnFullStatement').onclick = openStatementSheet;
+    if ($('#mineRealNameBtn')) $('#mineRealNameBtn').onclick = openRealNameSheet;
     $('#mineRechargeBtn').onclick = openRechargeSheet;
     if ($('#minePreflightBtn')) $('#minePreflightBtn').onclick = openPreflightTemplateSheet;
     if ($('#mineFloatBtn')) $('#mineFloatBtn').onclick = async () => {
