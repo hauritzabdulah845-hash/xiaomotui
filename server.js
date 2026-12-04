@@ -1022,8 +1022,8 @@ function blankTenantData(companyName, adminUser, brand) {
   if (b.slogan) base.settings.slogan = b.slogan;
   base.users = adminUser ? [adminUser] : [];
   base.ledgers = brandLib.trialLedgersFor(b, uid, now());
-  const trialHours = Math.max(1, Math.round((b.trial && b.trial.liveHours) || 2));
-  const trialChars = (b.trial && b.trial.ttsChars) || 20000;
+  const trialHours = Math.max(1, Math.round((b.trial && b.trial.liveHours) || 10));
+  const trialChars = (b.trial && b.trial.ttsChars) || 130000;
 
   if (companyName !== '平台控制台') {
     base.voiceClones = [
@@ -1031,7 +1031,7 @@ function blankTenantData(companyName, adminUser, brand) {
       { id: uid(), name: '云帆（沉稳男助播）', role: '助播', gender: '男声', language: '中文', dialect: '普通话', engine: '系统内置', scope: '私密', duration: '系统内置', status: '训练完成', createdAt: now() }
     ];
     base.liveSeats = [
-      { id: uid(), name: '1号直播机位（试用）', platform: '抖音', accountName: '待绑定直播间', status: '空闲', hours: trialHours, expiry: new Date(Date.now() + ((b.trial && b.trial.days) || 3) * 86400000).toISOString().slice(0, 10), createdAt: now() }
+      { id: uid(), name: '1号直播机位（试用）', platform: '抖音', accountName: '待绑定直播间', status: '空闲', hours: trialHours, expiry: new Date(Date.now() + ((b.trial && b.trial.days) || 14) * 86400000).toISOString().slice(0, 10), createdAt: now() }
     ];
     base.products = [
       { id: uid(), name: '夏季冰丝防晒衣（示例商品）', price: 79, unit: '件', status: '在售', sellingPoints: ['UPF50+全波段防晒', '凉感透气不闷汗', '支持7天无理由退换'], notes: '点击可修改为您的真实商品', createdAt: now() }
@@ -2341,7 +2341,14 @@ async function handleAction(action, p, req) {
       DB.users = keepUsers;
       saveDB(); return { ok: true };
     }
-    case 'exportAll': { return { data: JSON.parse(JSON.stringify(DB)) }; }
+    case 'exportAll': {
+      // 管理员限定（见 ADMIN_ONLY_ACTIONS）；导出前脱敏：不带密码哈希与密钥明文（与 bootstrap 同口径）
+      const safe = JSON.parse(JSON.stringify(DB));
+      safe.settings = maskSettings(safe.settings);
+      (safe.socialAccounts || []).forEach(a => { if (a.accessToken) a.accessToken = '******'; if (a.refreshToken) a.refreshToken = '******'; });
+      (safe.users || []).forEach(x => { delete x.password; delete x.aiApiKey; });
+      return { data: safe };
+    }
     case 'importAll': {
       if (!p.data || typeof p.data !== 'object') throw new Error('数据格式错误');
       const keepUsers = DB.users;
@@ -2820,14 +2827,24 @@ async function handleAction(action, p, req) {
       const n = Math.min(200, Math.max(1, Number(p.count) || 10));
       const product = p.product === '合成字数' ? '合成字数' : '直播时长';
       const unit = product === '合成字数' ? '字' : '小时';
-      const quota = Math.max(1, Number(p.quota) || (product === '合成字数' ? 50000 : 10));
+      const quota = Math.max(1, Number(p.quota ?? p.amount) || (product === '合成字数' ? 50000 : 10));
       const batch = String(p.batch || '').trim() || '批次-' + new Date().toISOString().slice(0, 10);
+      const cxGen = store.context() || {};
+      const issuerTenant = cxGen.dataTenant || cxGen.tenantId || PLATFORM_TENANT;
+      // 查重范围：本租户卡池 + 平台卡池（平台卡可跨租户兑换，码必须全局不撞）
+      const taken = new Set((DB.cardKeys || []).map((x) => x.code));
+      if (issuerTenant !== PLATFORM_TENANT) {
+        try {
+          withTenant(PLATFORM_TENANT, () => (DB.cardKeys || []).forEach((x) => taken.add(x.code)));
+        } catch (e) { /* 平台卡池不可读时仅按本租户查重 */ }
+      }
       const seg = () => crypto.randomBytes(2).toString('hex').toUpperCase();
       const created = [];
       for (let i = 0; i < n; i++) {
         let code;
-        do { code = 'XM-' + seg() + '-' + seg(); } while ((DB.cardKeys || []).some((x) => x.code === code));
-        created.push({ id: uid(), code, product, quota, unit, status: '未使用', batch, createdAt: now() });
+        do { code = 'XM-' + seg() + '-' + seg(); } while (taken.has(code));
+        taken.add(code);
+        created.push({ id: uid(), code, product, quota, unit, status: '未使用', batch, issuerTenant, createdAt: now() });
       }
       if (!Array.isArray(DB.cardKeys)) DB.cardKeys = [];
       DB.cardKeys.unshift(...created);
@@ -2842,20 +2859,42 @@ async function handleAction(action, p, req) {
     }
 
     case 'redeemCard': {
-      const code = String(p.code || '').trim().toUpperCase();
-      if (!code) throw new Error('请输入卡密');
-      const c = (DB.cardKeys || []).find((x) => String(x.code).toUpperCase() === code);
-      if (!c) throw new Error('卡密不存在，请核对后重试');
-      if (c.status === '已使用') throw new Error('该卡密已于 ' + fmtLocal(c.usedAt) + ' 使用');
+      const code = String(p.code || p.key || '').trim().toUpperCase();
+      if (!code) throw new Error('请输入卡密（参数 code）');
+      const me = store.context() || {};
+      const myTenant = me.dataTenant || me.tenantId || '';
+      // 先校验绑定直播位，避免平台卡已核销却入账失败
       let boundSeat = null;
       if (p.seatId) {
         boundSeat = (DB.liveSeats || []).find((s) => s.id === p.seatId || s.name === p.seatId);
         if (!boundSeat) throw new Error('指定的直播位不存在');
       }
-      const me = store.context() || {};
-      c.status = '已使用';
-      c.usedAt = now();
-      c.usedBy = me.username || '';
+      let c = (DB.cardKeys || []).find((x) => String(x.code).toUpperCase() === code);
+      let fromPlatformPool = false;
+      if (!c && myTenant && myTenant !== PLATFORM_TENANT) {
+        // 本租户卡池没有 → 查平台卡池（平台卖卡、商户兑换的主路径）
+        const hit = withTenant(PLATFORM_TENANT, () => {
+          const pc = (DB.cardKeys || []).find((x) => String(x.code).toUpperCase() === code);
+          if (!pc) return null;
+          if (pc.status === '已使用') return { used: true, usedAt: pc.usedAt };
+          pc.status = '已使用';
+          pc.usedAt = now();
+          pc.usedBy = me.username || '';
+          pc.usedByTenant = myTenant;
+          saveDB();
+          return { card: JSON.parse(JSON.stringify(pc)) };
+        });
+        if (hit && hit.used) throw new Error('该卡密已于 ' + fmtLocal(hit.usedAt) + ' 使用');
+        if (hit && hit.card) { c = hit.card; fromPlatformPool = true; }
+      }
+      if (!c) throw new Error('卡密不存在，请核对后重试');
+      if (c.status === '已使用' && !fromPlatformPool) throw new Error('该卡密已于 ' + fmtLocal(c.usedAt) + ' 使用');
+      if (!fromPlatformPool) {
+        c.status = '已使用';
+        c.usedAt = now();
+        c.usedBy = me.username || '';
+        c.usedByTenant = myTenant;
+      }
       if (boundSeat) {
         c.seatId = boundSeat.id;
         c.seatName = boundSeat.name;
@@ -3013,13 +3052,20 @@ async function handleAction(action, p, req) {
 
     /* ---- 财务 / 系统动作 ---- */
     case 'exchangeBalance': {
-      const amount = Number(p.amount) || 0;
-      if (amount <= 0) throw new Error('兑换数量必须大于 0');
-      const from = p.from || '算力', to = p.to || '余额';
-      DB.ledgers.unshift({ id: uid(), type: from, direction: '支出', amount, reason: '兑换为' + to, createdAt: now() });
-      DB.ledgers.unshift({ id: uid(), type: to, direction: '收入', amount, reason: '由' + from + '兑换', createdAt: now() });
-      DB.balanceExchange.unshift({ id: uid(), from, to, amount, rate: Number(p.rate) || 1, createdAt: now() });
-      saveDB(); return { ok: true };
+      const amount = Number(p.amount);
+      if (!Number.isFinite(amount) || amount <= 0) throw new Error('兑换数量必须大于 0');
+      const from = String(p.from || '算力').trim(), to = String(p.to || '余额').trim();
+      const LEDGER_TYPES = ['算力', '点数', '余额', '直播时长', '合成字数'];
+      if (!LEDGER_TYPES.includes(from) || !LEDGER_TYPES.includes(to)) throw new Error('兑换类型不支持（可选：' + LEDGER_TYPES.join(' / ') + '）');
+      if (from === to) throw new Error('兑换的源与目标不能相同');
+      const rate = Number(p.rate) || 1;
+      if (!(rate > 0) || !Number.isFinite(rate)) throw new Error('兑换比例必须大于 0');
+      // 先校验余额再落账，避免透支成负数；入账按 rate 折算，与 balanceExchange 记录一致
+      charge(from, amount, '兑换为' + to);
+      const credited = amount * rate;
+      DB.ledgers.unshift({ id: uid(), type: to, direction: '收入', amount: credited, reason: '由' + from + '兑换', createdAt: now() });
+      DB.balanceExchange.unshift({ id: uid(), from, to, amount, rate, createdAt: now() });
+      saveDB(); return { ok: true, credited };
     }
     case 'verifyIdentity': {
       const rec = (DB.identity || [])[0] || {};
@@ -3237,9 +3283,12 @@ async function handleAction(action, p, req) {
       };
     }
     case 'purchaseVoiceSlot': {
-      const n = Math.max(1, Number(p.slots) || 1);
+      const nRaw = Number(p.slots);
+      if (!Number.isFinite(nRaw) || nRaw < 1) throw new Error('购买数量至少为 1');
+      const n = Math.floor(nRaw);
+      if (n > 100) throw new Error('单次最多购买 100 个声音槽位，如需更多请分批购买');
       const cost = n * 50;
-      DB.ledgers.unshift({ id: uid(), type: '算力', direction: '支出', amount: cost, reason: '购买 ' + n + ' 个声音槽位', createdAt: now() });
+      charge('算力', cost, '购买 ' + n + ' 个声音槽位');
       DB.settings.voiceSlots = Number(DB.settings.voiceSlots || 0) + n;
       logTask('声音克隆', '购买槽位', n + ' 个，消耗 ' + cost + ' 算力');
       saveDB(); return { slots: DB.settings.voiceSlots, cost };
@@ -3711,7 +3760,7 @@ const ipOf = (req) => {
 };
 const ADMIN_ROLES = ['平台超管', '超级管理员', '企业管理员'];
 const isAdmin = (role) => ADMIN_ROLES.includes(String(role || ''));
-const ADMIN_ONLY_ACTIONS = new Set(['createUser', 'toggleUser', 'resetUserPassword', 'resetDemo', 'importAll', 'generateCardKeys']);
+const ADMIN_ONLY_ACTIONS = new Set(['createUser', 'toggleUser', 'resetUserPassword', 'resetDemo', 'importAll', 'exportAll', 'generateCardKeys']);
 const ADMIN_ONLY_COLLS = new Set(['users']);
 
 function maskSettings(s) {
@@ -3988,7 +4037,7 @@ async function doRegister(req, res, data) {
   if (store.usernameTaken(username)) throw new Error('该账号已被占用，请换一个');
 
   const brand = currentBrand(req, { code: data.brandCode || '' });
-  const trialDays = Math.max(1, Number((brand.trial && brand.trial.days) || 3));
+  const trialDays = Math.max(1, Number((brand.trial && brand.trial.days) || 14));
   const brandIdToBind = brand && brand.id && brand.id !== 'brand_default' ? brand.id : '';
 
   const tenant = store.createTenant({ name, plan: '试用', days: trialDays, contact: String(data.phone || ''), brandId: brandIdToBind });
@@ -4041,7 +4090,7 @@ function platformCreateTenant(data) {
   const brandId = String(data.brandId || '').trim();
   const brand = currentBrand(null, { brandId });
   const daysNum = Number(data.days);
-  const effectiveDays = Number.isFinite(daysNum) && daysNum > 0 ? daysNum : (plan === '试用' ? Number((brand.trial && brand.trial.days) || 3) : 0);
+  const effectiveDays = Number.isFinite(daysNum) && daysNum > 0 ? daysNum : (plan === '试用' ? Number((brand.trial && brand.trial.days) || 14) : 0);
   const trialEndsAt = (plan === '试用' && effectiveDays > 0) ? new Date(Date.now() + effectiveDays * 86400000).toISOString() : '';
   const expireAt = data.expireAt || ((plan !== '试用' && effectiveDays > 0) ? new Date(Date.now() + effectiveDays * 86400000).toISOString().slice(0, 10) : '');
 
