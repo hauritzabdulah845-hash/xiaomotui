@@ -1338,6 +1338,7 @@
               ${LIVE_WS.duckEnabled ? '关闭避让' : '开启避让'}
             </button>
           </div>
+          <div style="font-size:14px;color:var(--ink-2);line-height:1.6;margin-top:6px">开启真人避让需允许本 APP 使用麦克风，用于检测真人说话并压低 AI 语音；无需配置 TTS。若未弹出授权窗口，请到手机系统设置中开启麦克风权限后重试。</div>
           <div class="h5-vu-row">
             <div class="h5-vu-bars" id="h5DuckVu">${'<i></i>'.repeat(14)}</div>
           </div>
@@ -1562,7 +1563,7 @@
           try {
             await LIVE_WS.duckCtrl.start();
             toast('已开启真人插话避让（说话时自动压低 AI 声音）');
-          } catch (e) { toast('无法开启麦克风：' + (e.message || e)); }
+          } catch (e) { toast('无法开启麦克风：' + (e.message || e) + '。请检查系统麦克风权限并重启 APP 后重试'); }
         }
       };
     }
@@ -2988,7 +2989,7 @@
               $('#vcRecState').textContent = '录音中… ' + sec + 's' + (sec > 30 ? '（超长，建议 10s 左右）' : '');
               if (sec >= 45) stopRec();
             }, 500);
-          } catch (e) { toast('无法访问麦克风：' + e.message); }
+          } catch (e) { toast('无法访问麦克风：' + e.message + '。请检查系统麦克风权限并重启 APP 后重试'); }
         };
 
         function stopRec() {

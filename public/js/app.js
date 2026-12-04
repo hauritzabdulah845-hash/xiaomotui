@@ -498,7 +498,8 @@ function renderVuBoxHtml(prefix) {
         '<option value="0"' + (PC_DUCK_META.duckVolume === 0 ? ' selected' : '') + '>说话时静音</option>' +
         '<option value="0.2"' + (PC_DUCK_META.duckVolume === 0.2 ? ' selected' : '') + '>压低到 20%</option>' +
       '</select>' +
-    '</div></div>';
+    '</div>' +
+    '<div class="tip" style="margin-top:8px;line-height:1.6">开启真人避让需允许本 APP 使用麦克风，用于检测真人说话并压低 AI 语音；无需配置 TTS。若未弹出授权窗口，请到手机系统设置中开启麦克风权限后重试。</div></div>';
 }
 
 function paintVuMeter(prefix, pct, db, ducked, enabled, thresholdDb) {
@@ -543,7 +544,7 @@ function bindVuMeter(prefix) {
     try {
       if (PC_DUCK_CTRL.isEnabled()) PC_DUCK_CTRL.stop();
       else { await PC_DUCK_CTRL.start(); toast('麦克风实时监听已开启'); }
-    } catch (e) { toast(e.message || '无法访问麦克风'); }
+    } catch (e) { toast((e.message || '无法访问麦克风') + '。请检查系统麦克风权限并重启 APP 后重试'); }
   };
   const th = document.getElementById(prefix + 'DuckThresh');
   if (th) th.oninput = () => {
@@ -673,7 +674,7 @@ function openQuickVoiceRecorder(onCreated) {
         if ($('#recClock')) $('#recClock').textContent = sec.toFixed(1) + 's / 15s';
         if (sec >= 15) $('#rvStopRec').click();
       }, 100);
-    } catch (e) { toast('麦克风启动失败：' + (e.message || '请检查权限')); }
+    } catch (e) { toast('麦克风启动失败：' + (e.message || '请检查权限') + '。请检查系统麦克风权限并重启 APP 后重试'); }
   };
 
   $('#rvStopRec').onclick = () => {
