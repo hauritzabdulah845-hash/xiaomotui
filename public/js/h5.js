@@ -277,9 +277,27 @@
       syncChromeStatus();
       try { syncVoiceWatch(); } catch (e) { /* 轮询可视化失败不影响主流程 */ }
       if (!silent) renderApp();
+      handleDyAuthReturn();
     } catch (e) {
       if (!silent) toast(e.message);
     }
+  }
+
+  /* 抖音 OAuth 回跳处理：回调 302 回 /app?dyAuth=1&dyOk=&dyMsg=，登录态就绪后消费一次 */
+  let dyReturnHandled = false;
+  function handleDyAuthReturn() {
+    if (dyReturnHandled || !STATE.token) return;
+    const q = new URLSearchParams(location.search);
+    if (q.get('dyAuth') !== '1') return;
+    dyReturnHandled = true;
+    const ok = q.get('dyOk') === '1';
+    const msg = q.get('dyMsg') || (ok ? '授权成功' : '授权未完成');
+    q.delete('dyAuth'); q.delete('dyOk'); q.delete('dyMsg');
+    const rest = q.toString();
+    history.replaceState(null, '', location.pathname + (rest ? '?' + rest : ''));
+    switchTab('mine');
+    toast(msg);
+    openPlatformAuthSheet();
   }
 
   function activeTask() {
@@ -1816,6 +1834,72 @@
   /* -------- 开播任务新建/编辑抽屉（含 8 种播报模式、16 方言、主辅音色、报时预览） -------- */
 
   /** 企业实名认证表单（商户端，证件号脱敏回填、明文不出前端日志） */
+  /* 平台授权（抖音 OAuth 绑定）：与 PC「平台授权」页同一套接口，移动端整页跳转授权 */
+  async function openPlatformAuthSheet() {
+    let st = null;
+    try { st = await api('/api/douyin/status'); } catch (e) { toast(e.message); return; }
+    const accounts = (st && st.accounts) || [];
+    const configured = !!(st && st.configured);
+    const mock = !!(st && st.mock);
+    const accHTML = accounts.length ? accounts.map((a) => `
+      <div class="list-card" style="margin-bottom:8px;padding:12px">
+        <div style="display:flex;align-items:center;gap:8px">
+          <b style="font-size:14px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(a.nickname || '抖音账号')}</b>
+          <span class="pill ${a.status === '已授权' ? 'ok' : 'muted'}" style="flex-shrink:0">${esc(a.status || '未知')}</span>
+        </div>
+        <div style="font-size:14px;color:var(--ink-2);line-height:1.6;margin-top:4px">
+          ${esc(a.source || '')}${a.scope ? ' · 范围 ' + esc(a.scope) : ''}<br>
+          令牌到期：${fmtTime(a.expiresAt)}
+        </div>
+        <div style="display:flex;gap:8px;margin-top:8px">
+          <button class="m-btn" style="flex:1" data-dy-refresh="${esc(a.id)}">${IC.refresh} 刷新令牌</button>
+          <button class="m-btn danger" style="flex:1" data-dy-unbind="${esc(a.id)}" data-dy-name="${esc(a.nickname || '该账号')}">解绑</button>
+        </div>
+      </div>`).join('') : '<div class="empty-state" style="padding:14px">暂无已绑定抖音账号</div>';
+    const topHTML = configured ? `
+        <button class="m-btn primary block" id="dyBindBtn">绑定抖音账号</button>
+        <div style="font-size:14px;color:var(--ink-2);line-height:1.6;margin-top:8px">点击后将跳转抖音授权页，确认授权后自动返回本页。${mock ? '<br><span class="pill warn">演示模式已开启</span>' : ''}</div>
+        ${mock ? '<button class="m-btn block" id="dyDemoBtn" style="margin-top:8px">添加演示账号（本地测试）</button>' : ''}
+      ` : `
+        <div style="font-size:14px;color:var(--ink-2);line-height:1.6">平台尚未配置抖音应用，暂时无法绑定。请联系平台管理员在 PC 后台「平台授权」页填写 Client Key 与回调地址后再试。</div>
+        <button class="m-btn block" id="dyBindBtn" style="margin-top:8px">绑定抖音账号</button>
+      `;
+    openSheet('平台授权', `
+        ${topHTML}
+        <div style="font-size:14px;font-weight:600;margin:14px 0 8px">已绑定账号</div>
+        ${accHTML}
+      `, '', (body) => {
+        const bindBtn = body.querySelector('#dyBindBtn');
+        if (bindBtn) bindBtn.onclick = async () => {
+          if (!configured) { toast('平台尚未配置抖音应用，请联系平台管理员完成配置'); return; }
+          try {
+            const d = await api('/api/douyin/auth-url?source=h5');
+            if (d && d.url) location.href = d.url;
+            else toast('授权链接生成失败，请重试');
+          } catch (e) { toast(e.message); }
+        };
+        const demoBtn = body.querySelector('#dyDemoBtn');
+        if (demoBtn) demoBtn.onclick = async () => {
+          try { await api('/api/douyin/demo', 'POST', {}); toast('演示账号已添加'); await reloadDB(true); openPlatformAuthSheet(); }
+          catch (e) { toast(e.message); }
+        };
+        body.querySelectorAll('[data-dy-refresh]').forEach((b) => {
+          b.onclick = async () => {
+            try { await api('/api/douyin/refresh', 'POST', { id: b.dataset.dyRefresh }); toast('令牌已刷新'); await reloadDB(true); openPlatformAuthSheet(); }
+            catch (e) { toast(e.message); }
+          };
+        });
+        body.querySelectorAll('[data-dy-unbind]').forEach((b) => {
+          b.onclick = async () => {
+            const ok = await confirmSheet('确认解绑抖音账号「' + (b.dataset.dyName || '') + '」？解绑后获客与私信模块将无法再调用该账号的授权令牌。', '确认解绑');
+            if (!ok) { openPlatformAuthSheet(); return; }
+            try { await api('/api/socialAccounts/' + b.dataset.dyUnbind, 'DELETE'); toast('已解绑'); await reloadDB(true); openPlatformAuthSheet(); }
+            catch (e) { toast(e.message); }
+          };
+        });
+      });
+  }
+
   function openRealNameSheet() {
     const a = STATE.db.realNameAuth || {};
     const industries = ['餐饮美食', '美业丽人', '服饰穿搭', '食品生鲜', '3C数码家电', '酒旅景区', '家居日百', '教育培训', '汽车车品', '通用电商', '其他'];
@@ -3657,6 +3741,18 @@
         <button class="m-btn primary block" id="mineRealNameBtn" style="margin-top:8px">${((STATE.db.realNameAuth || {}).status === '已驳回') ? '修改后重新提交' : '填写 / 查看认证资料'}</button>
       </div>
 
+      <!-- 平台授权（抖音 OAuth 绑定） -->
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">${IC.link} 平台授权</span>
+          <span class="pill ${(STATE.db.socialAccounts || []).length ? 'ok' : 'muted'}">${(STATE.db.socialAccounts || []).length ? '已绑定 ' + (STATE.db.socialAccounts || []).length + ' 个' : '未绑定'}</span>
+        </div>
+        <div style="font-size:14px;color:var(--ink-2);line-height:1.6">
+          绑定抖音账号后，获客与私信模块可调用授权令牌。授权在抖音页面完成，完成后自动返回本页。
+        </div>
+        <button class="m-btn primary block" id="minePlatformAuthBtn" style="margin-top:8px">绑定 / 管理抖音账号</button>
+      </div>
+
       <!-- 卡密兑换与持卡夹 -->
       <div class="card">
         <div class="card-head">
@@ -3758,6 +3854,7 @@
 
     $('#btnFullStatement').onclick = openStatementSheet;
     if ($('#mineRealNameBtn')) $('#mineRealNameBtn').onclick = openRealNameSheet;
+    if ($('#minePlatformAuthBtn')) $('#minePlatformAuthBtn').onclick = openPlatformAuthSheet;
     $('#mineRechargeBtn').onclick = openRechargeSheet;
     if ($('#minePreflightBtn')) $('#minePreflightBtn').onclick = openPreflightTemplateSheet;
     if ($('#mineFloatBtn')) $('#mineFloatBtn').onclick = async () => {

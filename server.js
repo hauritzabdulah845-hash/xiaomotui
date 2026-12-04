@@ -1689,12 +1689,13 @@ function dySaveAccount(user, token, mock) {
   saveDB();
   return rec;
 }
-function dyBuildAuthUrl() {
+function dyBuildAuthUrl(source) {
   const c = dyConfig();
   if (!c.douyinClientKey || !c.douyinRedirectUri) throw new Error('请先在「抖音授权账号」中配置 ClientKey 与回调地址');
   const state = uid() + uid();
   const ctx = store.context();
-  dyStates.set(state, { createdAt: Date.now(), tenantId: ctx ? ctx.dataTenant : PLATFORM_TENANT });
+  // source 区分发起端：pc 走弹窗 postMessage 回传，h5 走整页跳转、回调后 302 回 /app
+  dyStates.set(state, { createdAt: Date.now(), tenantId: ctx ? ctx.dataTenant : PLATFORM_TENANT, source: source === 'h5' ? 'h5' : 'pc' });
   const q = new URLSearchParams({
     client_key: c.douyinClientKey,
     response_type: 'code',
@@ -4596,6 +4597,11 @@ const server = http.createServer(async (req, res) => {
         const acc = await withTenant(tenantId, () => dyHandleCallback(code, state));
         ok = true; message = '授权成功：' + acc.nickname;
       } catch (e) { message = e.message || '授权失败'; }
+      // H5 发起的授权：整页跳转回 /app 并带结果参数（移动端无 opener，弹窗回传不可用）
+      if (saved.source === 'h5') {
+        const back = '/app?dyAuth=1&dyOk=' + (ok ? '1' : '0') + '&dyMsg=' + encodeURIComponent(String(message).slice(0, 120));
+        res.writeHead(302, { Location: back }); return res.end();
+      }
       const html = '<!doctype html><meta charset="utf-8"><title>抖音授权结果</title>' +
         '<style>body{font-family:system-ui,"Microsoft YaHei",sans-serif;display:grid;place-items:center;height:100vh;margin:0;background:#f5f7fb;color:#182337}' +
         '.box{background:#fff;border:1px solid #e4e9f3;border-radius:16px;padding:36px 42px;box-shadow:0 12px 34px rgba(30,50,100,.1);text-align:center;max-width:420px}' +
@@ -5224,7 +5230,17 @@ const server = http.createServer(async (req, res) => {
           store.audit(ctx, '系统', '抖音授权配置', patch.douyinClientKey || '', mergeSummary(r).slice(0, 300), ctx.ip);
           return json(res, 200, { code: 200, msg: '配置已保存', ignored: r.ignored });
         }
-        if (p === '/api/douyin/auth-url' && req.method === 'GET') return json(res, 200, { code: 200, data: dyBuildAuthUrl() });
+        if (p === '/api/douyin/auth-url' && req.method === 'GET') return json(res, 200, { code: 200, data: dyBuildAuthUrl(u.searchParams.get('source') || '') });
+        // H5 平台授权页专用：只下发配置状态与账号摘要，令牌一律不回前端（连掩码都不给）
+        if (p === '/api/douyin/status' && req.method === 'GET') {
+          const c = dyConfig();
+          const accounts = (DB.socialAccounts || []).map(a => ({
+            id: a.id, platform: a.platform || '抖音', nickname: a.nickname || '', avatar: a.avatar || '',
+            status: a.status || '', source: a.source || '', scope: a.scope || '',
+            expiresAt: a.expiresAt || '', refreshExpiresAt: a.refreshExpiresAt || '', updatedAt: a.updatedAt || ''
+          }));
+          return json(res, 200, { code: 200, data: { configured: !!(c.douyinClientKey && c.douyinRedirectUri), mock: !!c.douyinMock, accounts } });
+        }
         if (p === '/api/douyin/refresh' && req.method === 'POST') return json(res, 200, { code: 200, data: await dyRefreshAccount(data.id) });
         if (p === '/api/douyin/demo' && req.method === 'POST') {
           const rec = dySaveAccount({ open_id: 'demo_' + uid(), nickname: '演示抖音账号' },
