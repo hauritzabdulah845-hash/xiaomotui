@@ -40,6 +40,7 @@ const payLib = require('./lib/payment');
 const clientPackager = require('./lib/client-packager');
 const barrageCol = require('./lib/barrage-collector');
 const liveSchedule = require('./lib/live-schedule');
+const fileLog = require('./lib/file-logger');
 
 /** 声音槽位单价（算力/个）：purchaseVoiceSlot 扣费与前端展示共用一处口径 */
 const VOICE_SLOT_PRICE = 50;
@@ -72,6 +73,13 @@ const OFFLINE_ACTIONS = new Set([
 
 const ROOT = __dirname;
 const PUBLIC = path.join(ROOT, 'public');
+/* 服务端日志落盘（按天滚动到 logs/，写入前脱敏；FILE_LOG=0 可关，LOG_DIR 可改目录） */
+if (process.env.FILE_LOG !== '0') fileLog.init(process.env.LOG_DIR || path.join(ROOT, 'logs'));
+process.on('uncaughtException', (e) => {
+  try { fileLog.error('process', 'uncaughtException: ' + (e && e.stack ? e.stack : e)); } catch (x) { /* 忽略 */ }
+  console.error(e);
+  process.exit(1);
+});
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(ROOT, 'data'));
 const LEGACY_JSON = path.join(DATA_DIR, 'db.json');   // 旧版单文件数据，仅用于一次性迁移
 const DB_FILE = path.join(DATA_DIR, 'omnigrowth.db');
@@ -354,11 +362,8 @@ function seed() {
     /* 播报流水：话术 / 报时 / 插话 每次进段落都记一条，供复盘 */
     livePlayLogs: [],
     liveSessions: [],
-    /* 卡密：兑换直播时长或音频合成字数 */
-    cardKeys: [
-      { id: uid(), code: 'XM-8F2K-3Q7D', product: '直播时长', quota: 10, unit: '小时', status: '未使用', batch: '演示批次', createdAt: now() },
-      { id: uid(), code: 'XM-5T9B-6M1P', product: '合成字数', quota: 50000, unit: '字', status: '未使用', batch: '演示批次', createdAt: now() }
-    ],
+    /* 卡密：兑换直播时长或音频合成字数（种子不写死任何卡密值，正式卡密由平台在后台生成） */
+    cardKeys: [],
     liveChats: [
       { id: uid(), room: '示例企业号直播间', user: '直播间观众', content: '课程适合零基础吗？', direction: '收到', createdAt: now() }
     ],
@@ -1263,6 +1268,7 @@ function audit(action, target, detail) {
     const ctx = store.context();
     if (ctx) store.audit(ctx, '业务操作', action, target || '', detail || '', ctx.ip || '');
   } catch (e) { /* 审计失败不影响主流程 */ }
+  try { fileLog.info('audit', String(action || '') + ' ' + String(target || '') + ' ' + String(detail || '')); } catch (e) { /* 日志失败不影响主流程 */ }
 }
 function logTask(module, action, detail) {
   (DB.taskLogs || (DB.taskLogs = [])).unshift({ id: uid(), module, action, detail: detail || '', createdAt: now() });
@@ -1545,24 +1551,31 @@ function runLiveSchedulerTick(nowMs) {
   } catch (e) { console.error('[live-schedule] tick: ' + e.message); }
   return actions;
 }
-function completeAcq(task) {
-  itemStatusDone(task);
-  const names = ['张先生', '李女士', '王经理', '陈总', '刘女士'];
-  const n = Math.min(Number(task.count) || 50, 10);
-  for (let i = 0; i < n; i++) {
-    (DB.customers || (DB.customers = [])).unshift({ id: uid(), name: names[rand(names.length)], platform: task.platform || '抖音', tag: '新线索', phone: '1' + [3,5,7,8,9][rand(5)] + '****' + String(1000 + rand(8999)), address: ['成都', '重庆', '北京', '上海', '广州'][rand(5)], source: task.type || '关键词获客', account: task.account || '', status: '新线索', createdAt: now() });
-  }
-  logTask('智能获客', task.type || '获客任务', '采集 ' + n + ' 条线索');
-}
-function itemStatusDone(item) { if (item) { item.status = '已完成'; item.finishedAt = now(); } }
+/**
+ * 服务重启恢复（诚实口径，2026-12-05 正式使用清理）：
+ * - 音色复刻「训练中」且已拿到服务商音色 ID（mode=real）：轮询器重启后会继续向服务商查真实状态，
+ *   保持「训练中」等待真实结果，不假标完成；没有服务商任务的（演示模式/未提交成功）标「训练失败」待重试。
+ * - 获客任务「执行中」：执行器已下线，无法续跑，标「已中断」（原代码会随机生成假线索，已删除）。
+ * - 视频合成「合成中」：标「合成失败」待重试，不假标完成。
+ * - 实名「审核中」：等待平台人工审核，重启不改变其状态，保持原样（原代码假标「已认证」已删除）。
+ */
 function recoverPending() {
+  let recovered = 0;
   store.forEachTenant(() => {
-    (DB.voiceClones || []).forEach(v => { if (v.status === '训练中') { v.status = '训练完成'; v.finishedAt = now(); } });
-    (DB.acqTasks || []).forEach(t => { if (t.status === '执行中') completeAcq(t); });
-    (DB.videoGenTasks || []).forEach(v => { if (v.status === '合成中') { v.status = '已完成'; v.finishedAt = now(); } });
-    (DB.identity || []).forEach(v => { if (v.status === '审核中') v.status = '已认证'; });
-    saveDB();
+    let changed = false;
+    (DB.voiceClones || []).forEach(v => {
+      if (v.status !== '训练中') return;
+      if (v.mode === 'real' && v.providerVoiceId) return; // 轮询器会续查服务商真实状态
+      v.status = '训练失败';
+      v.failReason = '服务重启中断，请重新训练';
+      v.failedAt = now();
+      changed = true; recovered++;
+    });
+    (DB.acqTasks || []).forEach(t => { if (t.status === '执行中') { t.status = '已中断'; t.finishedAt = now(); changed = true; recovered++; } });
+    (DB.videoGenTasks || []).forEach(v => { if (v.status === '合成中') { v.status = '合成失败'; v.finishedAt = now(); changed = true; recovered++; } });
+    if (changed) saveDB();
   });
+  if (recovered) fileLog.warn('recover', '服务重启恢复：' + recovered + ' 条未完成任务已标失败/中断（不假完成）');
 }
 recoverPending();
 
@@ -1802,11 +1815,6 @@ function generatePortrait(p) {
   const name = p.name || '示例企业';
   const industry = p.industry || '企业服务';
   return `${name}是一家专注于${industry}领域的企业。\n核心客户：中小微企业主、决策层管理者。\n主要诉求：降低获客成本、提升品牌声量、提高转化效率。\n内容方向：行业干货、案例拆解、趋势解读、产品价值。\n建议关键词：${industry}、数字化转型、低成本获客、AI营销。`;
-}
-function generateOpinion(p) {
-  const brand = p.brand || '本品牌';
-  const comp = p.competitor || '主要竞品';
-  return `【${brand} 舆情分析报告】\n\n一、概览：近7天品牌相关声量${rand(900) + 100}条，正面占比${60 + rand(30)}%，主要讨论集中在产品效果与服务体验。\n二、竞品对比：${comp}声量略高，但内容同质化严重；${brand}在专业内容深度上具备优势。\n三、风险提示：部分用户反馈价格敏感，建议在内容中强化长期价值与案例证明。\n四、行动建议：1）加大短视频渠道内容密度；2）建立关键词舆情周报机制；3）针对高意向评论设置自动回复。`;
 }
 
 /**
@@ -4407,6 +4415,14 @@ function gatePage403(entry, host) {
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://localhost');
   const p = u.pathname;
+  /* 请求落盘日志：只记方法/路径/状态/耗时（不记 query 与请求体，防令牌进日志） */
+  const reqStart = Date.now();
+  res.on('finish', () => {
+    if (!p.startsWith('/api/')) return;
+    const line = req.method + ' ' + p + ' ' + res.statusCode + ' ' + (Date.now() - reqStart) + 'ms';
+    if (res.statusCode >= 500) fileLog.error('http', line);
+    else fileLog.info('http', line);
+  });
 
   if (req.method === 'OPTIONS') {
     if (p === '/api/barrage/ingest') {
@@ -5542,6 +5558,7 @@ const server = http.createServer(async (req, res) => {
     });
   } catch (e) {
     const code = e.status || 400;
+    fileLog.error('http', req.method + ' ' + p + ' 处理异常：' + String(e && e.stack ? e.stack : e).slice(0, 600));
     return json(res, code, { code, msg: e.message || '请求处理失败' });
   }
 });
@@ -5577,6 +5594,7 @@ const backupJob = startBackupScheduler();
 
 server.listen(PORT, HOST, () => {
   const s = store.stats();
+  fileLog.info('server', '智讯云播 v' + PRODUCT_VERSION + ' 已启动，监听 ' + HOST + ':' + PORT + '，租户 ' + s.tenants + ' 个 / 记录 ' + s.docs + ' 条');
   console.log('');
   console.log('智讯云播 Zhixun LiveCloud v' + PRODUCT_VERSION + ' 已启动');
   console.log('监听地址：' + HOST + ':' + PORT + (HOST === '0.0.0.0' ? '（局域网可直接访问，仅建议内网调试）' : '（仅本机，外部需经 HTTPS 反代）'));
