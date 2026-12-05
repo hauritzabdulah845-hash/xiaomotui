@@ -735,6 +735,9 @@
     const bSlogan = br.slogan || '一人控多场 · AI 助播 · 8 种音频编排 · 实时弹幕场控';
     const tr = br.trial || { days: 14, liveHours: 10, ttsChars: 130000 };
     const brandCode = br.code || new URLSearchParams(location.search).get('brand') || '';
+    // 平台开关「允许自助注册试用」默认关：关时隐藏免费开通入口（人工模式，账号由平台开通）
+    const regOpen = !(br && br.allowSelfRegister === false);
+    if (!regOpen && authMode === 'reg') authMode = 'login';
     root.innerHTML = `
       <div class="auth-screen">
         <div class="auth-logo">
@@ -745,7 +748,7 @@
 
         <div class="segmented" style="margin-bottom:16px">
           <button class="seg-btn ${authMode === 'login' ? 'active' : ''}" data-amode="login">账号登录</button>
-          <button class="seg-btn ${authMode === 'reg' ? 'active' : ''}" data-amode="reg">免费开通(${tr.days || 3}天)</button>
+          ${regOpen ? `<button class="seg-btn ${authMode === 'reg' ? 'active' : ''}" data-amode="reg">免费开通(${tr.days || 3}天)</button>` : ''}
         </div>
 
         ${authMode === 'login' ? `
@@ -759,13 +762,18 @@
           </div>
           <button class="m-btn primary block" id="h5LoginBtn" style="margin-top:6px;padding:12px">立即进入 APP</button>
 
-          <div class="demo-quick-box">
+          ${regOpen ? `<div class="demo-quick-box">
             <span>快捷入口（首次使用推荐点右上角「免费开通」，即送试用礼包）：</span>
             <div style="display:flex;gap:8px">
               <button class="m-btn sm primary" style="flex:1" id="h5GoRegQuick">30秒免费注册体验</button>
               <button class="m-btn sm" style="flex:1" data-quick="admin">平台超管端 (admin)</button>
             </div>
-          </div>
+          </div>` : `<div class="demo-quick-box">
+            <span>账号由平台开通，请使用平台发放的账号登录。</span>
+            <div style="display:flex;gap:8px">
+              <button class="m-btn sm" style="flex:1" data-quick="admin">平台超管端 (admin)</button>
+            </div>
+          </div>`}
         ` : `
           <div class="form-field">
             <label>企业 / 直播团队名称 *</label>
@@ -3860,7 +3868,7 @@
           <button class="m-btn sm" id="mineCapsBtn">${IC.phone} 13平台能力表</button>
           <button class="m-btn sm" id="minePwdBtn">${IC.lock} 修改登录密码</button>
           ${(window.ZX_SHELL && window.ZX_SHELL.ENV && window.ZX_SHELL.ENV.inShell) ? `<button class="m-btn sm" id="mineFloatBtn">悬浮控场球</button>` : ''}
-          ${isAdmin ? `<button class="m-btn sm" id="mineResetDemoBtn">${IC.refresh} 恢复演示数据</button>` : ''}
+          ${(STATE.ctx && STATE.ctx.isPlatform) ? `<button class="m-btn sm" id="mineResetDemoBtn">${IC.refresh} 恢复演示数据（平台超管）</button>` : ''}
         </div>
         <div style="display:flex;gap:8px;margin-top:10px">
           <a class="m-btn sm block" href="/" style="text-decoration:none">${IC.monitor} 切回 PC 管理后台</a>
@@ -3965,6 +3973,8 @@
     const resetBtn = $('#mineResetDemoBtn');
     if (resetBtn) {
       resetBtn.onclick = async () => {
+        if (!confirm('确认恢复初始演示数据？当前企业数据将被覆盖。')) return;
+        if (!confirm('再次确认：恢复将覆盖当前企业全部业务数据且不可恢复，确定继续？')) return;
         try {
           stopWsClient();
           await api('/api/action/resetDemo', 'POST', {});
@@ -4257,8 +4267,8 @@
         '在线购买套餐 · ' + esc((d.brand && d.brand.name) || '智讯云播'),
         `
           <div style="font-size:12.5px;color:var(--ink-3);margin-bottom:8px">
-            支付方式：<b>${esc(pay.configured ? pay.provider : '演示沙箱')}</b>
-            ${pay.configured ? '（下单后等待支付回调自动入账）' : '（测试阶段可模拟付款核销）'}
+            支付方式：<b>${esc(pay.configured ? pay.provider : (pay.mockAllowed ? '演示沙箱' : '未配置在线支付'))}</b>
+            ${pay.configured ? '（下单后等待支付回调自动入账）' : (pay.mockAllowed ? '（测试阶段可模拟付款核销）' : '（请联系平台管理员线下收款后手动入账）')}
           </div>
           ${pkgs.map((p) => `
             <div class="list-card" style="padding:11px;margin-bottom:8px">

@@ -169,9 +169,11 @@ function seed() {
       ttsProvider: '', ttsBaseUrl: '', ttsApiKey: '', ttsModel: '',
       ttsVoice: '', ttsFormat: 'mp3', ttsTimeoutMs: 12000, ttsRetries: 2,
       voiceCloneTargetModel: 'cosyvoice-v3.5-flash',
-      // 商业化支付通道（留空 = 沙箱模拟支付）
+      // 平台开关：允许自助注册试用（默认关=人工模式，账号由平台开通；env ZX_ALLOW_SELF_REGISTER=1 可兜底打开）
+      allowSelfRegister: false,
+      // 商业化支付通道（留空 = 未配在线支付；沙箱模拟核销默认禁止，平台管理员可在 OEM 页显式开启）
       payProvider: 'mock', payAppId: '', payPublicKey: '', payPrivateKey: '',
-      payWebhookSecret: '', payNotifyUrl: '', payMockEnabled: true,
+      payWebhookSecret: '', payNotifyUrl: '', payMockEnabled: false,
       // 四维屏蔽防线（问题词/回复词/屏蔽用户/主播自发回避昵称）
       blockedQuestionWords: [], blockedReplyWords: [], blockedUsers: [], hostNicknames: [],
     },
@@ -532,7 +534,14 @@ function getPlatformHostedSettings() {
     voiceCloneTargetModel: ps.voiceCloneTargetModel || process.env.ZX_VOICE_CLONE_TARGET_MODEL || tts.DEFAULT_ALIYUN_MODEL,
     // 平台开关：允许租户自配 TTS Key（默认关，平台统一扣分口径；env ZX_ALLOW_TENANT_TTS_KEY=1 可兜底打开）
     allowTenantTtsKey: ps.allowTenantTtsKey === true || process.env.ZX_ALLOW_TENANT_TTS_KEY === '1',
+    // 平台开关：允许自助注册试用（默认关，人工模式口径；env ZX_ALLOW_SELF_REGISTER=1 可兜底打开）
+    allowSelfRegister: ps.allowSelfRegister === true || process.env.ZX_ALLOW_SELF_REGISTER === '1',
   };
+}
+
+/** 自助注册是否开放（平台开关默认关；关时 /api/register 拒绝，账号只能由平台开通） */
+function selfRegisterOpen() {
+  return getPlatformHostedSettings().allowSelfRegister === true;
 }
 
 /** 解析实际生效的 TTS/克隆配置（永不向租户前端泄露平台原密钥）。
@@ -4246,6 +4255,10 @@ async function doLogin(req, res, data) {
 const registerThrottle = new Map();   // ip -> { n, resetAt }
 
 async function doRegister(req, res, data) {
+  // 平台开关「允许自助注册试用」默认关（人工模式：账号由平台开通）；关时直接拒绝
+  if (!selfRegisterOpen()) {
+    return json(res, 403, { code: 403, msg: '平台已关闭自助注册，请联系平台开通账号' });
+  }
   const ip = ipOf(req);
   const regMax = Math.max(1, Number(process.env.REGISTER_IP_LIMIT) || 8);
   const rth = registerThrottle.get(ip);
@@ -4454,7 +4467,8 @@ const server = http.createServer(async (req, res) => {
     // 公开白标品牌 & 客户端下载包（登录页/落地页/打包脚本直接拉取，不含敏感密钥）
     if (p === '/api/brand' && req.method === 'GET' && !req.headers.authorization) {
       const br = currentBrand(req, { code: u.searchParams.get('brand') || '' });
-      return json(res, 200, { code: 200, data: brandLib.publicBrandView(br) });
+      // 登录页据此决定是否展示「免费开通」入口（平台开关默认关时隐藏）
+      return json(res, 200, { code: 200, data: Object.assign(brandLib.publicBrandView(br), { allowSelfRegister: selfRegisterOpen() }) });
     }
     if (p === '/api/client/downloads' && req.method === 'GET') {
       const br = currentBrand(req, { code: u.searchParams.get('brand') || '' });
@@ -4779,9 +4793,11 @@ const server = http.createServer(async (req, res) => {
         }
         if (p === '/api/pay/mock/confirm' && req.method === 'POST') {
           const payCfg = getPlatformPaySettings();
-          const realPay = payLib.payConfigured(payCfg);
-          if (realPay && payCfg.payMockEnabled === false) {
-            return json(res, 403, { code: 403, msg: '平台已启用真实支付通道，禁止模拟付款确认' });
+          // 沙箱模拟核销默认禁止：只有平台管理员在 OEM 页显式开启「允许沙箱演示核销」才放行，
+          // 否则租户点「模拟付款」即可自助入账、绕过人工收款模式。
+          if (payCfg.payMockEnabled !== true) {
+            const realPay = payLib.payConfigured(payCfg);
+            return json(res, 403, { code: 403, msg: realPay ? '平台已启用真实支付通道，禁止模拟付款确认' : '平台未开启沙箱演示核销，模拟付款不可用，请联系平台管理员线下收款后手动入账' });
           }
           const orderNo = String(data.orderNo || data.id || '').trim();
           if (!orderNo) return json(res, 400, { code: 400, msg: '缺少 orderNo' });
@@ -4799,7 +4815,7 @@ const server = http.createServer(async (req, res) => {
             payPrivateKey: s.payPrivateKey ? '******' : '',
             payWebhookSecret: s.payWebhookSecret ? '******' : '',
             payNotifyUrl: s.payNotifyUrl || '',
-            payMockEnabled: s.payMockEnabled !== false,
+            payMockEnabled: s.payMockEnabled === true,
           }) });
         }
         if (p === '/api/pay/config' && req.method === 'POST') {
@@ -4810,10 +4826,14 @@ const server = http.createServer(async (req, res) => {
           if (patch.payPrivateKey === '******') delete patch.payPrivateKey;
           if (patch.payWebhookSecret === '******') delete patch.payWebhookSecret;
           const out = withTenant(PLATFORM_TENANT, () => {
+            const prevPayMockEnabled = (DB.settings || {}).payMockEnabled === true;
             const r = mergeSettings(patch); saveDB();
-            return { r, desc: payLib.describePay(DB.settings) };
+            return { r, prevPayMockEnabled, desc: payLib.describePay(DB.settings) };
           });
           store.audit(ctx, '平台', '支付配置', patch.payProvider || '', mergeSummary(out.r).slice(0, 200), ctx.ip);
+          if ('payMockEnabled' in patch && (patch.payMockEnabled === true) !== out.prevPayMockEnabled) {
+            store.audit(ctx, '平台', '沙箱模拟核销开关', patch.payMockEnabled === true ? '开' : '关', '允许沙箱演示核销由' + (out.prevPayMockEnabled ? '开' : '关') + '改为' + (patch.payMockEnabled === true ? '开' : '关') + '（开=租户可模拟付款自助入账，仅测试阶段）', ctx.ip);
+          }
           return json(res, 200, { code: 200, msg: '支付配置已保存', data: out.desc });
         }
 
@@ -5292,6 +5312,7 @@ const server = http.createServer(async (req, res) => {
             voiceCloneTargetModel: s.voiceCloneTargetModel || tts.DEFAULT_ALIYUN_MODEL,
             ttsReady: tts.configured(s),
             allowTenantTtsKey: s.allowTenantTtsKey === true,
+            allowSelfRegister: s.allowSelfRegister === true,
           } });
         }
         if (p === '/api/platform/hosted-keys' && req.method === 'POST') {
@@ -5301,23 +5322,29 @@ const server = http.createServer(async (req, res) => {
             'aiProvider', 'aiBaseUrl', 'aiModel', 'aiApiKey',
             'ttsProvider', 'ttsBaseUrl', 'ttsModel', 'ttsVoice', 'ttsFormat', 'ttsApiKey', 'voiceCloneTargetModel',
             'allowTenantTtsKey',
+            'allowSelfRegister',
           ].forEach((k) => { if (k in data) patch[k] = data[k]; });
           if (patch.aiApiKey === '******') delete patch.aiApiKey;
           if (patch.ttsApiKey === '******') delete patch.ttsApiKey;
           const out = withTenant(PLATFORM_TENANT, () => {
             const prevAllowTenantTtsKey = (DB.settings || {}).allowTenantTtsKey === true;
+            const prevAllowSelfRegister = (DB.settings || {}).allowSelfRegister === true;
             const r = mergeSettings(patch);
             saveDB();
-            return { r, prevAllowTenantTtsKey, aiReady: ai.configured(DB.settings || {}), ttsReady: tts.configured(DB.settings || {}) };
+            return { r, prevAllowTenantTtsKey, prevAllowSelfRegister, aiReady: ai.configured(DB.settings || {}), ttsReady: tts.configured(DB.settings || {}) };
           });
           store.audit(ctx, '平台', '托管密钥池配置', patch.ttsProvider || patch.aiProvider || '', mergeSummary(out.r).slice(0, 200), ctx.ip);
           if ('allowTenantTtsKey' in patch && (patch.allowTenantTtsKey === true) !== out.prevAllowTenantTtsKey) {
             store.audit(ctx, '平台', '租户自配TTS开关', patch.allowTenantTtsKey === true ? '开' : '关', '允许租户自配 TTS Key 由' + (out.prevAllowTenantTtsKey ? '开' : '关') + '改为' + (patch.allowTenantTtsKey === true ? '开' : '关') + '（关=强制走平台池扣分）', ctx.ip);
           }
+          if ('allowSelfRegister' in patch && (patch.allowSelfRegister === true) !== out.prevAllowSelfRegister) {
+            store.audit(ctx, '平台', '自助注册开关', patch.allowSelfRegister === true ? '开' : '关', '允许自助注册试用由' + (out.prevAllowSelfRegister ? '开' : '关') + '改为' + (patch.allowSelfRegister === true ? '开' : '关') + '（关=人工模式，账号由平台开通）', ctx.ip);
+          }
           return json(res, 200, { code: 200, msg: '平台托管密钥池已更新（密钥加密落盘，租户不可见）', data: {
             aiReady: out.aiReady,
             ttsReady: out.ttsReady,
             allowTenantTtsKey: getPlatformHostedSettings().allowTenantTtsKey,
+            allowSelfRegister: getPlatformHostedSettings().allowSelfRegister,
           } });
         }
         /* -------- 平台白标 OEM 品牌管理（强制平台上下文，防 impersonate 读写错租户） -------- */
@@ -5444,6 +5471,10 @@ const server = http.createServer(async (req, res) => {
           }
           if (ADMIN_ONLY_ACTIONS.has(name) && !isAdmin(ctx.role)) {
             return json(res, 403, { code: 403, msg: '该操作仅管理员可执行' });
+          }
+          // 重置演示数据会整租户覆盖业务数据：仅平台超管可执行（租户管理员也不行），防误触/滥用
+          if (name === 'resetDemo' && ctx.tenantId !== PLATFORM_TENANT) {
+            return json(res, 403, { code: 403, msg: '重置演示数据仅平台超管可执行' });
           }
           const out = await handleAction(name, data, req);
           store.audit(ctx, '动作', name, String(data.id || data.title || data.word || ''), JSON.stringify(data).slice(0, 300), ctx.ip);

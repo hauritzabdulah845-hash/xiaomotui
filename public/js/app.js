@@ -204,10 +204,13 @@ function renderLogin() {
     const bSlogan = (BRAND && BRAND.slogan) || '智讯网络科技 · 直播语音中控';
     const tr = (BRAND && BRAND.trial) || { days: 14, liveHours: 10, ttsChars: 130000 };
     const brandCode = (BRAND && BRAND.code) || new URLSearchParams(location.search).get('brand') || '';
+    // 平台开关「允许自助注册试用」默认关：关时隐藏免费开通入口（人工模式，账号由平台开通）
+    const regOpen = !(BRAND && BRAND.allowSelfRegister === false);
+    if (!regOpen && tab === 'reg') tab = 'login';
     $('#loginRoot').innerHTML = '<div class="login-page"><div class="login-card">' +
       '<h1>' + esc(bName) + '</h1><p>' + esc(bSlogan) + '</p>' +
       '<div class="login-tabs"><button data-tab="login" class="' + (tab === 'login' ? 'on' : '') + '">登录</button>' +
-      '<button data-tab="reg" class="' + (tab === 'reg' ? 'on' : '') + '">免费开通</button></div>' +
+      (regOpen ? '<button data-tab="reg" class="' + (tab === 'reg' ? 'on' : '') + '">免费开通</button>' : '') + '</div>' +
       (tab === 'login'
         ? '<div class="field"><label>账号</label><input id="lu" autocomplete="username" placeholder="请输入登录账号"></div>' +
           '<div class="field"><label>密码</label><input id="lp" type="password" autocomplete="current-password" placeholder="请输入密码"></div>' +
@@ -2707,7 +2710,7 @@ function systemHTML() {
     '<div class="field"><label>服务到期</label><input id="sExpire" type="date" value="' + esc(String(s.serviceExpire||'').slice(0,10)) + '"></div>' +
     '</div><div style="margin-top:16px"><button class="btn primary" id="saveSettings">保存配置</button></div></div>' +
     '<div class="panel box"><h3>数据管理</h3><div class="quick">' +
-    '<button id="btnExport">导出全部数据</button><button id="btnImport">导入数据</button><button id="btnReset">重置演示数据</button>' +
+    '<button id="btnExport">导出全部数据</button><button id="btnImport">导入数据</button>' + (isPlatform() ? '<button id="btnReset">重置演示数据（平台超管）</button>' : '') +
     '</div><div class="tip">数据保存在服务端 SQLite（data/omnigrowth.db），按租户隔离。建议定期导出备份。导入会覆盖本企业全部业务数据，不会影响其他企业。</div>' +
     '<h3 style="margin-top:20px">服务状态</h3><div class="tip">版本 2.3.0 · 多租户直播语音版（共 22 个模块 / 40 个有效动作 / 1 条 WS 指令流）。已接云播控与浏览器播放器；GEO 与矩阵发布线已下线；上线前的证书、口令、字段加密状态请到「安全与上线检查」查看。</div></div>' +
     '<div class="panel box" style="grid-column:1/-1"><h3>语音合成与音色复刻（TTS）</h3>' +
@@ -2754,7 +2757,12 @@ function bindSystem() {
     inp.onchange = () => { const f = inp.files[0]; if (!f) return; const r = new FileReader(); r.onload = async () => { try { await api('/api/action/importAll','POST',{ data: JSON.parse(r.result) }); toast('导入成功'); await reload(); } catch(e){ toast(e.message); } }; r.readAsText(f); };
     inp.click();
   };
-  $('#btnReset').onclick = async () => { if (!confirm('确认重置为演示数据？当前企业数据将被覆盖。')) return; await api('/api/action/resetDemo','POST',{}); toast('已重置'); await reload(); };
+  const btnReset = $('#btnReset');
+  if (btnReset) btnReset.onclick = async () => {
+    if (!confirm('确认重置为演示数据？当前企业数据将被覆盖。')) return;
+    if (!confirm('再次确认：重置将覆盖当前企业全部业务数据且不可恢复，确定继续？')) return;
+    await api('/api/action/resetDemo','POST',{}); toast('已重置'); await reload();
+  };
 
   const saveTts = $('#saveTts');
   const ttsProvSel = $('#ttsProvider');
@@ -3649,8 +3657,8 @@ async function openPackageCheckout() {
       '<tr><td class="mono">' + esc(o.orderNo) + '</td><td>' + esc(o.title) + '</td><td>¥' + esc(o.amountYuan) + '</td><td>' + badge(o.status === 'paid' ? '已完成' : '待支付') + '</td>' +
       '<td>' + (o.status !== 'paid' && pay.mockAllowed ? '<button class="btn mini primary" data-mock-pay="' + esc(o.orderNo) + '">模拟付款</button>' : esc(String(o.paidAt || '').slice(0, 16).replace('T', ' '))) + '</td></tr>'
     ).join('');
-    const html = '<div class="tip" style="margin-bottom:12px">当前支付通道：<b>' + esc(pay.configured ? pay.provider : '演示沙箱 (mock)') + '</b>' +
-      (pay.configured ? '（下单后等待支付回调自动核销）' : '（平台暂未配真实支付密钥，可使用下方演示付款验证闭环）') + '</div>' +
+    const html = '<div class="tip" style="margin-bottom:12px">当前支付通道：<b>' + esc(pay.configured ? pay.provider : (pay.mockAllowed ? '演示沙箱 (mock)' : '未配置在线支付')) + '</b>' +
+      (pay.configured ? '（下单后等待支付回调自动核销）' : (pay.mockAllowed ? '（平台暂未配真实支付密钥，可使用下方演示付款验证闭环）' : '（请联系平台管理员线下收款后手动入账）')) + '</div>' +
       '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">' + cards + '</div>' +
       '<h4 style="margin:16px 0 8px">最近订单</h4>' +
       '<div class="table-wrap"><table><thead><tr><th>订单号</th><th>套餐</th><th>金额</th><th>状态</th><th>操作</th></tr></thead><tbody>' +
@@ -3756,6 +3764,7 @@ async function loadOem() {
       '<div class="field"><label>默认兜底音色</label><input id="hkTtsVoice" value="' + esc(hRes.ttsVoice || '') + '"></div>' +
       '<div class="field"><label>复刻目标模型</label><input id="hkVcModel" value="' + esc(hRes.voiceCloneTargetModel || 'cosyvoice-v3.5-flash') + '"></div>' +
       '<div class="field"><label>允许租户自配 TTS Key</label><select id="hkAllowTenantTtsKey"><option value="0"' + (hRes.allowTenantTtsKey === true ? '' : ' selected') + '>关闭（默认 · 强制走平台池，按合成字数扣算力分）</option><option value="1"' + (hRes.allowTenantTtsKey === true ? ' selected' : '') + '>开启（租户可自配，自配不扣平台算力）</option></select></div>' +
+      '<div class="field"><label>允许自助注册试用</label><select id="hkAllowSelfRegister"><option value="0"' + (hRes.allowSelfRegister === true ? '' : ' selected') + '>关闭（默认 · 人工模式，账号由平台开通）</option><option value="1"' + (hRes.allowSelfRegister === true ? ' selected' : '') + '>开启（任何人可自助注册试用租户）</option></select></div>' +
       '</div><div style="margin-top:14px"><button class="btn primary" id="saveHostedKeys">保存平台托管密钥池</button></div>' +
       '<div class="tip">新注册商家无需填写 Key 即可直接使用 AI 话术、TTS 合成与声音复刻（可在「系统设置」关闭托管兜底）。密钥 AES-256-GCM 加密存储且绝不下发前端。</div></div>' +
       '<div class="panel box"><h3>商业化支付通道配置（平台统一收单）</h3>' +
@@ -3767,7 +3776,7 @@ async function loadOem() {
       '</select></div>' +
       '<div class="field"><label>应用 AppId / 商户号</label><input id="payAppId" value="' + esc(pRes.payAppId || '') + '"></div>' +
       '<div class="field"><label>回调通知地址 (Notify URL)</label><input id="payNotifyUrl" value="' + esc(pRes.payNotifyUrl || '') + '" placeholder="留空自动使用当前域名 /api/pay/callback"></div>' +
-      '<div class="field"><label>允许沙箱演示核销</label><select id="payMockEnabled"><option value="1"' + (pRes.payMockEnabled !== false ? ' selected' : '') + '>允许（测试阶段）</option><option value="0"' + (pRes.payMockEnabled === false ? ' selected' : '') + '>禁止（生产强校验）</option></select></div>' +
+      '<div class="field"><label>允许沙箱演示核销</label><select id="payMockEnabled"><option value="0"' + (pRes.payMockEnabled === true ? '' : ' selected') + '>禁止（默认 · 生产口径，租户不可模拟付款自助入账）</option><option value="1"' + (pRes.payMockEnabled === true ? ' selected' : '') + '>允许（仅测试阶段，开启记审计）</option></select></div>' +
       '<div class="field full"><label>Webhook HMAC Secret（留空或保持 ****** 不修改）</label><input id="payWebhookSecret" type="password" value="' + esc(pRes.payWebhookSecret || '') + '"></div>' +
       '<div class="field full"><label>支付宝公钥 (RSA2 Public Key PEM/Base64)</label><textarea id="payPublicKey" rows="3">' + esc(pRes.payPublicKey || '') + '</textarea></div>' +
       '<div class="field full"><label>商户应用私钥（留空或保持 ****** 不修改）</label><input id="payPrivateKey" type="password" value="' + esc(pRes.payPrivateKey || '') + '"></div>' +
@@ -3798,6 +3807,7 @@ async function loadOem() {
           ttsVoice: $('#hkTtsVoice').value.trim(),
           voiceCloneTargetModel: $('#hkVcModel').value.trim() || 'cosyvoice-v3.5-flash',
           allowTenantTtsKey: $('#hkAllowTenantTtsKey').value === '1',
+          allowSelfRegister: $('#hkAllowSelfRegister').value === '1',
         });
         toast('平台托管共享密钥池已加密保存');
         await loadOem();
