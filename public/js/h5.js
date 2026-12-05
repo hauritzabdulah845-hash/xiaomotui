@@ -1153,14 +1153,14 @@
 
       <!-- 核心资产卡 -->
       <div class="hero-card">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-          <div style="min-width:0">
-            <span style="font-size:12px;color:var(--ink-2)">可用直播时长余额</span>
+        <div class="hero-summary" style="display:flex;align-items:center;justify-content:space-between">
+          <div class="hero-summary-copy">
+            <span class="hero-balance-label" style="font-size:12px;color:var(--ink-2)">可用直播时长余额</span>
             <div class="hero-balance-num">
               ${Number(bal['直播时长'] || 0).toFixed(1)} <small style="font-size:13px;font-weight:500;color:var(--ink-2)">小时</small>
             </div>
           </div>
-          <div style="display:flex;gap:7px;flex-shrink:0">
+          <div class="hero-summary-actions" style="display:flex;gap:7px">
             <button class="m-btn sm" id="heroRedeemBtn">${IC.ticket} 兑卡密</button>
           </div>
         </div>
