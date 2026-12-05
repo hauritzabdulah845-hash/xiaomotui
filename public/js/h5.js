@@ -1412,7 +1412,7 @@
       </div>
 
       <!-- 贴直播间链接接弹幕：开播链路必经一步，常驻显眼入口（无任务时点按自动建任务） -->
-      <div id="pasteLinkEntry" role="button" style="display:flex;align-items:center;gap:10px;margin:10px 12px 0;padding:12px 14px;border-radius:14px;background:linear-gradient(135deg,rgba(109,40,217,0.35),rgba(99,102,241,0.18));border:1px solid rgba(167,139,250,0.45);cursor:pointer;min-height:44px">
+      <div id="pasteLinkEntry" role="button" style="display:flex;align-items:center;gap:10px;margin:10px 12px 0;padding:12px 14px;border-radius:14px;background:linear-gradient(135deg,rgba(109,40,217,0.35),rgba(20, 184, 166,0.18));border:1px solid rgba(167,139,250,0.45);cursor:pointer;min-height:44px">
         <div style="flex:1;min-width:0">
           <div style="font-size:15px;font-weight:700;color:#fff">${IC.link} 贴直播间链接 · 接弹幕</div>
           <div id="pasteLinkSub" style="font-size:12.5px;color:var(--ink-2);margin-top:2px;line-height:1.5">贴抖音 / B站 / 快手直播间链接或分享口令，观众弹幕自动进来触发回复</div>
@@ -1535,8 +1535,8 @@
           const actId = t.activeProductId || t.productId || '';
           const actP = prods.find((x) => x.id === actId) || prods[0];
           return `
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;padding:7px 10px;border-radius:10px;background:rgba(99,102,241,0.12);border:1px solid rgba(99,102,241,0.28)">
-              <span style="font-size:12.5px;color:#e0e7ff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${IC.bag} 讲解：<b>${esc(actP ? actP.name : '未关联')}</b></span>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;padding:7px 10px;border-radius:10px;background:rgba(20, 184, 166,0.12);border:1px solid rgba(20, 184, 166,0.28)">
+              <span style="font-size:12.5px;color:#ccfbf1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${IC.bag} 讲解：<b>${esc(actP ? actP.name : '未关联')}</b></span>
               <button class="m-btn sm" id="btnSwitchProd" type="button" style="flex-shrink:0">${IC.refresh} 切下一品</button>
             </div>
           `;
@@ -1596,7 +1596,7 @@
           ${LIVE_WS.pendingReplies.map((pr) => `
             <div style="padding:8px;border-radius:8px;background:rgba(255,255,255,0.04);margin-bottom:6px;font-size:12px">
               <div><b>${esc(pr.nickname || '观众')}</b>：${esc(pr.content || '')}</div>
-              <div style="color:#93c5fd;margin:4px 0">${esc(pr.text || pr.reply || '')}</div>
+              <div style="color:#6ee7b7;margin:4px 0">${esc(pr.text || pr.reply || '')}</div>
               <div style="display:flex;gap:6px">
                 <button class="m-btn sm primary" data-h5-prapp="${esc(pr.id)}">${IC.check} 播</button>
                 <button class="m-btn sm" data-h5-prskp="${esc(pr.id)}">略</button>
@@ -4010,7 +4010,7 @@
             <div style="display:flex;align-items:center;justify-content:space-between;padding:7px 10px;border-radius:9px;background:var(--bg-0);border:1px solid var(--line);margin-bottom:5px;font-size:12px"
                  ${c.status === '未使用' ? `data-pick-card="${esc(c.code)}" style="cursor:pointer"` : ''}>
               <div>
-                <code style="color:#a5b4fc;font-weight:600">${esc(c.code)}</code>
+                <code style="color:#5eead4;font-weight:600">${esc(c.code)}</code>
                 <span style="color:var(--ink-2);margin-left:6px">${esc(c.product)} +${c.quota}${esc(c.unit)}</span>
               </div>
               <span class="pill ${c.status === '未使用' ? 'ok' : 'muted'}">${esc(c.status)}</span>
@@ -4473,7 +4473,7 @@
                 <div>
                   <div class="list-card-title">${esc(p.name)} ${p.tag ? `<span class="pill ok">${esc(p.tag)}</span>` : ''}</div>
                   <div style="font-size:12.5px;color:var(--ink-3)">${esc(p.desc || '')}</div>
-                  <div style="font-size:12.5px;color:#a5b4fc;margin-top:3px">含 ${p.liveHours || 0}h 时长 · ${p.ttsChars || 0} 字 · ${p.days || 0} 天</div>
+                  <div style="font-size:12.5px;color:#5eead4;margin-top:3px">含 ${p.liveHours || 0}h 时长 · ${p.ttsChars || 0} 字 · ${p.days || 0} 天</div>
                 </div>
                 <div style="text-align:right;flex-shrink:0">
                   <div style="font-size:16px;font-weight:700;color:#fff">¥${esc(p.priceYuan)}</div>

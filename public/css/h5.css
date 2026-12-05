@@ -1,34 +1,40 @@
 /* ==========================================================================
    智讯云播 · AI 直播语音 APP（H5 端 & PC 手机壳演示台）
-   Theme: Dark Live Tech (曜石暗夜 + 电光紫蓝 + 翡翠/直播霓虹)
+   Theme: Dark Live Tech B+（深绿黑底 + 青绿主渐变 + 品牌紫点缀，2026-12-05 改版）
+   色板只认 :root 变量：换肤改这里即可，组件里不再写死颜色。
    ========================================================================== */
 
 :root {
-  --bg-stage: #05070e;
-  --bg-0: #080b14;
-  --bg-1: #0f1424;
-  --bg-2: #161d33;
-  --bg-3: #1e2744;
-  --bg-glass: rgba(15, 20, 36, 0.84);
-  --line: rgba(148, 163, 210, 0.12);
-  --line-strong: rgba(148, 163, 210, 0.24);
-  --ink: #f1f5ff;
-  --ink-2: #b4c0dc;
-  --ink-3: #8b9cc4;
-  --brand: #6366f1;
-  --brand-2: #3b82f6;
-  --cyan: #06b6d4;
+  --bg-stage: #030a08;
+  --bg-0: #071613;
+  --bg-1: #0a1f1a;
+  --bg-2: #0e2a23;
+  --bg-3: #15382e;
+  --bg-glass: rgba(10, 31, 26, 0.86);
+  --line: rgba(94, 234, 212, 0.13);
+  --line-strong: rgba(94, 234, 212, 0.26);
+  --ink: #eafff6;
+  --ink-2: #a9dccb;
+  --ink-3: #84bfa9;
+  --brand: #14b8a6;
+  --brand-2: #22c55e;
+  --cyan: #2dd4bf;
+  --accent: #6d28d9;
+  --accent-2: #9333ea;
+  --accent-icon: #c084fc;
+  --accent-soft: #c4b5fd;
   --live: #f43f5e;
-  --ok: #10b981;
+  --ok: #22c55e;
   --warn: #f59e0b;
-  --grad-brand: linear-gradient(135deg, #6366f1 0%, #3b82f6 55%, #06b6d4 100%);
+  --grad-brand: linear-gradient(135deg, #0f766e 0%, #12805c 50%, #15803d 100%);
+  --grad-accent: linear-gradient(135deg, #6d28d9 0%, #9333ea 100%);
   --grad-live: linear-gradient(135deg, #f43f5e 0%, #ec4899 55%, #8b5cf6 100%);
-  --grad-card: linear-gradient(160deg, rgba(99, 102, 241, 0.18) 0%, rgba(15, 20, 36, 0.92) 55%, rgba(6, 182, 212, 0.10) 100%);
-  --grad-gold: linear-gradient(135deg, rgba(245, 158, 11, 0.22) 0%, rgba(30, 39, 68, 0.92) 100%);
+  --grad-card: linear-gradient(160deg, rgba(20, 184, 166, 0.16) 0%, rgba(10, 31, 26, 0.92) 55%, rgba(34, 197, 94, 0.08) 100%);
+  --grad-gold: linear-gradient(135deg, rgba(245, 158, 11, 0.22) 0%, rgba(14, 42, 35, 0.92) 100%);
   --radius-xl: 20px;
-  --radius-lg: 16px;
-  --radius-md: 12px;
-  --radius-sm: 9px;
+  --radius-lg: 18px;
+  --radius-md: 13px;
+  --radius-sm: 10px;
   --shadow-card: 0 10px 30px rgba(0, 0, 0, 0.35);
 }
 
@@ -72,7 +78,7 @@ input, textarea {
 .card-title .ic {
   width: 17px;
   height: 17px;
-  color: #a5b4fc;
+  color: #5eead4;
 }
 
 button {
@@ -95,8 +101,8 @@ button {
   gap: 42px;
   padding: 20px 32px;
   background:
-    radial-gradient(640px circle at 22% 18%, rgba(99, 102, 241, 0.16), transparent 65%),
-    radial-gradient(580px circle at 80% 82%, rgba(6, 182, 212, 0.13), transparent 65%),
+    radial-gradient(640px circle at 22% 18%, rgba(20, 184, 166, 0.16), transparent 65%),
+    radial-gradient(580px circle at 80% 82%, rgba(45, 212, 191, 0.13), transparent 65%),
     var(--bg-stage);
 }
 
@@ -119,12 +125,12 @@ body:not(.show-deck) .studio-deck {
   width: 4px;
 }
 .studio-deck::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 210, 0.2);
+  background: rgba(94, 234, 212, 0.2);
   border-radius: 99px;
 }
 
 .deck-card {
-  background: rgba(15, 20, 36, 0.78);
+  background: rgba(10, 31, 26, 0.78);
   border: 1px solid var(--line);
   border-radius: 18px;
   padding: 18px;
@@ -139,9 +145,9 @@ body:not(.show-deck) .studio-deck {
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.5px;
-  color: #93c5fd;
-  background: rgba(59, 130, 246, 0.14);
-  border: 1px solid rgba(59, 130, 246, 0.32);
+  color: #6ee7b7;
+  background: rgba(34, 197, 94, 0.14);
+  border: 1px solid rgba(34, 197, 94, 0.32);
   padding: 3px 10px;
   border-radius: 999px;
   margin-bottom: 10px;
@@ -201,12 +207,12 @@ body:not(.show-deck) .studio-deck {
 }
 
 .deck-pill:hover {
-  border-color: rgba(99, 102, 241, 0.45);
+  border-color: rgba(20, 184, 166, 0.45);
   color: var(--ink);
 }
 
 .deck-pill.active {
-  background: rgba(99, 102, 241, 0.22);
+  background: rgba(20, 184, 166, 0.22);
   border-color: var(--brand);
   color: #fff;
   font-weight: 600;
@@ -235,7 +241,7 @@ body:not(.show-deck) .studio-deck {
 
 .deck-btn:hover {
   background: var(--bg-3);
-  border-color: rgba(99, 102, 241, 0.45);
+  border-color: rgba(20, 184, 166, 0.45);
   color: #fff;
   transform: translateY(-1px);
 }
@@ -272,7 +278,7 @@ body:not(.show-deck) .studio-deck {
 .deck-link:hover {
   border-color: var(--brand-2);
   color: #fff;
-  background: rgba(59, 130, 246, 0.12);
+  background: rgba(34, 197, 94, 0.12);
 }
 
 /* ==========================================================================
@@ -286,11 +292,11 @@ body:not(.show-deck) .studio-deck {
   flex-shrink: 0;
   border-radius: 50px;
   padding: 11px;
-  background: linear-gradient(145deg, #2b3554 0%, #121728 45%, #232d4b 100%);
+  background: linear-gradient(145deg, #1a4638 0%, #0c231d 45%, #123329 100%);
   box-shadow:
     0 0 0 1px rgba(255, 255, 255, 0.12) inset,
     0 30px 80px rgba(0, 0, 0, 0.72),
-    0 0 60px rgba(99, 102, 241, 0.14);
+    0 0 60px rgba(20, 184, 166, 0.14);
   transition: width 0.25s ease, height 0.25s ease, border-radius 0.25s ease;
 }
 
@@ -308,9 +314,9 @@ body:not(.show-deck) .studio-deck {
   top: 138px;
   width: 3px;
   height: 58px;
-  background: #2b3554;
+  background: #1a4638;
   border-radius: 3px 0 0 3px;
-  box-shadow: 0 74px 0 #2b3554;
+  box-shadow: 0 74px 0 #1a4638;
 }
 
 .phone-shell::after {
@@ -320,7 +326,7 @@ body:not(.show-deck) .studio-deck {
   top: 185px;
   width: 3px;
   height: 82px;
-  background: #2b3554;
+  background: #1a4638;
   border-radius: 0 3px 3px 0;
 }
 
@@ -350,7 +356,7 @@ body:not(.show-deck) .studio-deck {
   font-size: 12px;
   font-weight: 600;
   color: var(--ink);
-  background: rgba(8, 11, 20, 0.9);
+  background: rgba(7, 22, 19, 0.9);
   backdrop-filter: blur(12px);
   position: relative;
   z-index: 20;
@@ -387,7 +393,7 @@ body:not(.show-deck) .studio-deck {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #475569;
+  background: #3f6b5c;
 }
 
 .dynamic-island.live-active .island-dot {
@@ -408,7 +414,7 @@ body:not(.show-deck) .studio-deck {
   align-items: center;
   width: 20px;
   height: 10px;
-  border: 1.2px solid rgba(241, 245, 255, 0.7);
+  border: 1.2px solid rgba(234, 255, 246, 0.7);
   border-radius: 3px;
   padding: 1px;
   position: relative;
@@ -420,7 +426,7 @@ body:not(.show-deck) .studio-deck {
   top: 2px;
   width: 1.5px;
   height: 4px;
-  background: rgba(241, 245, 255, 0.7);
+  background: rgba(234, 255, 246, 0.7);
   border-radius: 0 1px 1px 0;
 }
 .bat-icon i {
@@ -466,7 +472,7 @@ body.mode-full .phone-screen {
   z-index: 90;
   padding: 6px 12px;
   border-radius: 99px;
-  background: rgba(15, 20, 36, 0.85);
+  background: rgba(10, 31, 26, 0.85);
   border: 1px solid var(--line-strong);
   color: var(--ink-2);
   font-size: 12px;
@@ -486,7 +492,7 @@ body.mode-full .floating-exit-full {
   z-index: 90;
   padding: 6px 12px;
   border-radius: 99px;
-  background: rgba(15, 20, 36, 0.85);
+  background: rgba(10, 31, 26, 0.85);
   border: 1px solid var(--line-strong);
   color: var(--ink-2);
   font-size: 12px;
@@ -554,7 +560,7 @@ body.real-device .demo-quick-box {
   width: 3px;
 }
 .app-viewport::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 210, 0.18);
+  background: rgba(94, 234, 212, 0.18);
   border-radius: 99px;
 }
 
@@ -564,7 +570,7 @@ body.real-device .demo-quick-box {
   right: 0;
   bottom: 0;
   z-index: 30;
-  background: rgba(10, 14, 26, 0.88);
+  background: rgba(6, 18, 15, 0.88);
   backdrop-filter: blur(22px);
   -webkit-backdrop-filter: blur(22px);
   border-top: 1px solid var(--line);
@@ -607,9 +613,9 @@ body.real-device .demo-quick-box {
 }
 
 .tab-btn.active svg {
-  color: #818cf8;
+  color: var(--accent-icon);
   transform: translateY(-1px);
-  filter: drop-shadow(0 2px 8px rgba(99, 102, 241, 0.55));
+  filter: drop-shadow(0 2px 8px rgba(168, 85, 247, 0.55));
 }
 
 .tab-live-dot {
@@ -688,7 +694,7 @@ body.real-device .demo-quick-box {
 
 .hero-card {
   background: var(--grad-card);
-  border: 1px solid rgba(99, 102, 241, 0.28);
+  border: 1px solid rgba(20, 184, 166, 0.28);
   border-radius: var(--radius-xl);
   padding: 16px;
   box-shadow: var(--shadow-card);
@@ -705,7 +711,7 @@ body.real-device .demo-quick-box {
   width: 130px;
   height: 130px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(99, 102, 241, 0.28), transparent 70%);
+  background: radial-gradient(circle, rgba(20, 184, 166, 0.28), transparent 70%);
   pointer-events: none;
 }
 
@@ -750,7 +756,7 @@ body.real-device .demo-quick-box {
 
 .card-more {
   font-size: 12px;
-  color: #818cf8;
+  color: #2dd4bf;
   font-weight: 500;
   padding: 10px 4px;
   margin: -10px -4px;
@@ -764,7 +770,7 @@ body.real-device .demo-quick-box {
 }
 
 .metric-box {
-  background: rgba(8, 11, 20, 0.52);
+  background: rgba(7, 22, 19, 0.52);
   border: 1px solid var(--line);
   border-radius: 12px;
   padding: 10px;
@@ -813,7 +819,7 @@ body.real-device .demo-quick-box {
   min-width: 40px;
   height: 5px;
   border-radius: 99px;
-  background: rgba(148, 163, 210, 0.16);
+  background: rgba(94, 234, 212, 0.16);
   overflow: hidden;
 }
 .setup-bar i {
@@ -843,7 +849,7 @@ body.real-device .demo-quick-box {
   background: none;
 }
 button.setup-step:active {
-  background: rgba(99, 102, 241, 0.08);
+  background: rgba(20, 184, 166, 0.08);
 }
 .setup-mark {
   width: 24px;
@@ -949,14 +955,14 @@ button.setup-step:active {
 }
 
 /* 8 宫格底色收敛到品牌色系：蓝紫渐变系 + 中性石板灰，不再彩虹拼凑 */
-.kk-c1 { background: linear-gradient(135deg, #6366f1, #4f46e5); }
-.kk-c2 { background: linear-gradient(135deg, #3b82f6, #2563eb); }
-.kk-c3 { background: linear-gradient(135deg, #06b6d4, #0284c7); }
-.kk-c4 { background: linear-gradient(135deg, #8b5cf6, #7c3aed); }
-.kk-c5 { background: linear-gradient(135deg, #64748b, #475569); }
-.kk-c6 { background: linear-gradient(135deg, #4f46e5, #3730a3); }
-.kk-c7 { background: linear-gradient(135deg, #0ea5e9, #0369a1); }
-.kk-c8 { background: linear-gradient(135deg, #334155, #1e293b); }
+.kk-c1 { background: linear-gradient(135deg, var(--brand), var(--accent)); }
+.kk-c2 { background: linear-gradient(135deg, var(--brand-2), #0d9488); }
+.kk-c3 { background: linear-gradient(135deg, var(--cyan), #0d9488); }
+.kk-c4 { background: linear-gradient(135deg, var(--accent-2), var(--accent)); }
+.kk-c5 { background: linear-gradient(135deg, #5f8a7a, #3f6b5c); }
+.kk-c6 { background: linear-gradient(135deg, var(--accent), #4c1d95); }
+.kk-c7 { background: linear-gradient(135deg, #14b8a6, #0f766e); }
+.kk-c8 { background: linear-gradient(135deg, #1d3d33, #10261f); }
 
 /* 徽章与标签 */
 .pill {
@@ -967,9 +973,9 @@ button.setup-step:active {
   border-radius: 999px;
   font-size: 12px;
   font-weight: 600;
-  background: rgba(99, 102, 241, 0.16);
-  color: #a5b4fc;
-  border: 1px solid rgba(99, 102, 241, 0.26);
+  background: rgba(20, 184, 166, 0.16);
+  color: #5eead4;
+  border: 1px solid rgba(20, 184, 166, 0.26);
   white-space: nowrap;
 }
 
@@ -992,7 +998,7 @@ button.setup-step:active {
 }
 
 .pill.muted {
-  background: rgba(148, 163, 210, 0.1);
+  background: rgba(94, 234, 212, 0.1);
   color: var(--ink-2);
   border-color: var(--line);
 }
@@ -1023,7 +1029,7 @@ button.setup-step:active {
   background: var(--grad-brand);
   border-color: transparent;
   color: #fff;
-  box-shadow: 0 6px 18px rgba(59, 130, 246, 0.32);
+  box-shadow: 0 6px 18px rgba(34, 197, 94, 0.32);
 }
 
 .m-btn.live-btn {
@@ -1034,7 +1040,7 @@ button.setup-step:active {
 }
 
 .m-btn.ok-btn {
-  background: linear-gradient(135deg, #10b981, #059669);
+  background: linear-gradient(135deg, var(--ok), #16a34a);
   border-color: transparent;
   color: #fff;
 }
@@ -1081,10 +1087,10 @@ button.setup-step:active {
 }
 
 .seg-btn.active {
-  background: var(--bg-3);
+  background: var(--grad-accent);
   color: #fff;
   font-weight: 600;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 2px 10px rgba(109, 40, 217, 0.45);
 }
 
 /* ==========================================================================
@@ -1113,10 +1119,10 @@ button.setup-step:active {
 
 .stage-monitor {
   background:
-    radial-gradient(240px circle at 85% 15%, rgba(99, 102, 241, 0.22), transparent 70%),
-    radial-gradient(200px circle at 15% 90%, rgba(6, 182, 212, 0.16), transparent 70%),
+    radial-gradient(240px circle at 85% 15%, rgba(20, 184, 166, 0.22), transparent 70%),
+    radial-gradient(200px circle at 15% 90%, rgba(45, 212, 191, 0.16), transparent 70%),
     var(--bg-1);
-  border: 1px solid rgba(99, 102, 241, 0.3);
+  border: 1px solid rgba(20, 184, 166, 0.3);
   border-radius: var(--radius-xl);
   padding: 15px;
   margin-bottom: 12px;
@@ -1127,7 +1133,7 @@ button.setup-step:active {
   border-color: rgba(244, 63, 94, 0.45);
   background:
     radial-gradient(260px circle at 85% 12%, rgba(244, 63, 94, 0.20), transparent 70%),
-    radial-gradient(220px circle at 15% 90%, rgba(99, 102, 241, 0.20), transparent 70%),
+    radial-gradient(220px circle at 15% 90%, rgba(20, 184, 166, 0.20), transparent 70%),
     var(--bg-1);
 }
 
@@ -1147,7 +1153,7 @@ button.setup-step:active {
   justify-content: space-between;
   gap: 10px;
   padding: 8px 12px;
-  background: rgba(8, 11, 20, 0.55);
+  background: rgba(7, 22, 19, 0.55);
   border: 1px solid var(--line);
   border-radius: 12px;
   margin-bottom: 10px;
@@ -1188,12 +1194,12 @@ button.setup-step:active {
   width: 3px;
   height: 5px;
   border-radius: 99px;
-  background: #475569;
+  background: #3f6b5c;
   transition: height 0.2s;
 }
 
 .eq-bars.speaking i {
-  background: linear-gradient(180deg, #38bdf8, #818cf8);
+  background: linear-gradient(180deg, #2dd4bf, #2dd4bf);
   animation: eqBounce 0.85s ease-in-out infinite;
 }
 .eq-bars.speaking i:nth-child(2n) { animation-duration: 0.62s; animation-delay: 0.1s; }
@@ -1202,7 +1208,7 @@ button.setup-step:active {
 
 /* 提词器主字幕区 */
 .prompter-box {
-  background: rgba(8, 11, 20, 0.65);
+  background: rgba(7, 22, 19, 0.65);
   border: 1px solid var(--line);
   border-radius: 14px;
   padding: 13px 14px;
@@ -1237,7 +1243,7 @@ button.setup-step:active {
 
 .prog-track {
   height: 5px;
-  background: rgba(148, 163, 210, 0.14);
+  background: rgba(94, 234, 212, 0.14);
   border-radius: 99px;
   overflow: hidden;
   margin-top: 10px;
@@ -1318,13 +1324,13 @@ button.setup-step:active {
   line-height: 1.5;
   padding: 7px 10px;
   border-radius: 10px;
-  background: rgba(8, 11, 20, 0.52);
-  border: 1px solid rgba(148, 163, 210, 0.08);
+  background: rgba(7, 22, 19, 0.52);
+  border: 1px solid rgba(94, 234, 212, 0.08);
   color: var(--ink-2);
 }
 
 .feed-item b {
-  color: #93c5fd;
+  color: #6ee7b7;
   margin-right: 4px;
 }
 
@@ -1335,8 +1341,8 @@ button.setup-step:active {
 .feed-item.reply b { color: #6ee7b7; }
 
 .feed-item.bullet {
-  border-color: rgba(99, 102, 241, 0.25);
-  background: rgba(99, 102, 241, 0.09);
+  border-color: rgba(20, 184, 166, 0.25);
+  background: rgba(20, 184, 166, 0.09);
 }
 
 .barrage-bar {
@@ -1377,7 +1383,7 @@ button.setup-step:active {
 }
 
 .mode-option.selected {
-  background: rgba(99, 102, 241, 0.16);
+  background: rgba(20, 184, 166, 0.16);
   border-color: var(--brand);
 }
 
@@ -1439,7 +1445,7 @@ button.setup-step:active {
   gap: 8px;
   margin-top: 10px;
   padding-top: 8px;
-  border-top: 1px solid rgba(148, 163, 210, 0.09);
+  border-top: 1px solid rgba(94, 234, 212, 0.09);
   font-size: 12.5px;
   color: var(--ink-3);
 }
@@ -1489,7 +1495,7 @@ button.setup-step:active {
   width: 42px;
   height: 24px;
   border-radius: 99px;
-  background: #334155;
+  background: #1d3d33;
   transition: background 0.2s;
   flex-shrink: 0;
 }
@@ -1524,7 +1530,7 @@ button.setup-step:active {
   flex-direction: column;
   justify-content: flex-start;
   background:
-    radial-gradient(280px circle at 50% 8%, rgba(99, 102, 241, 0.28), transparent 70%),
+    radial-gradient(280px circle at 50% 8%, rgba(20, 184, 166, 0.28), transparent 70%),
     var(--bg-0);
 }
 
@@ -1532,11 +1538,11 @@ button.setup-step:active {
   width: 58px;
   height: 58px;
   border-radius: 18px;
-  background: var(--grad-brand);
+  background: var(--grad-accent);
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 12px 28px rgba(99, 102, 241, 0.4);
+  box-shadow: 0 12px 28px rgba(109, 40, 217, 0.45);
   margin-bottom: 14px;
   overflow: hidden;
 }
@@ -1570,8 +1576,8 @@ button.setup-step:active {
   margin-top: 16px;
   padding: 12px;
   border-radius: 13px;
-  background: rgba(99, 102, 241, 0.09);
-  border: 1px dashed rgba(99, 102, 241, 0.35);
+  background: rgba(20, 184, 166, 0.09);
+  border: 1px dashed rgba(20, 184, 166, 0.35);
 }
 
 .demo-quick-box span {
@@ -1661,7 +1667,7 @@ button.setup-step:active {
   padding: 9px 16px;
   border-radius: 999px;
   background: rgba(22, 29, 51, 0.95);
-  border: 1px solid rgba(99, 102, 241, 0.45);
+  border: 1px solid rgba(20, 184, 166, 0.45);
   color: #fff;
   font-size: 12.5px;
   font-weight: 500;
@@ -1720,7 +1726,7 @@ button.setup-step:active {
 
 /* ---- 通用提示卡片 ---- */
 .hint-card{border-radius:14px;padding:12px 14px;margin-bottom:12px;font-size:12.5px;line-height:1.65;
-  background:rgba(90,110,255,.08);border:1px solid rgba(120,140,255,.22);color:var(--ink-2)}
+  background:rgba(20, 184, 166,.08);border:1px solid rgba(120,140,255,.22);color:var(--ink-2)}
 .hint-card.ok{background:rgba(16,185,129,.09);border-color:rgba(16,185,129,.28)}
 .hint-card.warn{background:rgba(251,191,36,.09);border-color:rgba(251,191,36,.3)}
 .hint-card-title{font-weight:600;font-size:13px;margin-bottom:4px;color:var(--ink-1)}
@@ -1731,7 +1737,7 @@ button.setup-step:active {
 /* ---- 音色卡片元信息 ---- */
 .list-card-meta{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:11px;color:var(--ink-3)}
 .list-card-meta code{font-family:ui-monospace,Menlo,monospace;font-size:10.5px;padding:2px 6px;border-radius:6px;
-  background:rgba(255,255,255,.06);color:#8fd4ff;word-break:break-all}
+  background:rgba(255,255,255,.06);color:#5eead4;word-break:break-all}
 .list-card-err{margin-top:8px;padding:8px 10px;border-radius:9px;font-size:11.5px;
   background:rgba(244,63,94,.1);border:1px solid rgba(244,63,94,.28);color:#ffb4c0}
 
@@ -1772,15 +1778,15 @@ button.setup-step:active {
 /* ---- H5 实时麦克风 VU 电平与音色试听声波 ---- */
 .h5-vu-row{display:flex;align-items:center;gap:8px;margin-top:6px}
 .h5-vu-bars{flex:1;display:grid;grid-template-columns:repeat(14,1fr);gap:2px;height:10px;padding:2px;background:rgba(0,0,0,.45);border-radius:6px}
-.h5-vu-bars i{display:block;border-radius:2px;background:rgba(148,163,210,.22);transition:background .07s}
-.h5-vu-bars i.on{background:#10b981}
+.h5-vu-bars i{display:block;border-radius:2px;background:rgba(94, 234, 212,.22);transition:background .07s}
+.h5-vu-bars i.on{background:var(--ok)}
 .h5-vu-bars i.warn{background:#f59e0b}
 .h5-vu-bars i.hot{background:#f43f5e}
 .h5-wave{display:flex;align-items:center;gap:2.5px;height:18px;flex:1}
-.h5-wave i{display:block;width:2.5px;height:5px;border-radius:99px;background:rgba(148,163,210,.38)}
+.h5-wave i{display:block;width:2.5px;height:5px;border-radius:99px;background:rgba(94, 234, 212,.38)}
 .h5-wave i:nth-child(2n){height:10px}
 .h5-wave i:nth-child(3n){height:14px}
-.h5-wave.playing i{background:#60a5fa;animation:h5WavePulse .72s ease-in-out infinite alternate}
+.h5-wave.playing i{background:#34d399;animation:h5WavePulse .72s ease-in-out infinite alternate}
 .h5-wave.playing i:nth-child(2n){animation-delay:.12s}
 .h5-wave.playing i:nth-child(3n){animation-delay:.25s}
 @keyframes h5WavePulse{from{height:4px;opacity:.55}to{height:17px;opacity:1}}
@@ -1794,8 +1800,8 @@ button.setup-step:active {
   position: relative;
   border-radius: var(--radius-xl);
   overflow: hidden;
-  border: 1px solid rgba(167, 139, 250, 0.35);
-  background: linear-gradient(120deg, #1b1440 0%, #241a5e 52%, #312e81 100%);
+  border: 1px solid rgba(45, 212, 191, 0.35);
+  background: linear-gradient(120deg, #04231d 0%, #07332a 52%, #0a4a3a 100%);
   min-height: 168px;
   margin-bottom: 14px;
   box-shadow: var(--shadow-card);
@@ -1819,8 +1825,8 @@ button.setup-step:active {
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 1px;
-  color: #c4b5fd;
-  border: 1px solid rgba(167, 139, 250, 0.5);
+  color: #5eead4;
+  border: 1px solid rgba(45, 212, 191, 0.5);
   border-radius: 999px;
   padding: 2px 9px;
   margin-bottom: 8px;
@@ -1842,12 +1848,12 @@ button.setup-step:active {
 }
 .hero-banner-points li::before {
   content: '✓';
-  color: #a78bfa;
+  color: var(--cyan);
   font-weight: 800;
   margin-right: 6px;
 }
 .hero-banner-cta {
-  background: linear-gradient(135deg, #7c3aed, #6366f1);
+  background: var(--grad-accent);
   color: #fff;
   border: none;
   border-radius: 999px;
@@ -1891,10 +1897,10 @@ button.setup-step:active {
 .core-card .cc-icon svg { width: 20px; height: 20px; }
 .core-card b { display: block; font-size: 14.5px; line-height: 1.3; }
 .core-card small { display: block; font-size: 12px; color: var(--ink-3); margin-top: 2px; line-height: 1.45; }
-.cc-purple { background: linear-gradient(135deg, #7c3aed, #6366f1); }
+.cc-purple { background: var(--grad-accent); }
 .cc-live { background: linear-gradient(135deg, #f43f5e, #ec4899); }
-.cc-cyan { background: linear-gradient(135deg, #0891b2, #06b6d4); }
-.cc-green { background: linear-gradient(135deg, #059669, #10b981); }
+.cc-cyan { background: linear-gradient(135deg, #0d9488, var(--cyan)); }
+.cc-green { background: linear-gradient(135deg, #16a34a, var(--ok)); }
 .cc-amber { background: linear-gradient(135deg, #d97706, #f59e0b); }
 
 /* 步骤条（话术生成 / 改写页，与一键开播向导同一视觉语言） */
@@ -1922,7 +1928,7 @@ button.setup-step:active {
   background: var(--line-strong);
 }
 .step-item:first-child::before { display: none; }
-.step-item.done::before { background: #7c3aed; }
+.step-item.done::before { background: var(--accent); }
 .step-dot {
   width: 26px; height: 26px;
   border-radius: 50%;
@@ -1935,13 +1941,13 @@ button.setup-step:active {
   z-index: 1;
 }
 .step-item.active .step-dot {
-  background: linear-gradient(135deg, #7c3aed, #6366f1);
+  background: var(--grad-brand);
   color: #fff;
   border-color: transparent;
-  box-shadow: 0 4px 12px rgba(124, 58, 237, 0.5);
+  box-shadow: 0 4px 12px rgba(20, 184, 166, 0.5);
 }
 .step-item.done .step-dot {
-  background: #7c3aed;
+  background: #0d9488;
   color: #fff;
   border-color: transparent;
 }
@@ -1965,7 +1971,7 @@ button.setup-step:active {
 }
 .slot-box span { display: block; font-size: 12px; color: var(--ink-3); }
 .slot-box b { display: block; font-size: 20px; font-weight: 800; color: #fff; margin-top: 2px; }
-.slot-box.hot b { color: #a78bfa; }
+.slot-box.hot b { color: var(--accent-soft); }
 
 /* 话术改写效果展示（原话术 → 变量版） */
 .effect-demo {
@@ -1975,7 +1981,7 @@ button.setup-step:active {
   padding: 11px 12px;
   margin-bottom: 12px;
 }
-.effect-demo-title { font-size: 13px; font-weight: 700; color: #c4b5fd; margin-bottom: 7px; }
+.effect-demo-title { font-size: 13px; font-weight: 700; color: var(--accent-soft); margin-bottom: 7px; }
 .effect-demo-row { font-size: 13px; line-height: 1.65; color: var(--ink-2); }
 .effect-demo-row + .effect-demo-row { margin-top: 6px; }
 .effect-demo-tag {
@@ -1986,11 +1992,11 @@ button.setup-step:active {
   margin-right: 6px;
   vertical-align: 1px;
 }
-.effect-demo-tag.src { background: rgba(148, 163, 210, 0.18); color: var(--ink-2); }
-.effect-demo-tag.dst { background: rgba(124, 58, 237, 0.35); color: #ddd6fe; }
+.effect-demo-tag.src { background: rgba(94, 234, 212, 0.18); color: var(--ink-2); }
+.effect-demo-tag.dst { background: rgba(124, 58, 237, 0.35); color: var(--accent-soft); }
 .effect-demo code {
   font-family: inherit;
-  color: #f0abfc;
+  color: #d8b4fe;
   background: rgba(240, 171, 252, 0.10);
   border-radius: 4px;
   padding: 0 3px;
@@ -2003,6 +2009,6 @@ button.setup-step:active {
 .rules-sec .rules-self {
   margin-top: 7px;
   font-size: 12.5px;
-  color: #a78bfa;
+  color: var(--accent-soft);
   line-height: 1.6;
 }
