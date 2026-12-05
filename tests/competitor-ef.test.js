@@ -172,7 +172,7 @@ test.before(async () => {
 dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'xmt-ef-test-'));
 child = spawn(process.execPath, ['server.js'], {
 cwd: ROOT,
-env: {...process.env, DATA_DIR: dataDir, PORT: String(PORT), HOST: '127.0.0.1'},
+env: {...process.env, DATA_DIR: dataDir, PORT: String(PORT), HOST: '127.0.0.1', ZX_ALLOW_SELF_REGISTER: '1'},
 stdio: ['ignore', 'pipe', 'pipe'],
 });
 child.stderr.on('data', () => {});
@@ -202,7 +202,7 @@ assert.ok(cap.data.languages.length >= 7);
 assert.ok(cap.data.presetTotal >= 55);
 });
 
-test('E1 未映射音色试听诚实降级（待通道映射，不冒充合成）', async () => {
+test('E1 未映射音色试听诚实降级（暂不可试听，不冒充合成）', async () => {
 const db = await bootstrap(tenantToken);
 const unmapped = (db.voiceClones || []).find((v) => v.presetId === 'pv-dy-gd-f');
 assert.ok(unmapped, '应有粤语预置音色');
@@ -210,7 +210,8 @@ const r = await act(tenantToken, 'previewVoice', { id: unmapped.id, text: '欢�
 assert.equal(r.j.code, 200, JSON.stringify(r.j));
 assert.equal(r.data.mode, 'text-only');
 assert.equal(r.data.mapped, false);
-assert.ok(String(r.data.reason).includes('待通道映射'));
+assert.ok(String(r.data.reason).includes('暂不可试听'));
+assert.ok(!/待通道映射|配置|服务商/.test(String(r.data.reason)), '租户文案不得带配置细节');
 });
 
 test('E4 再训练：计数落库、15 次上限、预置音色拒绝', async () => {
@@ -223,8 +224,9 @@ assert.equal(tr.data.item.trainCount, 0);
 const r1 = await act(tenantToken, 'retrainVoice', { id: vid, sampleDataUrl: TINY_WAV, sampleExt: 'wav', sampleSeconds: 9});
 assert.equal(r1.j.code, 200, JSON.stringify(r1.j));
 assert.equal(r1.data.trainCount, 1);
-assert.equal(r1.data.mode, 'demo', '无真实通道应为演示模式');
-assert.ok(String(r1.data.notice).includes('演示模式'), '演示模式须诚实标注');
+assert.equal(r1.data.mode, 'demo', '无真实通道应为本地建档');
+assert.ok(String(r1.data.notice).includes('样本已记录'), '再训练须给出中性结果文案');
+assert.ok(!/演示模式|配置/.test(String(r1.data.notice)), '租户文案不得带演示/配置字样');
 
 // 刷满到 15 次
 for (let i = 2; i <= 15; i++) {

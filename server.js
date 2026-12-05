@@ -35,10 +35,15 @@ const wsLib = require('./lib/ws-server');
 const liveAi = require('./lib/live-ai');
 const audioFrag = require('./lib/audio-fragment');
 const brandLib = require('./lib/brand');
+const pricing = require('./lib/pricing');
 const payLib = require('./lib/payment');
 const clientPackager = require('./lib/client-packager');
 const barrageCol = require('./lib/barrage-collector');
 const liveSchedule = require('./lib/live-schedule');
+const fileLog = require('./lib/file-logger');
+
+/** 声音槽位单价（算力/个）：purchaseVoiceSlot 扣费与前端展示共用一处口径 */
+const VOICE_SLOT_PRICE = 50;
 
 /**
  * 产品线裁剪：本版本只做「直播语音中控」。
@@ -68,6 +73,13 @@ const OFFLINE_ACTIONS = new Set([
 
 const ROOT = __dirname;
 const PUBLIC = path.join(ROOT, 'public');
+/* 服务端日志落盘（按天滚动到 logs/，写入前脱敏；FILE_LOG=0 可关，LOG_DIR 可改目录） */
+if (process.env.FILE_LOG !== '0') fileLog.init(process.env.LOG_DIR || path.join(ROOT, 'logs'));
+process.on('uncaughtException', (e) => {
+  try { fileLog.error('process', 'uncaughtException: ' + (e && e.stack ? e.stack : e)); } catch (x) { /* 忽略 */ }
+  console.error(e);
+  process.exit(1);
+});
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(ROOT, 'data'));
 const LEGACY_JSON = path.join(DATA_DIR, 'db.json');   // 旧版单文件数据，仅用于一次性迁移
 const DB_FILE = path.join(DATA_DIR, 'omnigrowth.db');
@@ -147,6 +159,10 @@ function checkPwd(input, stored) {
 function seed() {
   const t = Date.now();
   const day = (d) => new Date(t + d * 86400000).toISOString().slice(0, 10);
+  // 重点行业包示例：私域经营打法（普通直播 + 定稿话术，新租户开箱可见可改）
+  const privatePack = live.getIndustryPack('私域经营打法');
+  const privatePackBlocks = privatePack ? live.buildPackScript(privatePack, { seed: 'seed' }) : [];
+  const privatePackScriptId = uid();
   const d = {
     meta: { version: '1.2.0', createdAt: now(), name: '智讯云播 Zhixun LiveCloud · 直播语音版' },
     users: [
@@ -159,13 +175,17 @@ function seed() {
       aiReplyMergeEnabled: false, aiReplyMergeWindowMs: 3000, aiReplyMergeMaxItems: 3,
       aiProvider: 'local', aiBaseUrl: '', aiModel: '', aiApiKey: '',
       allowPlatformKeyPool: true,
+      // 平台统一扣分：默认不允许租户自配 TTS Key（强制走平台池扣算力）；平台管理员可在密钥池面板打开
+      allowTenantTtsKey: false,
       // TTS / 真实音色复刻（留空 = 演示模式，播报降级为浏览器朗读）
       ttsProvider: '', ttsBaseUrl: '', ttsApiKey: '', ttsModel: '',
       ttsVoice: '', ttsFormat: 'mp3', ttsTimeoutMs: 12000, ttsRetries: 2,
       voiceCloneTargetModel: 'cosyvoice-v3.5-flash',
-      // 商业化支付通道（留空 = 沙箱模拟支付）
+      // 平台开关：允许自助注册试用（默认关=人工模式，账号由平台开通；env ZX_ALLOW_SELF_REGISTER=1 可兜底打开）
+      allowSelfRegister: false,
+      // 商业化支付通道（留空 = 未配在线支付；沙箱模拟核销默认禁止，平台管理员可在 OEM 页显式开启）
       payProvider: 'mock', payAppId: '', payPublicKey: '', payPrivateKey: '',
-      payWebhookSecret: '', payNotifyUrl: '', payMockEnabled: true,
+      payWebhookSecret: '', payNotifyUrl: '', payMockEnabled: false,
       // 四维屏蔽防线（问题词/回复词/屏蔽用户/主播自发回避昵称）
       blockedQuestionWords: [], blockedReplyWords: [], blockedUsers: [], hostNicknames: [],
     },
@@ -201,7 +221,7 @@ function seed() {
       { id: uid(), name: '直播位-02', phone: '13800000000', status: '未激活', expiry: '', hours: 0, remark: '' }
     ],
     voiceClones: [
-      { id: uid(), name: '主播-晓雅', role: '主播', gender: '女声', language: '中文', dialect: '普通话', duration: '8秒', engine: '系统内置', scope: '私密', mode: 'builtin', provider: '', providerVoiceId: '', status: '训练完成', createdAt: now() }
+      { id: uid(), name: '主播-晓雅', role: '主播', gender: '女声', language: '中文', dialect: '普通话', duration: '8秒', engine: '系统内置', scope: '私密', mode: 'builtin', provider: '', providerVoiceId: '', providerVoices: { aliyun: 'longxiaochun', openai: 'nova' }, status: '训练完成', createdAt: now() }
     ],
     audioFragments: [],
     orders: [],
@@ -223,7 +243,13 @@ function seed() {
       }
     ],
     scripts: [
-      { id: uid(), scene: '带货直播', product: '企业数字化营销课程', content: '【开场】欢迎来到直播间，今天给大家带来一套真正能落地的数字化营销方法……【互动】想要资料的扣1……【逼单】今晚下单附赠私域答疑群名额……', createdAt: now() }
+      { id: uid(), scene: '带货直播', product: '企业数字化营销课程', content: '【开场】欢迎来到直播间，今天给大家带来一套真正能落地的数字化营销方法……【互动】想要资料的扣1……【逼单】今晚下单附赠私域答疑群名额……', createdAt: now() },
+      ...(privatePack ? [{
+        id: privatePackScriptId, scene: '普通直播', product: '私域经营打法',
+        industry: '私域经营打法', type: '行业模板', source: 'industry-pack',
+        content: privatePackBlocks.map((b) => '【' + b.name + '】' + b.text).join('\n\n'),
+        riskLevel: 'ok', createdAt: now(),
+      }] : []),
     ],
     customers: [
       { id: uid(), name: '王女士', platform: '抖音', tag: '意向客户', phone: '139****2210', address: '四川成都', source: '关键词获客', status: '跟进中', createdAt: now() },
@@ -318,16 +344,26 @@ function seed() {
         insert: { enabled: true, idleSeconds: 90, maxPerHour: 15, templates: [] },
         progress: { elapsedMs: 0, runningSince: 0, startedAt: 0, pausedAt: 0, lastChatAt: 0, insertCount: 0 },
         createdAt: now()
-      }
+      },
+      ...(privatePack ? [{
+        id: uid(), name: '示例 · 私域经营打法《不出门、不开口、可复制》', seatId: '', platform: '抖音',
+        liveUrl: 'https://live.douyin.com/000000000', roomId: '000000000',
+        scriptId: privatePackScriptId, status: '未开播', mode: '全自动',
+        liveType: '普通', industry: '私域经营打法',
+        language: '中文', dialect: '普通话',
+        stream: privatePackBlocks.map((b) => ({ key: b.key, name: b.name, text: b.text, minutes: 0, loop: !!b.loop })),
+        voice: { anchor: '', partners: [], rotateMinutes: 15 },
+        tellTime: { enabled: true, style: '完整', intervalMinutes: 0, template: '', quietStart: '23:00', quietEnd: '08:00', withOnline: true, anchorAt: 0 },
+        insert: { enabled: true, idleSeconds: 90, maxPerHour: 15, templates: [] },
+        progress: { elapsedMs: 0, runningSince: 0, startedAt: 0, pausedAt: 0, lastChatAt: 0, insertCount: 0 },
+        createdAt: now()
+      }] : [])
     ],
     /* 播报流水：话术 / 报时 / 插话 每次进段落都记一条，供复盘 */
     livePlayLogs: [],
     liveSessions: [],
-    /* 卡密：兑换直播时长或音频合成字数 */
-    cardKeys: [
-      { id: uid(), code: 'XM-8F2K-3Q7D', product: '直播时长', quota: 10, unit: '小时', status: '未使用', batch: '演示批次', createdAt: now() },
-      { id: uid(), code: 'XM-5T9B-6M1P', product: '合成字数', quota: 50000, unit: '字', status: '未使用', batch: '演示批次', createdAt: now() }
-    ],
+    /* 卡密：兑换直播时长或音频合成字数（种子不写死任何卡密值，正式卡密由平台在后台生成） */
+    cardKeys: [],
     liveChats: [
       { id: uid(), room: '示例企业号直播间', user: '直播间观众', content: '课程适合零基础吗？', direction: '收到', createdAt: now() }
     ],
@@ -505,18 +541,31 @@ function getPlatformHostedSettings() {
     ttsVoice: ps.ttsVoice || process.env.ZX_TTS_VOICE || '',
     ttsFormat: ps.ttsFormat || process.env.ZX_TTS_FORMAT || 'mp3',
     voiceCloneTargetModel: ps.voiceCloneTargetModel || process.env.ZX_VOICE_CLONE_TARGET_MODEL || tts.DEFAULT_ALIYUN_MODEL,
+    // 平台开关：允许租户自配 TTS Key（默认关，平台统一扣分口径；env ZX_ALLOW_TENANT_TTS_KEY=1 可兜底打开）
+    allowTenantTtsKey: ps.allowTenantTtsKey === true || process.env.ZX_ALLOW_TENANT_TTS_KEY === '1',
+    // 平台开关：允许自助注册试用（默认关，人工模式口径；env ZX_ALLOW_SELF_REGISTER=1 可兜底打开）
+    allowSelfRegister: ps.allowSelfRegister === true || process.env.ZX_ALLOW_SELF_REGISTER === '1',
   };
 }
 
-/** 解析实际生效的 TTS/克隆配置：租户自配优先，否则自动回落平台托管密钥池（永不向租户前端泄露平台原密钥） */
+/** 自助注册是否开放（平台开关默认关；关时 /api/register 拒绝，账号只能由平台开通） */
+function selfRegisterOpen() {
+  return getPlatformHostedSettings().allowSelfRegister === true;
+}
+
+/** 解析实际生效的 TTS/克隆配置（永不向租户前端泄露平台原密钥）。
+ * 平台开关 allowTenantTtsKey（默认关）：关时忽略租户自配、强制走平台池扣分，
+ * 并以 _ttsTenantKeyLocked 标记供前端提示「平台统一提供，已锁定」（已存的自配 Key 不删除）；
+ * 开时恢复「租户自配优先，否则回落平台托管密钥池」。 */
 function resolveTenantTtsSettings(rawSettings, opts) {
   const s = Object.assign({}, rawSettings || {});
-  if (tts.configured(s)) {
-    return Object.assign({}, s, { _ttsSourceMode: 'tenant' });
+  const ps = getPlatformHostedSettings();
+  const locked = !ps.allowTenantTtsKey;
+  if (!locked && tts.configured(s)) {
+    return Object.assign({}, s, { _ttsSourceMode: 'tenant', _ttsTenantKeyLocked: false });
   }
   const allowPool = s.allowPlatformKeyPool !== false && !(opts && opts.noFallback);
-  if (!allowPool) return Object.assign({}, s, { _ttsSourceMode: 'none' });
-  const ps = getPlatformHostedSettings();
+  if (!allowPool) return Object.assign({}, s, { _ttsSourceMode: 'none', _ttsTenantKeyLocked: locked });
   if (tts.configured(ps)) {
     return Object.assign({}, s, {
       ttsProvider: ps.ttsProvider,
@@ -527,9 +576,10 @@ function resolveTenantTtsSettings(rawSettings, opts) {
       ttsFormat: s.ttsFormat || ps.ttsFormat || 'mp3',
       voiceCloneTargetModel: s.voiceCloneTargetModel || ps.voiceCloneTargetModel,
       _ttsSourceMode: 'platform',
+      _ttsTenantKeyLocked: locked,
     });
   }
-  return Object.assign({}, s, { _ttsSourceMode: 'none' });
+  return Object.assign({}, s, { _ttsSourceMode: 'none', _ttsTenantKeyLocked: locked });
 }
 
 /**
@@ -595,11 +645,24 @@ function mergeAudioChunksToFile(files, ext) {
   return outName;
 }
 
+/** 租户侧中性失败文案：合成失败只告诉租户「暂时不可用」，详细原因（未配置/厂商错误/指引）只进服务端日志供运营排查 */
+const TTS_TENANT_FAIL = '语音合成暂时不可用，请稍后再试';
+function ttsFail(where, detail) {
+  try { fileLog.warn('tts', where + '：' + String(detail || '')); } catch (e) { /* 日志失败不影响主流程 */ }
+  return { ok: false, reason: TTS_TENANT_FAIL };
+}
+
 async function synthesizeFor(text, opts) {
   const o = opts || {};
+  // 所有送 TTS 的路径（整稿合成 / 分段 / 试听 / 播控实时合成）统一走这一漏斗，
+  // 在此用与播控改文同一清洗函数去掉 Markdown 符号，保证合成文本无星号残留。
+  const cleanText = liveAi.cleanSpokenText(text);
+  if (!cleanText) return { ok: false, reason: '空文本' };
   const tid = o.tenantId || PLATFORM_TENANT;
   let settings = {};
   let voice = o.voice;
+  let unmappedPreset = false;
+  let cloneNotReady = false;
   try {
     withTenant(tid, () => {
       settings = resolveTenantTtsSettings(DB.settings || {});
@@ -612,20 +675,24 @@ async function synthesizeFor(text, opts) {
         const vc = (DB.voiceClones || []).find((x) => x.id === voice || x.providerVoiceId === voice);
         if (vc && vc.providerVoiceId) voice = vc.providerVoiceId;
         else if (vc && vc.providerVoices) {
-          // 系统预置音色：按当前 TTS 服务商取映射的厂商音色 ID；无映射保持本地 id，
-          // 合成会失败并走既有降级（试听处会明确提示「待通道映射」），不拿别的音色冒充。
+          // 系统预置音色：按当前 TTS 服务商取映射的厂商音色 ID；无映射不发本地 id
+          //（厂商必然 400 拒绝、静默无声），也不拿别的音色冒充，直接降级并给出原因。
           const mapped = voicePresets.mappedVoiceId(vc, tts.pickConfig(settings).provider);
           if (mapped) voice = mapped;
+          else unmappedPreset = true;
         }
-        else if (vc && vc.mode === 'demo') voice = vc.id; // 演示音色：交给服务商默认音色兜底
+        else if (vc && vc.mode === 'real') cloneNotReady = true; // 真实克隆尚无厂商音色 ID（训练中/失败）
+        else if (vc) voice = ''; // 种子/演示/内置音色无厂商映射：交给服务商默认音色兜底（'' → 配置默认音色）
       }
     });
-  } catch (e) { return null; }
-  if (!tts.configured(settings)) return null;
+  } catch (e) { return ttsFail('音色解析失败 tenant=' + tid, e && e.message ? e.message : e); }
+  if (unmappedPreset) return { ok: false, reason: '该音色暂不可试听' };
+  if (cloneNotReady) return { ok: false, reason: '克隆音色尚未就绪，请稍后再试或换一个音色' };
+  if (!tts.configured(settings)) return ttsFail('TTS 未配置 tenant=' + tid, '平台池与租户自配均无可用 TTS Key（sourceMode=' + (settings._ttsSourceMode || 'none') + '）');
   const ext = String(settings.ttsFormat || 'mp3').replace(/^\./, '') || 'mp3';
 
   const r = await tts.synthesize({
-    text,
+    text: cleanText,
     voice,
     speed: o.speed,
     format: ext,
@@ -635,7 +702,7 @@ async function synthesizeFor(text, opts) {
     dataDir: DATA_DIR,
     config: settings,
   });
-  if (!r.ok || !r.file) return null;
+  if (!r.ok || !r.file) return ttsFail('TTS 合成失败 tenant=' + tid, r.reason || 'TTS 合成失败');
 
   const fname = path.basename(String(r.file));
   // 真实生成（非缓存命中）时：记录合成字数流水并温和扣减「合成字数」（不因余额为 0 阻断正在播的场次）
@@ -646,7 +713,7 @@ async function synthesizeFor(text, opts) {
         DB.syntheticLedgers.unshift({
           id: uid(),
           title: '云端 TTS 实时合成（' + (r.provider || '') + '）',
-          script: String(text || '').slice(0, 80),
+          script: String(cleanText || '').slice(0, 80),
           chars: r.billableChars,
           duration: Math.max(1, Math.round((r.durationMs || 1000) / 1000)) + 's',
           status: '已合成',
@@ -1077,13 +1144,13 @@ function blankTenantData(companyName, adminUser, brand) {
   if (b.slogan) base.settings.slogan = b.slogan;
   base.users = adminUser ? [adminUser] : [];
   base.ledgers = brandLib.trialLedgersFor(b, uid, now());
-  const trialHours = Math.max(1, Math.round((b.trial && b.trial.liveHours) || 10));
+  const trialHours = Math.max(1, Math.round((b.trial && b.trial.liveHours) || 2));
   const trialChars = (b.trial && b.trial.ttsChars) || 130000;
 
   if (companyName !== '平台控制台') {
     base.voiceClones = [
-      { id: uid(), name: '晓雅（甜美女主播）', role: '主播', gender: '女声', language: '中文', dialect: '普通话', engine: '系统内置', scope: '私密', duration: '系统内置', status: '训练完成', createdAt: now() },
-      { id: uid(), name: '沉稳男助播', role: '助播', gender: '男声', language: '中文', dialect: '普通话', engine: '系统内置', scope: '私密', duration: '系统内置', status: '训练完成', createdAt: now() }
+      { id: uid(), name: '晓雅（甜美女主播）', role: '主播', gender: '女声', language: '中文', dialect: '普通话', engine: '系统内置', scope: '私密', duration: '系统内置', status: '训练完成', mode: 'builtin', providerVoices: { aliyun: 'longxiaochun', openai: 'nova' }, createdAt: now() },
+      { id: uid(), name: '沉稳男助播', role: '助播', gender: '男声', language: '中文', dialect: '普通话', engine: '系统内置', scope: '私密', duration: '系统内置', status: '训练完成', mode: 'builtin', providerVoices: { aliyun: 'longshu', openai: 'onyx' }, createdAt: now() }
     ];
     // 系统预置音色目录（带货/普通话/方言/多语种/特色），新租户开箱即有
     voicePresets.ensurePresets(base.voiceClones, uid, now);
@@ -1098,6 +1165,31 @@ function blankTenantData(companyName, adminUser, brand) {
       { id: uid(), type: '关键词', keyword: '怎么拍|链接|在哪买', reply: '点屏幕下方购物车 1 号链接就能直接拍，现在下单优先安排发货~', enabled: '启用', matchType: '包含', priority: 8, minIntervalSeconds: 12, createdAt: now() },
       { id: uid(), type: '关键词', keyword: '发货|快递|几天到', reply: '今天拍下的订单 48 小时内按顺序发出，支持七天无理由退换~', enabled: '启用', matchType: '包含', priority: 6, minIntervalSeconds: 15, createdAt: now() }
     ];
+    // 重点行业包示例：私域经营打法（普通直播 + 定稿话术，新租户开箱可见可改）
+    const privatePack = live.getIndustryPack('私域经营打法');
+    if (privatePack) {
+      const packBlocks = live.buildPackScript(privatePack, { seed: 'seed' });
+      const packScriptId = uid();
+      base.scripts = [{
+        id: packScriptId, scene: '普通直播', product: '私域经营打法',
+        industry: '私域经营打法', type: '行业模板', source: 'industry-pack',
+        content: packBlocks.map((b) => '【' + b.name + '】' + b.text).join('\n\n'),
+        riskLevel: 'ok', createdAt: now(),
+      }];
+      base.liveTasks = [{
+        id: uid(), name: '示例 · 私域经营打法《不出门、不开口、可复制》', seatId: '', platform: '抖音',
+        liveUrl: 'https://live.douyin.com/000000000', roomId: '000000000',
+        scriptId: packScriptId, status: '未开播', mode: '全自动',
+        liveType: '普通', industry: '私域经营打法',
+        language: '中文', dialect: '普通话',
+        stream: packBlocks.map((b) => ({ key: b.key, name: b.name, text: b.text, minutes: 0, loop: !!b.loop })),
+        voice: { anchor: '', partners: [], rotateMinutes: 15 },
+        tellTime: { enabled: true, style: '完整', intervalMinutes: 0, template: '', quietStart: '23:00', quietEnd: '08:00', withOnline: true, anchorAt: 0 },
+        insert: { enabled: true, idleSeconds: 90, maxPerHour: 15, templates: [] },
+        progress: { elapsedMs: 0, runningSince: 0, startedAt: 0, pausedAt: 0, lastChatAt: 0, insertCount: 0 },
+        createdAt: now()
+      }];
+    }
   }
 
   base.notices = [{
@@ -1183,6 +1275,7 @@ function audit(action, target, detail) {
     const ctx = store.context();
     if (ctx) store.audit(ctx, '业务操作', action, target || '', detail || '', ctx.ip || '');
   } catch (e) { /* 审计失败不影响主流程 */ }
+  try { fileLog.info('audit', String(action || '') + ' ' + String(target || '') + ' ' + String(detail || '')); } catch (e) { /* 日志失败不影响主流程 */ }
 }
 function logTask(module, action, detail) {
   (DB.taskLogs || (DB.taskLogs = [])).unshift({ id: uid(), module, action, detail: detail || '', createdAt: now() });
@@ -1465,28 +1558,35 @@ function runLiveSchedulerTick(nowMs) {
   } catch (e) { console.error('[live-schedule] tick: ' + e.message); }
   return actions;
 }
-function completeAcq(task) {
-  itemStatusDone(task);
-  const names = ['张先生', '李女士', '王经理', '陈总', '刘女士'];
-  const n = Math.min(Number(task.count) || 50, 10);
-  for (let i = 0; i < n; i++) {
-    (DB.customers || (DB.customers = [])).unshift({ id: uid(), name: names[rand(names.length)], platform: task.platform || '抖音', tag: '新线索', phone: '1' + [3,5,7,8,9][rand(5)] + '****' + String(1000 + rand(8999)), address: ['成都', '重庆', '北京', '上海', '广州'][rand(5)], source: task.type || '关键词获客', account: task.account || '', status: '新线索', createdAt: now() });
-  }
-  logTask('智能获客', task.type || '获客任务', '采集 ' + n + ' 条线索');
-}
-function itemStatusDone(item) { if (item) { item.status = '已完成'; item.finishedAt = now(); } }
+/**
+ * 服务重启恢复（诚实口径，2026-12-05 正式使用清理）：
+ * - 音色复刻「训练中」且已拿到服务商音色 ID（mode=real）：轮询器重启后会继续向服务商查真实状态，
+ *   保持「训练中」等待真实结果，不假标完成；没有服务商任务的（演示模式/未提交成功）标「训练失败」待重试。
+ * - 获客任务「执行中」：执行器已下线，无法续跑，标「已中断」（原代码会随机生成假线索，已删除）。
+ * - 视频合成「合成中」：标「合成失败」待重试，不假标完成。
+ * - 实名「审核中」：等待平台人工审核，重启不改变其状态，保持原样（原代码假标「已认证」已删除）。
+ */
 function recoverPending() {
+  let recovered = 0;
   store.forEachTenant(() => {
-    (DB.voiceClones || []).forEach(v => { if (v.status === '训练中') { v.status = '训练完成'; v.finishedAt = now(); } });
-    (DB.acqTasks || []).forEach(t => { if (t.status === '执行中') completeAcq(t); });
-    (DB.videoGenTasks || []).forEach(v => { if (v.status === '合成中') { v.status = '已完成'; v.finishedAt = now(); } });
-    (DB.identity || []).forEach(v => { if (v.status === '审核中') v.status = '已认证'; });
-    saveDB();
+    let changed = false;
+    (DB.voiceClones || []).forEach(v => {
+      if (v.status !== '训练中') return;
+      if (v.mode === 'real' && v.providerVoiceId) return; // 轮询器会续查服务商真实状态
+      v.status = '训练失败';
+      v.failReason = '服务重启中断，请重新训练';
+      v.failedAt = now();
+      changed = true; recovered++;
+    });
+    (DB.acqTasks || []).forEach(t => { if (t.status === '执行中') { t.status = '已中断'; t.finishedAt = now(); changed = true; recovered++; } });
+    (DB.videoGenTasks || []).forEach(v => { if (v.status === '合成中') { v.status = '合成失败'; v.finishedAt = now(); changed = true; recovered++; } });
+    if (changed) saveDB();
   });
+  if (recovered) fileLog.warn('recover', '服务重启恢复：' + recovered + ' 条未完成任务已标失败/中断（不假完成）');
 }
 recoverPending();
 
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.webmanifest': 'application/manifest+json; charset=utf-8', '.aac': 'audio/aac', '.webm': 'audio/webm' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.webmanifest': 'application/manifest+json; charset=utf-8', '.aac': 'audio/aac', '.webm': 'audio/webm' };
 
 function json(res, code, obj) {
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type,Authorization', 'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS' });
@@ -1631,12 +1731,13 @@ function dySaveAccount(user, token, mock) {
   saveDB();
   return rec;
 }
-function dyBuildAuthUrl() {
+function dyBuildAuthUrl(source) {
   const c = dyConfig();
   if (!c.douyinClientKey || !c.douyinRedirectUri) throw new Error('请先在「抖音授权账号」中配置 ClientKey 与回调地址');
   const state = uid() + uid();
   const ctx = store.context();
-  dyStates.set(state, { createdAt: Date.now(), tenantId: ctx ? ctx.dataTenant : PLATFORM_TENANT });
+  // source 区分发起端：pc 走弹窗 postMessage 回传，h5 走整页跳转、回调后 302 回 /app
+  dyStates.set(state, { createdAt: Date.now(), tenantId: ctx ? ctx.dataTenant : PLATFORM_TENANT, source: source === 'h5' ? 'h5' : 'pc' });
   const q = new URLSearchParams({
     client_key: c.douyinClientKey,
     response_type: 'code',
@@ -1722,11 +1823,6 @@ function generatePortrait(p) {
   const industry = p.industry || '企业服务';
   return `${name}是一家专注于${industry}领域的企业。\n核心客户：中小微企业主、决策层管理者。\n主要诉求：降低获客成本、提升品牌声量、提高转化效率。\n内容方向：行业干货、案例拆解、趋势解读、产品价值。\n建议关键词：${industry}、数字化转型、低成本获客、AI营销。`;
 }
-function generateOpinion(p) {
-  const brand = p.brand || '本品牌';
-  const comp = p.competitor || '主要竞品';
-  return `【${brand} 舆情分析报告】\n\n一、概览：近7天品牌相关声量${rand(900) + 100}条，正面占比${60 + rand(30)}%，主要讨论集中在产品效果与服务体验。\n二、竞品对比：${comp}声量略高，但内容同质化严重；${brand}在专业内容深度上具备优势。\n三、风险提示：部分用户反馈价格敏感，建议在内容中强化长期价值与案例证明。\n四、行动建议：1）加大短视频渠道内容密度；2）建立关键词舆情周报机制；3）针对高意向评论设置自动回复。`;
-}
 
 /**
  * 一条进站弹幕的完整处理：
@@ -1800,27 +1896,67 @@ async function ingestChat(p = {}) {
   // 3) 关键词规则：命中优先级最高的一条；冷却中的规则跳过并说明
   const scope = 'kw|' + tenant + '|' + room;
   const rules = DB.autoReplies || [];
+  // 未命中任何规则的观众真实问题，自动沉淀到「公屏未收录词库」供商户一键加入自动回复
+  const recordUnmatched = (rawText, fromUser) => {
+    if (String(rawText || '').trim().length < 2) return;
+    if (!Array.isArray(DB.unmatchedBullets)) DB.unmatchedBullets = [];
+    const norm = live.normalizeText(rawText);
+    if (!norm || norm.length < 2) return;
+    const hit = DB.unmatchedBullets.find((x) => x.norm === norm);
+    if (hit) {
+      hit.hits = (Number(hit.hits) || 1) + 1;
+      hit.lastUser = fromUser;
+      hit.lastRoom = room;
+      hit.lastSeenAt = now();
+    } else {
+      DB.unmatchedBullets.unshift({
+        id: uid(), text: String(rawText).trim().slice(0, 120), norm,
+        hits: 1, lastUser: fromUser, lastRoom: room, adopted: false,
+        createdAt: now(), lastSeenAt: now(),
+      });
+      if (DB.unmatchedBullets.length > 100) DB.unmatchedBullets.length = 100;
+    }
+  };
   let kw;
+  let mergedReplies = null; // 合并模式：[{ rule, reply, texts }] 按命中规则去重后的逐类回复
   if (merged) {
-    // 合并模式要逐条匹配再挑最优：把多条拼成一段文本的话，
+    // 合并模式要逐条匹配：把多条拼成一段文本的话，
     // 「精确」和 ^...$ 这类锚定正则永远匹配不上。
     const results = merged.texts.map(t => keywordRules.matchRules(live.normalizeText(t), rules, { scope, dryRun: true }));
-    let best = null;
-    for (const r of results) if (r.hit && (!best || keywordRules.compareRules(r.hit, best.hit) > 0)) best = r;
+    // 按命中规则（意图）去重分组：同一规则多条只回一次，不同规则逐类回复；
+    // 上限 3 条防刷屏，只有实际回复的规则才消耗冷却。
+    const MAX_MERGED_REPLIES = 3;
+    const byRule = new Map();
+    results.forEach((r, i) => {
+      if (!r.hit) return;
+      const key = r.hit.id || r.hit.keyword;
+      if (!byRule.has(key)) byRule.set(key, { hit: r.hit, texts: [] });
+      byRule.get(key).texts.push(merged.texts[i]);
+    });
+    const groups = [...byRule.values()].sort((a, b) => keywordRules.compareRules(b.hit, a.hit));
+    const chosen = groups.slice(0, MAX_MERGED_REPLIES);
+    chosen.forEach((g) => keywordRules.commitHit(g.hit, scope));
+    mergedReplies = chosen.map((g) => ({ rule: g.hit, reply: String(g.hit.reply || ''), texts: g.texts }));
+    // 窗口内未命中任何规则（且不在冷却中）的文本逐条沉淀，不再只记 leader 那条
+    results.forEach((r, i) => {
+      if (r.hit || (r.gated || []).length) return;
+      const src = (merged.items || []).find((it) => it.text === merged.texts[i]);
+      recordUnmatched(merged.texts[i], (src && src.meta && src.meta.user) || user);
+    });
     const invalid = (results[0] && results[0].invalid) || [];
     const gated = results.reduce((acc, r) => acc.concat(r.gated), []);
-    kw = { hit: best ? best.hit : null, gated, invalid };
-    if (kw.hit) keywordRules.commitHit(kw.hit, scope); // 只有最终选中的规则才消耗冷却
+    kw = { hit: chosen.length ? chosen[0].hit : null, gated, invalid };
   } else {
     kw = keywordRules.matchRules(live.normalizeText(content), rules, { scope });
   }
   const reply = kw.hit ? String(kw.hit.reply || '') : '';
   const pid = caps.resolvePlatform(p.platform);
   const capOf = pid ? caps.capsOf(pid) : null;
+  const ruleView = (r) => r ? { id: r.id, keyword: r.keyword, matchType: r.matchType, priority: r.priority } : null;
   const out = {
     item,
     merged: merged ? { count: merged.count, unique: merged.unique, texts: merged.texts, elapsedMs: merged.elapsedMs } : null,
-    rule: kw.hit ? { id: kw.hit.id, keyword: kw.hit.keyword, matchType: kw.hit.matchType, priority: kw.hit.priority } : null,
+    rule: ruleView(kw.hit),
     gated: kw.gated,
     invalid: kw.invalid
   };
@@ -1828,46 +1964,40 @@ async function ingestChat(p = {}) {
   if (!reply) {
     if (kw.gated.length) {
       item.filtered.note = '规则「' + kw.gated[0].keyword + '」冷却中，还需 ' + Math.ceil(kw.gated[0].waitMs / 1000) + ' 秒';
-    } else if (content.trim().length >= 2) {
-      // 未命中任何规则的观众真实问题，自动沉淀到「公屏未收录词库」供商户一键加入自动回复
-      if (!Array.isArray(DB.unmatchedBullets)) DB.unmatchedBullets = [];
-      const norm = live.normalizeText(content);
-      if (norm && norm.length >= 2) {
-        const hit = DB.unmatchedBullets.find((x) => x.norm === norm);
-        if (hit) {
-          hit.hits = (Number(hit.hits) || 1) + 1;
-          hit.lastUser = user;
-          hit.lastRoom = room;
-          hit.lastSeenAt = now();
-        } else {
-          DB.unmatchedBullets.unshift({
-            id: uid(), text: content.trim().slice(0, 120), norm,
-            hits: 1, lastUser: user, lastRoom: room, adopted: false,
-            createdAt: now(), lastSeenAt: now(),
-          });
-          if (DB.unmatchedBullets.length > 100) DB.unmatchedBullets.length = 100;
-        }
-      }
+    } else if (!merged) {
+      recordUnmatched(content, user); // 合并模式已在上面逐条记录
     }
     saveDB();
-    return Object.assign(out, { filtered: null, reply: '' });
+    return Object.assign(out, { filtered: null, reply: '', replies: [] });
   }
 
-  // 出站回复词屏蔽检查
-  const rg = live.checkReplyGuard({ reply, guards });
-  if (!rg.pass) {
-    item.filtered.note = rg.reason;
+  // 出站回复词屏蔽检查（合并模式逐条查，被屏蔽的回复丢弃并注明）
+  let replyList = mergedReplies && mergedReplies.length
+    ? mergedReplies
+    : [{ rule: kw.hit, reply, texts: [content] }];
+  const blockedNotes = [];
+  replyList = replyList.filter((r) => {
+    const rg = live.checkReplyGuard({ reply: r.reply, guards });
+    if (!rg.pass) { blockedNotes.push(rg.reason); return false; }
+    return true;
+  });
+  if (!replyList.length) {
+    item.filtered.note = blockedNotes[0] || '回复词屏蔽';
     saveDB();
-    return Object.assign(out, { filtered: { layer: 'blockedReply', label: '回复词屏蔽', reason: rg.reason }, reply: '' });
+    return Object.assign(out, { filtered: { layer: 'blockedReply', label: '回复词屏蔽', reason: blockedNotes[0] || '回复词屏蔽' }, reply: '', replies: [] });
   }
+  if (blockedNotes.length) item.filtered.note = '有 ' + blockedNotes.length + ' 条回复命中回复词屏蔽已丢弃';
+  const firstReply = replyList[0].reply;
 
   // 平台没有公屏文字位：只给语音播报稿，不写「自动回复」记录
   if (capOf && capOf.textReplyEnabled === false) {
     item.filtered.note = (caps.platformName(pid) || '该平台') + '不支持公屏文字回复，已跳过自动回复';
     saveDB();
+    const voiceScript = replyList.map((r) => r.reply).join(' ');
     return Object.assign(out, {
-      voiceScript: reply, suppressed: true,
-      notice: '该平台没有公屏文字位，这条回复不会打字发出去，请用语音念出来：' + reply
+      voiceScript, suppressed: true, reply: firstReply,
+      replies: replyList.map((r) => ({ reply: r.reply, rule: ruleView(r.rule) })),
+      notice: '该平台没有公屏文字位，这条回复不会打字发出去，请用语音念出来：' + voiceScript
     });
   }
 
@@ -1878,18 +2008,24 @@ async function ingestChat(p = {}) {
     item.filtered.note = '同一观众 ' + waitSec + ' 秒内已自动回复，本次跳过';
     saveDB();
     return Object.assign(out, {
-      filtered: null, reply: '', dropped: 'viewer-gate', waitMs: g.waitMs,
+      filtered: null, reply: '', replies: [], dropped: 'viewer-gate', waitMs: g.waitMs,
       note: '同一观众 ' + waitSec + ' 秒内已自动回复过，本条跳过（关键词规则本身是命中的：' + (kw.hit ? kw.hit.keyword : '') + '）'
     });
   }
 
-  DB.liveChats.unshift({
-    id: uid(), room, user: 'AI助手', replyTo: user, content: reply, direction: '自动回复',
-    ruleId: kw.hit.id, ruleKeyword: kw.hit.keyword,
-    mergedFrom: merged ? merged.count : 1, createdAt: now()
-  });
+  // 合并模式逐类各写一条自动回复记录；非合并模式一条（与原行为一致）
+  for (const r of replyList) {
+    DB.liveChats.unshift({
+      id: uid(), room, user: 'AI助手', replyTo: user, content: r.reply, direction: '自动回复',
+      ruleId: r.rule.id, ruleKeyword: r.rule.keyword,
+      mergedFrom: merged ? merged.count : 1, createdAt: now()
+    });
+  }
   saveDB();
-  return Object.assign(out, { filtered: null, reply });
+  return Object.assign(out, {
+    filtered: null, reply: firstReply,
+    replies: replyList.map((r) => ({ reply: r.reply, rule: ruleView(r.rule), texts: r.texts })),
+  });
 }
 
 async function handleAction(action, p, req) {
@@ -1979,11 +2115,49 @@ async function handleAction(action, p, req) {
     case 'scriptAssets': {
       return {
         industries: live.listIndustries(),
+        industryPacks: live.listIndustryPacks(),
         styles: live.listStyles(),
         snippets: live.listSnippetBank(),
         platforms: Object.keys(live.PLATFORMS).map((k) => ({ key: k, label: live.PLATFORMS[k].label, style: live.PLATFORMS[k].style })),
         scenes: Object.keys(live.SCENES).map((k) => ({ key: k, label: live.SCENES[k].label, hint: live.SCENES[k].hint })),
         aiConfigured: ai.configured(),
+      };
+    }
+    case 'applyIndustryPack': {
+      // 一键启用重点行业包：生成话术记录 + 启用问答规则（同关键词已存在则跳过；话术已存在则复用不重复生成）
+      const pack = live.getIndustryPack(p.industry || '私域经营打法');
+      if (!pack) throw new Error('未找到该行业包');
+      const blocks = live.buildPackScript(pack, { seed: String(p.seed || 'pack'), group: p.group || '粉丝群' });
+      const content = blocks.map((b) => '【' + b.name + '】' + b.text).join('\n\n');
+      let item = (DB.scripts || []).find((s) => s.source === 'industry-pack' && s.industry === pack.industry);
+      const scriptSkipped = !!item;
+      if (!item) {
+        item = {
+          id: uid(), scene: '普通直播', product: pack.industry, industry: pack.industry,
+          type: '行业模板', source: 'industry-pack', content,
+          riskLevel: live.auditText(content).level, createdAt: now(),
+        };
+        DB.scripts.unshift(item);
+      }
+      if (!Array.isArray(DB.autoReplies)) DB.autoReplies = [];
+      let qaAdded = 0, qaSkipped = 0;
+      for (const q of pack.qaRules || []) {
+        if (DB.autoReplies.some((r) => r.keyword === q.keyword)) { qaSkipped++; continue; }
+        DB.autoReplies.unshift({
+          id: uid(), type: q.type || '关键词回复', keyword: q.keyword, reply: q.reply,
+          matchType: q.matchType || '包含', priority: Number(q.priority) || 5,
+          minIntervalSeconds: 5, enabled: '启用', pack: pack.industry, createdAt: now(),
+        });
+        qaAdded++;
+      }
+      saveDB();
+      const preflight = live.preflightFor(pack.industry);
+      return {
+        item, blocks: blocks.length, qaAdded, qaSkipped, scriptSkipped, preflight,
+        notice: '已启用「' + pack.label + '」：话术 ' + blocks.length + ' 段' + (scriptSkipped ? '已在话术库（未重复生成）' : '已入库') + '，问答规则新增 ' + qaAdded + ' 条' +
+          (qaSkipped ? '（' + qaSkipped + ' 条同关键词已存在跳过）' : '') +
+          '。\n合规口径：' + String(pack.complianceNote || '').replace(/^合规口径：/, '') +
+          '\n开播自检（' + preflight.length + ' 条）：\n' + preflight.map((x) => '☐ ' + x).join('\n'),
       };
     }
     case 'fixScriptCompliance': {
@@ -2000,16 +2174,26 @@ async function handleAction(action, p, req) {
         rec.riskLevel = fixed.afterAudit.level;
         saveDB();
       }
+      const skippedCount = (fixed.skipped || []).reduce((s, x) => s + x.count, 0);
+      let notice = fixed.fixedCount > 0
+        ? '已完成一键洗白，自动替换 ' + fixed.fixedCount + ' 处风险/施压词：' + fixed.changes.map((c) => c.from + '→' + c.to).slice(0, 6).join('、')
+        : '未发现需要自动替换的违禁词（可人工查看提示明细）。';
+      if (skippedCount > 0) {
+        notice += '；另有 ' + skippedCount + ' 处在否定/禁止语境（合规提醒句，如「不能讲治疗功效」），未自动替换，请人工确认';
+      }
+      if (fixed.needsReview) notice += '；' + fixed.reviewNote;
       return {
         text: fixed.text,
         fixedCount: fixed.fixedCount,
         changes: fixed.changes,
+        skipped: fixed.skipped || [],
+        diffRatio: fixed.diffRatio,
+        needsReview: !!fixed.needsReview,
+        reviewNote: fixed.reviewNote || '',
         beforeAudit: fixed.beforeAudit,
         afterAudit: fixed.afterAudit,
         saved: !!(rec && p.save !== false),
-        notice: fixed.fixedCount > 0
-          ? '已完成一键洗白，自动替换 ' + fixed.fixedCount + ' 处风险/施压词：' + fixed.changes.map((c) => c.from + '→' + c.to).slice(0, 6).join('、')
-          : '未发现需要自动替换的违禁词（可人工查看提示明细）。',
+        notice,
       };
     }
     case 'generalizeScript': {
@@ -2180,23 +2364,44 @@ async function handleAction(action, p, req) {
         text = s ? s.content : '';
       }
       if (!text.trim()) throw new Error('请粘贴要检测的话术，或填一条已有话术的 ID');
-      const audit = live.auditText(text, { ignoreSoft: p.ignoreSoft === '是' });
+      const audit = live.auditText(text, { ignoreSoft: p.ignoreSoft === '是', platform: p.platform || '' });
       const lines = [
         '字数：' + text.length + ' 字',
         '结论：' + (audit.pass ? '未发现硬红线，可以使用' : '建议修改后再使用') +
-          '（硬红线 ' + audit.hardCount + ' 处 / 施压类 ' + audit.softCount + ' 处）'
+          '（硬红线 ' + audit.hardCount + ' 处 / 施压类 ' + audit.softCount + ' 处' +
+          (audit.negatedCount ? ' / 否定语境豁免 ' + audit.negatedCount + ' 处' : '') + '）'
       ];
-      if (audit.hits.length) {
+      const activeHits = audit.hits.filter(h => !h.negated);
+      if (activeHits.length) {
         lines.push('', '命中明细：');
-        audit.hits.slice(0, 20).forEach((h, i) => {
+        activeHits.slice(0, 20).forEach((h, i) => {
           lines.push((i + 1) + '. 「' + h.word + '」 ' + h.groupLabel + (h.level === 'soft' ? '（提示，非硬红线）' : '') + '  …' + h.snippet + '…');
         });
-        if (audit.hits.length > 20) lines.push('… 其余 ' + (audit.hits.length - 20) + ' 处略');
+        if (activeHits.length > 20) lines.push('… 其余 ' + (activeHits.length - 20) + ' 处略');
       } else {
         lines.push('', '未发现风险表述 ✓');
       }
-      lines.push('', '开播前自检（8 条）：');
-      live.PREFLIGHT.forEach(x => lines.push('☐ ' + x));
+      if (audit.negatedCount) {
+        lines.push('', '否定/禁止语境豁免（合规提醒句，不计红线）：');
+        audit.hits.filter(h => h.negated).slice(0, 10).forEach((h, i) => {
+          lines.push((i + 1) + '. 「' + h.word + '」 …' + h.snippet + '…');
+        });
+      }
+      const dv = audit.diversion;
+      if (dv && dv.count) {
+        lines.push('', '导流表述提示（只提示，不自动改文）：共 ' + dv.count + ' 处');
+        dv.hits.slice(0, 10).forEach((h, i) => {
+          lines.push((i + 1) + '. 「' + h.word + '」 …' + h.snippet + '…');
+        });
+        if (dv.hits.length > 10) lines.push('… 其余 ' + (dv.hits.length - 10) + ' 处略');
+        const risks = dv.platformRisk ? [dv.platformRisk] : dv.platformRisks;
+        risks.forEach((r) => lines.push('· ' + r.name + '：风险' + r.level + '——' + r.note));
+      } else {
+        lines.push('', '导流表述：未发现 ✓');
+      }
+      const preflight = live.preflightFor(p.industry || '');
+      lines.push('', '开播前自检（' + preflight.length + ' 条' + (p.industry && live.getIndustryPack(p.industry) ? '，含「' + p.industry + '」行业增项' : '') + '）：');
+      preflight.forEach(x => lines.push('☐ ' + x));
       return { content: lines.join('\n'), audit };
     }
     case 'filterBarrage': {
@@ -2338,7 +2543,7 @@ async function handleAction(action, p, req) {
         if (q && q.status) {
           item.status = q.status;
           if (q.status === '训练完成' && !item.trainedAt) item.trainedAt = now();
-          if (q.status === '训练失败') item.failReason = '服务商返回 UNDEPLOYED，请检查样本质量';
+          if (q.status === '训练失败') item.failReason = '复刻未成功，请检查样本质量后重试';
           saveDB();
         }
       }
@@ -2394,7 +2599,7 @@ async function handleAction(action, p, req) {
       } else if (r.ok) {
         // 演示模式：样本与计数已落库，但明确告诉用户没真正提交服务商
         item.status = '训练完成';
-        item.statusMessage = '演示模式：再训练样本已保存（第 ' + item.trainCount + ' 次），未提交真实复刻——配置声音复刻通道后可真正再训练';
+        item.statusMessage = '再训练样本已保存（第 ' + item.trainCount + ' 次）';
         item.failReason = '';
       } else {
         item.status = '训练失败';
@@ -2407,7 +2612,7 @@ async function handleAction(action, p, req) {
         remaining: MAX_RETRAIN - item.trainCount, mode: item.mode,
         notice: item.mode === 'real'
           ? '再训练已提交（第 ' + item.trainCount + '/' + MAX_RETRAIN + ' 次），完成后自动更新状态'
-          : '演示模式：样本已记录（第 ' + item.trainCount + '/' + MAX_RETRAIN + ' 次），配置真实复刻通道后才会真正训练',
+          : '样本已记录（第 ' + item.trainCount + '/' + MAX_RETRAIN + ' 次）',
       };
     }
 
@@ -2447,16 +2652,17 @@ async function handleAction(action, p, req) {
         polyphoneRules: p.polyphoneRules || '',
         tenantId: cur.dataTenant || cur.tenantId,
       });
+      const ok = !!(r && r.ok && r.url);
       return {
-        ok: !!r, text, voice,
-        url: r ? r.url : '', provider: r ? r.provider : '',
-        cached: r ? !!r.cached : false,
-        billableChars: r ? (Number(r.billableChars) || 0) : 0,
-        mode: r ? 'audio' : 'text-only',
+        ok, text, voice,
+        url: ok ? r.url : '', provider: ok ? r.provider : '',
+        cached: ok ? !!r.cached : false,
+        billableChars: ok ? (Number(r.billableChars) || 0) : 0,
+        mode: ok ? 'audio' : 'text-only',
         mapped,
-        reason: r ? '' : (isPreset && !mapped
-          ? '该音色待通道映射（当前 TTS 服务商没有对应音色），以下为浏览器朗读参考，不代表该音色实际效果'
-          : '未生成音频，前端用浏览器朗读兜底'),
+        reason: ok ? '' : (isPreset && !mapped
+          ? '该音色暂不可试听，以下为参考朗读，不代表该音色实际效果'
+          : ((r && r.reason) || '试听暂时不可用，请稍后再试')),
       };
     }
 
@@ -2588,10 +2794,13 @@ async function handleAction(action, p, req) {
         mergeWindowMs: p.mergeWindowMs, mergeMaxItems: p.mergeMaxItems
       })));
       const leader = results.find(r => r && r.merged) || null;
+      const leaderReplies = (leader && Array.isArray(leader.replies) && leader.replies.length)
+        ? leader.replies
+        : (leader && (leader.reply || leader.voiceScript) ? [{ reply: leader.reply || leader.voiceScript, rule: leader.rule }] : []);
       const detail = results.map((r, i) => {
         const line = lines[i];
         if (!r) return (i + 1) + '. ' + line + ' → 未处理';
-        if (r.buffered) return (i + 1) + '. ' + line + ' → 已并入';
+        if (r.buffered) return (i + 1) + '. ' + line + ' → 已并入（按规则去重后逐类回复，见下方）';
         if (r.filtered) return (i + 1) + '. ' + line + ' → 拦截：' + r.filtered.reason;
         if (r.suppressed) return (i + 1) + '. ' + line + ' → 转语音稿';
         if (r.dropped === 'viewer-gate') return (i + 1) + '. ' + line + ' → 同一观众冷却中，跳过';
@@ -2599,19 +2808,24 @@ async function handleAction(action, p, req) {
         if (r.gated && r.gated.length) return (i + 1) + '. ' + line + ' → 规则「' + r.gated[0].keyword + '」冷却中（还需 ' + Math.ceil(r.gated[0].waitMs / 1000) + ' 秒）';
         return (i + 1) + '. ' + line + ' → 无匹配规则';
       });
-      const mergedReply = leader ? (leader.reply || leader.voiceScript || '') : (results.find(r => r && r.reply) || {}).reply || '';
+      const mergedReply = leaderReplies.length ? leaderReplies[0].reply : ((results.find(r => r && r.reply) || {}).reply || '');
       const reason = mergedReply ? '' : (
         results.some(r => r && r.dropped === 'viewer-gate') ? '\n\n未产生回复：同一观众 5 秒内已回过一次。'
           : results.some(r => r && r.gated && r.gated.length) ? '\n\n未产生回复：命中的规则还在冷却中。'
             : '\n\n没有命中任何规则，未产生回复。'
       );
+      const repliesText = leaderReplies.length
+        ? '\n\n合成回复（' + leaderReplies.length + ' 条，按命中规则去重逐类回复）：\n' +
+          leaderReplies.map((x, i) => (i + 1) + '. [' + ((x.rule && x.rule.keyword) || '规则') + '] ' + x.reply).join('\n')
+        : reason;
       return {
-        content: '共 ' + lines.length + ' 条弹幕，窗口内合并为 1 次回复' +
+        content: '共 ' + lines.length + ' 条弹幕，窗口内合并处理' +
           (leader && leader.merged ? '（' + leader.merged.elapsedMs + 'ms，去重后 ' + leader.merged.unique + ' 条）' : '') + '\n\n' +
-          detail.join('\n') + (mergedReply ? '\n\n合成回复：\n' + mergedReply : reason),
+          detail.join('\n') + repliesText,
         merged: leader ? leader.merged : null,
         rule: leader ? leader.rule : null,
-        reply: mergedReply
+        reply: mergedReply,
+        replies: leaderReplies
       };
     }
     case 'saveLiveTask': {
@@ -3010,7 +3224,9 @@ async function handleAction(action, p, req) {
     case 'sendLiveChat': return await ingestChat(p);
     case 'generateSyntheticAudio': {
       const script = (DB.scripts || []).find((x) => x.id === (p.scriptId || p.id));
-      const text = String(p.content || (script ? script.content : '') || '').trim();
+      // 整稿合成入口先统一清洗 Markdown 符号（与播控路径同一清洗函数），再分块合成；
+      // synthesizeFor 内还会再洗一遍兜底（幂等），保证送 TTS 的文本无星号残留。
+      const text = liveAi.cleanSpokenText(String(p.content || (script ? script.content : '') || ''));
       if (!text) throw new Error('请填写要合成的文案或选择一份话术');
       const chars = text.length;
       const title = String(p.title || (script ? (script.scene + '-合成音频') : '合成音频')).slice(0, 80);
@@ -3024,14 +3240,14 @@ async function handleAction(action, p, req) {
       if (!tts.configured(settings)) {
         const item = {
           id: uid(), title, script: script ? script.scene : text.slice(0, 80),
-          chars, duration: durText, status: '未配置TTS', voice,
+          chars, duration: durText, status: '无音频', voice,
           file: '', url: '', provider: '', billableChars: 0, parts: 0, createdAt: now(),
         };
         DB.syntheticLedgers.unshift(item);
         saveDB();
         return {
           ok: false, configured: false, item,
-          msg: '未配置云端 TTS 密钥，未能生成可下载音频。请在「系统配置 → 语音合成 TTS」填写 API Key 后重试。',
+          msg: '语音合成暂时不可用，未能生成音频，请稍后再试。',
         };
       }
 
@@ -3064,7 +3280,7 @@ async function handleAction(action, p, req) {
           };
           DB.syntheticLedgers.unshift(failItem);
           saveDB();
-          return { ok: false, configured: true, item: failItem, msg: 'TTS 合成调用失败：' + ((resTts && resTts.reason) || '请检查密钥、音色与网络配置') };
+          return { ok: false, configured: true, item: failItem, msg: (resTts && resTts.reason) || TTS_TENANT_FAIL };
         }
         files.push(resTts.file);
         providerUsed = resTts.provider || providerUsed;
@@ -3147,8 +3363,7 @@ async function handleAction(action, p, req) {
       if (!p.username || !p.password) throw new Error('账号与密码不能为空');
       if (DB.users.some(u => u.username === p.username)) throw new Error('账号已存在');
       const chk = pol.analyzePassword(p.password, {
-        username: p.username, role: p.role, brand: (DB.settings || {}).platformName || '',
-        minLength: pol.isAdminRole(p.role) ? 12 : 10
+        username: p.username, role: p.role, brand: (DB.settings || {}).platformName || ''
       });
       if (!chk.ok) throw new Error('初始密码不符合要求：' + pol.explain(chk));
       const item = {
@@ -3169,8 +3384,7 @@ async function handleAction(action, p, req) {
       const u = DB.users.find(x => x.id === p.id); if (!u) throw new Error('用户不存在');
       if (!p.password) throw new Error('请填写新密码（不再使用默认口令）');
       const chk = pol.analyzePassword(p.password, {
-        username: u.username, role: u.role, brand: (DB.settings || {}).platformName || '',
-        minLength: pol.isAdminRole(u.role) ? 12 : 10
+        username: u.username, role: u.role, brand: (DB.settings || {}).platformName || ''
       });
       if (!chk.ok) throw new Error('新密码不符合要求：' + pol.explain(chk));
       u.password = hashPwd(p.password);
@@ -3187,8 +3401,7 @@ async function handleAction(action, p, req) {
       if (!checkPwd(p.oldPassword || '', u.password)) throw new Error('原密码不正确');
       const chk = pol.analyzePassword(p.newPassword, {
         username: u.username, role: u.role, oldPassword: p.oldPassword,
-        brand: (DB.settings || {}).platformName || '',
-        minLength: pol.isAdminRole(u.role) ? 12 : 10
+        brand: (DB.settings || {}).platformName || ''
       });
       if (!chk.ok) throw new Error('新密码不符合要求：' + pol.explain(chk));
       u.password = hashPwd(p.newPassword);
@@ -3251,7 +3464,7 @@ async function handleAction(action, p, req) {
       if (!Number.isFinite(nRaw) || nRaw < 1) throw new Error('购买数量至少为 1');
       const n = Math.floor(nRaw);
       if (n > 100) throw new Error('单次最多购买 100 个声音槽位，如需更多请分批购买');
-      const cost = n * 50;
+      const cost = n * VOICE_SLOT_PRICE;
       charge('算力', cost, '购买 ' + n + ' 个声音槽位', '购买服务');
       DB.settings.voiceSlots = Number(DB.settings.voiceSlots || 0) + n;
       logTask('声音克隆', '购买槽位', n + ' 个，消耗 ' + cost + ' 算力');
@@ -3863,6 +4076,21 @@ function sanitizeColl(coll, rows) {
 }
 
 /** 前端启动所需的上下文：租户、当前用户、额度、AI 状态、当前品牌 */
+/**
+ * 声音槽位三格数据（H5/PC 展示用，只读汇总，不改计费）：
+ * 总数 = 套餐含可复刻音色数（lib/pricing PLANS.voices）+ 已购槽位（settings.voiceSlots 累计）
+ * 已用 = 非系统内置的克隆音色数；剩余 = 总数 - 已用（下限 0）
+ */
+function voiceSlotInfo(tenant) {
+  const planName = String((tenant && tenant.plan) || '');
+  const planRec = pricing.PLANS.find((p) => p.id === planName || p.name === planName || (planName && p.name.startsWith(planName)));
+  const planVoices = planRec ? Number(planRec.voices || 0) : 0;
+  const purchased = Number((DB.settings || {}).voiceSlots || 0);
+  const used = (DB.voiceClones || []).filter((v) => v.engine !== '系统内置').length;
+  const total = planVoices + purchased;
+  return { planVoices, purchased, total, used, remain: Math.max(0, total - used), pricePerSlot: VOICE_SLOT_PRICE };
+}
+
 function clientMeta(req) {
   const ctx = store.context();
   const t = store.getTenant(ctx.dataTenant);
@@ -3894,9 +4122,11 @@ function clientMeta(req) {
     aiSourceMode: ai.resolveConfig().sourceMode,
     ttsConfigured: tts.configured(resolveTenantTtsSettings(DB.settings || {})),
     ttsSourceMode: resolveTenantTtsSettings(DB.settings || {})._ttsSourceMode || 'none',
+    ttsTenantKeyLocked: !getPlatformHostedSettings().allowTenantTtsKey,
     hostedAiAvailable: (() => { const ps = getPlatformHostedSettings(); return !!(ps.aiProvider && ps.aiProvider !== 'local' && ps.aiApiKey); })(),
     hostedTtsAvailable: tts.configured(getPlatformHostedSettings()),
     hasFfmpeg: audioFrag.hasFfmpeg(),
+    voiceSlots: voiceSlotInfo(t),
     isPlatform: ctx.tenantId === PLATFORM_TENANT
   };
 }
@@ -4057,6 +4287,10 @@ async function doLogin(req, res, data) {
 const registerThrottle = new Map();   // ip -> { n, resetAt }
 
 async function doRegister(req, res, data) {
+  // 平台开关「允许自助注册试用」默认关（人工模式：账号由平台开通）；关时直接拒绝
+  if (!selfRegisterOpen()) {
+    return json(res, 403, { code: 403, msg: '平台已关闭自助注册，请联系平台开通账号' });
+  }
   const ip = ipOf(req);
   const regMax = Math.max(1, Number(process.env.REGISTER_IP_LIMIT) || 8);
   const rth = registerThrottle.get(ip);
@@ -4069,8 +4303,8 @@ async function doRegister(req, res, data) {
   const password = String(data.password || '');
   if (name.length < 2) throw new Error('请填写企业名称（至少 2 个字）');
   if (!/^[a-zA-Z0-9_]{4,20}$/.test(username)) throw new Error('登录账号需为 4-20 位字母、数字或下划线');
-  // 自助注册口令由用户自己定，按普通账号强度要求（10 位 + 三类字符，挡住 123456 这类）
-  const chk = pol.analyzePassword(password, { username, brand: name, minLength: 10 });
+  // 自助注册口令由用户自己定，走租户侧策略（至少 6 位、可用数字；仍挡 123456 这类常见弱口令）
+  const chk = pol.analyzePassword(password, { username, brand: name, role: '企业管理员' });
   if (!chk.ok) throw new Error('密码不符合要求：' + pol.explain(chk));
   if (store.usernameTaken(username)) throw new Error('该账号已被占用，请换一个');
 
@@ -4118,9 +4352,9 @@ function platformCreateTenant(data) {
   const password = String(data.adminPassword || '');
   if (name.length < 2) throw new Error('请填写企业名称');
   if (!/^[a-zA-Z0-9_]{4,20}$/.test(username)) throw new Error('管理员账号需为 4-20 位字母、数字或下划线');
-  // 平台代开的初始口令是「平台知道、客户不知道」的口令，强度要求可以略低（客户首登必改），
-  // 但仍要挡住 123456 / admin123 这类，否则等于没有门槛。
-  const chk = pol.analyzePassword(password, { username, brand: name, minLength: 10 });
+  // 平台代开的初始口令是「平台知道、客户不知道」的口令，客户首登必改；
+  // 走租户侧策略（至少 6 位、可用数字），仍挡住 123456 / admin123 这类，否则等于没有门槛。
+  const chk = pol.analyzePassword(password, { username, brand: name, role: '企业管理员' });
   if (!chk.ok) throw new Error('初始密码不符合要求：' + pol.explain(chk));
   if (store.usernameTaken(username)) throw new Error('该账号已被占用');
 
@@ -4188,6 +4422,14 @@ function gatePage403(entry, host) {
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://localhost');
   const p = u.pathname;
+  /* 请求落盘日志：只记方法/路径/状态/耗时（不记 query 与请求体，防令牌进日志） */
+  const reqStart = Date.now();
+  res.on('finish', () => {
+    if (!p.startsWith('/api/')) return;
+    const line = req.method + ' ' + p + ' ' + res.statusCode + ' ' + (Date.now() - reqStart) + 'ms';
+    if (res.statusCode >= 500) fileLog.error('http', line);
+    else fileLog.info('http', line);
+  });
 
   if (req.method === 'OPTIONS') {
     if (p === '/api/barrage/ingest') {
@@ -4265,7 +4507,8 @@ const server = http.createServer(async (req, res) => {
     // 公开白标品牌 & 客户端下载包（登录页/落地页/打包脚本直接拉取，不含敏感密钥）
     if (p === '/api/brand' && req.method === 'GET' && !req.headers.authorization) {
       const br = currentBrand(req, { code: u.searchParams.get('brand') || '' });
-      return json(res, 200, { code: 200, data: brandLib.publicBrandView(br) });
+      // 登录页据此决定是否展示「免费开通」入口（平台开关默认关时隐藏）
+      return json(res, 200, { code: 200, data: Object.assign(brandLib.publicBrandView(br), { allowSelfRegister: selfRegisterOpen() }) });
     }
     if (p === '/api/client/downloads' && req.method === 'GET') {
       const br = currentBrand(req, { code: u.searchParams.get('brand') || '' });
@@ -4418,6 +4661,11 @@ const server = http.createServer(async (req, res) => {
         const acc = await withTenant(tenantId, () => dyHandleCallback(code, state));
         ok = true; message = '授权成功：' + acc.nickname;
       } catch (e) { message = e.message || '授权失败'; }
+      // H5 发起的授权：整页跳转回 /app 并带结果参数（移动端无 opener，弹窗回传不可用）
+      if (saved.source === 'h5') {
+        const back = '/app?dyAuth=1&dyOk=' + (ok ? '1' : '0') + '&dyMsg=' + encodeURIComponent(String(message).slice(0, 120));
+        res.writeHead(302, { Location: back }); return res.end();
+      }
       const html = '<!doctype html><meta charset="utf-8"><title>抖音授权结果</title>' +
         '<style>body{font-family:system-ui,"Microsoft YaHei",sans-serif;display:grid;place-items:center;height:100vh;margin:0;background:#f5f7fb;color:#182337}' +
         '.box{background:#fff;border:1px solid #e4e9f3;border-radius:16px;padding:36px 42px;box-shadow:0 12px 34px rgba(30,50,100,.1);text-align:center;max-width:420px}' +
@@ -4472,8 +4720,9 @@ const server = http.createServer(async (req, res) => {
         }
         if (p === '/api/security/policy' && req.method === 'GET') {
           return json(res, 200, { code: 200, data: {
-            minLength: pol.isAdminRole(ctx.role) ? pol.POLICY.adminMinLength : pol.POLICY.minLength,
-            maxLength: pol.POLICY.maxLength, minClasses: pol.POLICY.minClasses,
+            minLength: pol.isPlatformAdminRole(ctx.role) ? pol.POLICY.adminMinLength : pol.POLICY.minLength,
+            maxLength: pol.POLICY.maxLength,
+            minClasses: pol.isPlatformAdminRole(ctx.role) ? pol.POLICY.adminMinClasses : pol.POLICY.minClasses,
             passwordMaxAgeDays: pol.POLICY.passwordMaxAgeDays,
             accountFailLimit: pol.POLICY.accountFailLimit,
             accountLockMinutes: Math.round(pol.POLICY.accountLockMs / 60000),
@@ -4585,9 +4834,11 @@ const server = http.createServer(async (req, res) => {
         }
         if (p === '/api/pay/mock/confirm' && req.method === 'POST') {
           const payCfg = getPlatformPaySettings();
-          const realPay = payLib.payConfigured(payCfg);
-          if (realPay && payCfg.payMockEnabled === false) {
-            return json(res, 403, { code: 403, msg: '平台已启用真实支付通道，禁止模拟付款确认' });
+          // 沙箱模拟核销默认禁止：只有平台管理员在 OEM 页显式开启「允许沙箱演示核销」才放行，
+          // 否则租户点「模拟付款」即可自助入账、绕过人工收款模式。
+          if (payCfg.payMockEnabled !== true) {
+            const realPay = payLib.payConfigured(payCfg);
+            return json(res, 403, { code: 403, msg: realPay ? '平台已启用真实支付通道，禁止模拟付款确认' : '平台未开启沙箱演示核销，模拟付款不可用，请联系平台管理员线下收款后手动入账' });
           }
           const orderNo = String(data.orderNo || data.id || '').trim();
           if (!orderNo) return json(res, 400, { code: 400, msg: '缺少 orderNo' });
@@ -4596,7 +4847,8 @@ const server = http.createServer(async (req, res) => {
         }
         if (p === '/api/pay/config' && req.method === 'GET') {
           requirePlatform();
-          const s = DB.settings || {};
+          // 平台支付配置同 hosted-keys：强制平台上下文，避免 impersonate 时读错租户
+          const s = withTenant(PLATFORM_TENANT, () => JSON.parse(JSON.stringify(DB.settings || {})));
           return json(res, 200, { code: 200, data: Object.assign(payLib.describePay(s), {
             payProvider: s.payProvider || 'mock',
             payAppId: s.payAppId || '',
@@ -4604,7 +4856,7 @@ const server = http.createServer(async (req, res) => {
             payPrivateKey: s.payPrivateKey ? '******' : '',
             payWebhookSecret: s.payWebhookSecret ? '******' : '',
             payNotifyUrl: s.payNotifyUrl || '',
-            payMockEnabled: s.payMockEnabled !== false,
+            payMockEnabled: s.payMockEnabled === true,
           }) });
         }
         if (p === '/api/pay/config' && req.method === 'POST') {
@@ -4614,9 +4866,16 @@ const server = http.createServer(async (req, res) => {
             .forEach((k) => { if (k in data) patch[k] = data[k]; });
           if (patch.payPrivateKey === '******') delete patch.payPrivateKey;
           if (patch.payWebhookSecret === '******') delete patch.payWebhookSecret;
-          const r = mergeSettings(patch); saveDB();
-          store.audit(ctx, '平台', '支付配置', patch.payProvider || '', mergeSummary(r).slice(0, 200), ctx.ip);
-          return json(res, 200, { code: 200, msg: '支付配置已保存', data: payLib.describePay(DB.settings) });
+          const out = withTenant(PLATFORM_TENANT, () => {
+            const prevPayMockEnabled = (DB.settings || {}).payMockEnabled === true;
+            const r = mergeSettings(patch); saveDB();
+            return { r, prevPayMockEnabled, desc: payLib.describePay(DB.settings) };
+          });
+          store.audit(ctx, '平台', '支付配置', patch.payProvider || '', mergeSummary(out.r).slice(0, 200), ctx.ip);
+          if ('payMockEnabled' in patch && (patch.payMockEnabled === true) !== out.prevPayMockEnabled) {
+            store.audit(ctx, '平台', '沙箱模拟核销开关', patch.payMockEnabled === true ? '开' : '关', '允许沙箱演示核销由' + (out.prevPayMockEnabled ? '开' : '关') + '改为' + (patch.payMockEnabled === true ? '开' : '关') + '（开=租户可模拟付款自助入账，仅测试阶段）', ctx.ip);
+          }
+          return json(res, 200, { code: 200, msg: '支付配置已保存', data: out.desc });
         }
 
         /* -------- AI 配置 -------- */
@@ -4667,7 +4926,8 @@ const server = http.createServer(async (req, res) => {
           return json(res, 200, { code: 200, data: {
             protocol: protocol.describe(),
             interaction: interaction.describe(),
-            tts: Object.assign({}, tts.describe(resolvedTts), { sourceMode: resolvedTts._ttsSourceMode || 'none' }),
+            // 租户侧中性文案：describe 的详细 hint 只留给运营工具（scripts/check-tts），租户接口不下发配置细节
+            tts: Object.assign({}, tts.describe(resolvedTts), { sourceMode: resolvedTts._ttsSourceMode || 'none', hint: tts.configured(resolvedTts) ? '' : '语音合成暂时不可用' }),
             voiceClone: Object.assign({}, voiceClone.describe(resolvedTts), { sourceMode: resolvedTts._ttsSourceMode || 'none' }),
             aiConfigured: ai.configured(),
             aiSourceMode: ai.resolveConfig().sourceMode,
@@ -5042,7 +5302,17 @@ const server = http.createServer(async (req, res) => {
           store.audit(ctx, '系统', '抖音授权配置', patch.douyinClientKey || '', mergeSummary(r).slice(0, 300), ctx.ip);
           return json(res, 200, { code: 200, msg: '配置已保存', ignored: r.ignored });
         }
-        if (p === '/api/douyin/auth-url' && req.method === 'GET') return json(res, 200, { code: 200, data: dyBuildAuthUrl() });
+        if (p === '/api/douyin/auth-url' && req.method === 'GET') return json(res, 200, { code: 200, data: dyBuildAuthUrl(u.searchParams.get('source') || '') });
+        // H5 平台授权页专用：只下发配置状态与账号摘要，令牌一律不回前端（连掩码都不给）
+        if (p === '/api/douyin/status' && req.method === 'GET') {
+          const c = dyConfig();
+          const accounts = (DB.socialAccounts || []).map(a => ({
+            id: a.id, platform: a.platform || '抖音', nickname: a.nickname || '', avatar: a.avatar || '',
+            status: a.status || '', source: a.source || '', scope: a.scope || '',
+            expiresAt: a.expiresAt || '', refreshExpiresAt: a.refreshExpiresAt || '', updatedAt: a.updatedAt || ''
+          }));
+          return json(res, 200, { code: 200, data: { configured: !!(c.douyinClientKey && c.douyinRedirectUri), mock: !!c.douyinMock, accounts } });
+        }
         if (p === '/api/douyin/refresh' && req.method === 'POST') return json(res, 200, { code: 200, data: await dyRefreshAccount(data.id) });
         if (p === '/api/douyin/demo' && req.method === 'POST') {
           const rec = dySaveAccount({ open_id: 'demo_' + uid(), nickname: '演示抖音账号' },
@@ -5053,16 +5323,23 @@ const server = http.createServer(async (req, res) => {
         /* -------- 平台控制台 -------- */
         if (p === '/api/platform/overview' && req.method === 'GET') {
           requirePlatform();
-          const brands = Array.isArray(DB.brands) && DB.brands.length ? DB.brands : [brandLib.defaultBrand()];
+          const plat = withTenant(PLATFORM_TENANT, () => ({
+            brands: Array.isArray(DB.brands) && DB.brands.length ? JSON.parse(JSON.stringify(DB.brands)) : [brandLib.defaultBrand()],
+            pay: payLib.describePay(DB.settings || {}),
+          }));
           return json(res, 200, { code: 200, data: {
             stats: store.stats(), tenants: store.listTenants(), audit: store.listAudit({ limit: 50 }),
-            brands, pay: payLib.describePay(DB.settings || {}),
+            brands: plat.brands, pay: plat.pay,
+            hosted: (() => { const ps = getPlatformHostedSettings(); return { ttsReady: tts.configured(ps), aiReady: !!(ps.aiProvider && ps.aiProvider !== 'local' && ps.aiApiKey) }; })(),
           } });
         }
-        /* -------- 平台托管全局 AI / TTS 密钥池（供新租户零配置开箱即用） -------- */
+        /* -------- 平台托管全局 AI / TTS 密钥池（供新租户零配置开箱即用） --------
+         * 注意：必须强制在 PLATFORM_TENANT 上下文读写。管理员「进入租户查看」(impersonate)
+         * 时 dataTenant 是被查看租户，若按当前上下文读写，密钥会写进该租户而非平台池，
+         * getPlatformHostedSettings 读不到 → 全站提示「未配置 TTS」。 */
         if (p === '/api/platform/hosted-keys' && req.method === 'GET') {
           requirePlatform();
-          const s = DB.settings || {};
+          const s = withTenant(PLATFORM_TENANT, () => JSON.parse(JSON.stringify(DB.settings || {})));
           return json(res, 200, { code: 200, data: {
             aiProvider: s.aiProvider || 'local',
             aiBaseUrl: s.aiBaseUrl || '',
@@ -5077,6 +5354,8 @@ const server = http.createServer(async (req, res) => {
             ttsApiKey: s.ttsApiKey ? '******' : '',
             voiceCloneTargetModel: s.voiceCloneTargetModel || tts.DEFAULT_ALIYUN_MODEL,
             ttsReady: tts.configured(s),
+            allowTenantTtsKey: s.allowTenantTtsKey === true,
+            allowSelfRegister: s.allowSelfRegister === true,
           } });
         }
         if (p === '/api/platform/hosted-keys' && req.method === 'POST') {
@@ -5085,32 +5364,49 @@ const server = http.createServer(async (req, res) => {
           [
             'aiProvider', 'aiBaseUrl', 'aiModel', 'aiApiKey',
             'ttsProvider', 'ttsBaseUrl', 'ttsModel', 'ttsVoice', 'ttsFormat', 'ttsApiKey', 'voiceCloneTargetModel',
+            'allowTenantTtsKey',
+            'allowSelfRegister',
           ].forEach((k) => { if (k in data) patch[k] = data[k]; });
           if (patch.aiApiKey === '******') delete patch.aiApiKey;
           if (patch.ttsApiKey === '******') delete patch.ttsApiKey;
-          const r = mergeSettings(patch);
-          saveDB();
-          store.audit(ctx, '平台', '托管密钥池配置', patch.ttsProvider || patch.aiProvider || '', mergeSummary(r).slice(0, 200), ctx.ip);
+          const out = withTenant(PLATFORM_TENANT, () => {
+            const prevAllowTenantTtsKey = (DB.settings || {}).allowTenantTtsKey === true;
+            const prevAllowSelfRegister = (DB.settings || {}).allowSelfRegister === true;
+            const r = mergeSettings(patch);
+            saveDB();
+            return { r, prevAllowTenantTtsKey, prevAllowSelfRegister, aiReady: ai.configured(DB.settings || {}), ttsReady: tts.configured(DB.settings || {}) };
+          });
+          store.audit(ctx, '平台', '托管密钥池配置', patch.ttsProvider || patch.aiProvider || '', mergeSummary(out.r).slice(0, 200), ctx.ip);
+          if ('allowTenantTtsKey' in patch && (patch.allowTenantTtsKey === true) !== out.prevAllowTenantTtsKey) {
+            store.audit(ctx, '平台', '租户自配TTS开关', patch.allowTenantTtsKey === true ? '开' : '关', '允许租户自配 TTS Key 由' + (out.prevAllowTenantTtsKey ? '开' : '关') + '改为' + (patch.allowTenantTtsKey === true ? '开' : '关') + '（关=强制走平台池扣分）', ctx.ip);
+          }
+          if ('allowSelfRegister' in patch && (patch.allowSelfRegister === true) !== out.prevAllowSelfRegister) {
+            store.audit(ctx, '平台', '自助注册开关', patch.allowSelfRegister === true ? '开' : '关', '允许自助注册试用由' + (out.prevAllowSelfRegister ? '开' : '关') + '改为' + (patch.allowSelfRegister === true ? '开' : '关') + '（关=人工模式，账号由平台开通）', ctx.ip);
+          }
           return json(res, 200, { code: 200, msg: '平台托管密钥池已更新（密钥加密落盘，租户不可见）', data: {
-            aiReady: ai.configured(DB.settings || {}),
-            ttsReady: tts.configured(DB.settings || {}),
+            aiReady: out.aiReady,
+            ttsReady: out.ttsReady,
+            allowTenantTtsKey: getPlatformHostedSettings().allowTenantTtsKey,
+            allowSelfRegister: getPlatformHostedSettings().allowSelfRegister,
           } });
         }
-        /* -------- 平台白标 OEM 品牌管理 -------- */
+        /* -------- 平台白标 OEM 品牌管理（强制平台上下文，防 impersonate 读写错租户） -------- */
         if (p === '/api/platform/brands' && req.method === 'GET') {
           requirePlatform();
-          const brands = Array.isArray(DB.brands) ? DB.brands : [];
+          const brands = withTenant(PLATFORM_TENANT, () => (Array.isArray(DB.brands) ? JSON.parse(JSON.stringify(DB.brands)) : []));
           return json(res, 200, { code: 200, data: { items: brands, defaultBrand: brandLib.defaultBrand() } });
         }
         if (p === '/api/platform/brands' && req.method === 'POST') {
           requirePlatform();
-          if (!Array.isArray(DB.brands)) DB.brands = [];
           const br = brandLib.normalizeBrand(data);
-          if (DB.brands.some((x) => x.code === br.code)) {
-            return json(res, 400, { code: 400, msg: '品牌编码已存在：' + br.code });
-          }
-          DB.brands.unshift(br);
-          saveDB();
+          const dup = withTenant(PLATFORM_TENANT, () => {
+            if (!Array.isArray(DB.brands)) DB.brands = [];
+            if (DB.brands.some((x) => x.code === br.code)) return true;
+            DB.brands.unshift(br);
+            saveDB();
+            return false;
+          });
+          if (dup) return json(res, 400, { code: 400, msg: '品牌编码已存在：' + br.code });
           store.audit(ctx, '平台', '新增OEM品牌', br.name, `${br.code} / ${br.domain || '-'}`, ctx.ip);
           return json(res, 200, { code: 200, msg: 'OEM 品牌已创建', data: br });
         }
@@ -5118,20 +5414,30 @@ const server = http.createServer(async (req, res) => {
         if (brMatch) {
           requirePlatform();
           const bid = decodeURIComponent(brMatch[1]);
-          if (!Array.isArray(DB.brands)) DB.brands = [];
-          const idx = DB.brands.findIndex((x) => x.id === bid || x.code === bid);
-          if (idx < 0) return json(res, 404, { code: 404, msg: 'OEM 品牌不存在' });
-          if (req.method === 'PATCH') {
-            const updated = brandLib.normalizeBrand(data, DB.brands[idx]);
-            DB.brands[idx] = updated;
-            saveDB();
-            store.audit(ctx, '平台', '修改OEM品牌', updated.name, updated.code, ctx.ip);
-            return json(res, 200, { code: 200, msg: 'OEM 品牌已更新', data: updated });
+          const out = withTenant(PLATFORM_TENANT, () => {
+            if (!Array.isArray(DB.brands)) DB.brands = [];
+            const idx = DB.brands.findIndex((x) => x.id === bid || x.code === bid);
+            if (idx < 0) return { notFound: true };
+            if (req.method === 'PATCH') {
+              const updated = brandLib.normalizeBrand(data, DB.brands[idx]);
+              DB.brands[idx] = updated;
+              saveDB();
+              return { updated: JSON.parse(JSON.stringify(updated)) };
+            }
+            if (req.method === 'DELETE') {
+              const removed = DB.brands.splice(idx, 1)[0];
+              saveDB();
+              return { removed: { name: removed.name, code: removed.code } };
+            }
+            return { methodNotAllowed: true };
+          });
+          if (out.notFound) return json(res, 404, { code: 404, msg: 'OEM 品牌不存在' });
+          if (out.updated) {
+            store.audit(ctx, '平台', '修改OEM品牌', out.updated.name, out.updated.code, ctx.ip);
+            return json(res, 200, { code: 200, msg: 'OEM 品牌已更新', data: out.updated });
           }
-          if (req.method === 'DELETE') {
-            const removed = DB.brands.splice(idx, 1)[0];
-            saveDB();
-            store.audit(ctx, '平台', '删除OEM品牌', removed.name, removed.code, ctx.ip);
+          if (out.removed) {
+            store.audit(ctx, '平台', '删除OEM品牌', out.removed.name, out.removed.code, ctx.ip);
             return json(res, 200, { code: 200, msg: '已删除' });
           }
           return json(res, 405, { code: 405, msg: '方法不支持' });
@@ -5169,7 +5475,7 @@ const server = http.createServer(async (req, res) => {
               return admin ? JSON.parse(JSON.stringify(admin)) : null;
             });
             if (!target) throw new Error('该租户还没有管理员账号');
-            const chk = pol.analyzePassword(pwd, { username: target.username, brand: t.name, minLength: 12 });
+            const chk = pol.analyzePassword(pwd, { username: target.username, brand: t.name, role: target.role });
             if (!chk.ok) throw new Error('新密码不符合要求：' + pol.explain(chk));
             const done = withTenant(tid, () => {
               const admin = (DB.users || []).find(x => x.id === target.id);
@@ -5208,6 +5514,10 @@ const server = http.createServer(async (req, res) => {
           }
           if (ADMIN_ONLY_ACTIONS.has(name) && !isAdmin(ctx.role)) {
             return json(res, 403, { code: 403, msg: '该操作仅管理员可执行' });
+          }
+          // 重置演示数据会整租户覆盖业务数据：仅平台超管可执行（租户管理员也不行），防误触/滥用
+          if (name === 'resetDemo' && ctx.tenantId !== PLATFORM_TENANT) {
+            return json(res, 403, { code: 403, msg: '重置演示数据仅平台超管可执行' });
           }
           const out = await handleAction(name, data, req);
           store.audit(ctx, '动作', name, String(data.id || data.title || data.word || ''), JSON.stringify(data).slice(0, 300), ctx.ip);
@@ -5257,6 +5567,7 @@ const server = http.createServer(async (req, res) => {
     });
   } catch (e) {
     const code = e.status || 400;
+    fileLog.error('http', req.method + ' ' + p + ' 处理异常：' + String(e && e.stack ? e.stack : e).slice(0, 600));
     return json(res, code, { code, msg: e.message || '请求处理失败' });
   }
 });
@@ -5292,6 +5603,7 @@ const backupJob = startBackupScheduler();
 
 server.listen(PORT, HOST, () => {
   const s = store.stats();
+  fileLog.info('server', '智讯云播 v' + PRODUCT_VERSION + ' 已启动，监听 ' + HOST + ':' + PORT + '，租户 ' + s.tenants + ' 个 / 记录 ' + s.docs + ' 条');
   console.log('');
   console.log('智讯云播 Zhixun LiveCloud v' + PRODUCT_VERSION + ' 已启动');
   console.log('监听地址：' + HOST + ':' + PORT + (HOST === '0.0.0.0' ? '（局域网可直接访问，仅建议内网调试）' : '（仅本机，外部需经 HTTPS 反代）'));

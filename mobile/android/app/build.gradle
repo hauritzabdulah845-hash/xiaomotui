@@ -18,15 +18,17 @@ android {
         buildConfigField "String", "ZX_BASE_URL", "\"${project.findProperty('zxBaseUrl') ?: 'https://live.example.com'}\""
     }
 
-    /* 生产签名：把 keystore 放 ../keystore/ 并在这里引用，不要提交到仓库 */
-    // signingConfigs {
-    //     release {
-    //         storeFile file("../keystore/zhixun.jks")
-    //         storePassword System.getenv("ZX_STORE_PASSWORD")
-    //         keyAlias System.getenv("ZX_KEY_ALIAS")
-    //         keyPassword System.getenv("ZX_KEY_PASSWORD")
-    //     }
-    // }
+    /* 生产签名：固定 release 密钥（PKCS12），经环境变量注入，密钥文件不提交仓库。
+       CI 从 GitHub Secrets 解码到 ZX_KEYSTORE_PATH；本地把 p12 放 ../keystore/ 并设同名环境变量。 */
+    signingConfigs {
+        release {
+            storeFile file(System.getenv("ZX_KEYSTORE_PATH") ?: "../keystore/zhixun-release.p12")
+            storePassword System.getenv("ZX_STORE_PASSWORD")
+            keyAlias System.getenv("ZX_KEY_ALIAS") ?: "zhixun"
+            keyPassword System.getenv("ZX_KEY_PASSWORD") ?: System.getenv("ZX_STORE_PASSWORD")
+            storeType "PKCS12"
+        }
+    }
 
     buildTypes {
         debug {
@@ -38,7 +40,7 @@ android {
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            // signingConfig signingConfigs.release
+            signingConfig signingConfigs.release
         }
     }
 
