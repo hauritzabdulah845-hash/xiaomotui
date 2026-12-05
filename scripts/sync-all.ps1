@@ -49,6 +49,15 @@ $githubApiHead = "https://api.github.com/repos/$githubOwner/$githubRepo/commits/
 function W($msg, $color = "White") { Write-Host $msg -ForegroundColor $color }
 function Fail($code, $msg) { W ("[FAIL] " + $msg) "Red"; exit $code }
 
+function Quote-Arg([string]$a) {
+    if ($null -eq $a -or $a -eq "") { return '""' }
+    if ($a -match '[\s"]') {
+        # 转义内部双引号，再整体加引号
+        return '"' + ($a -replace '"', '\"') + '"'
+    }
+    return $a
+}
+
 function Run-Process {
     param(
         [Parameter(Mandatory)][string]$Exe,
@@ -56,46 +65,45 @@ function Run-Process {
         [string]$Cwd = "",
         [int]$Timeout = 180
     )
-    $outFile = Join-Path $env:TEMP ("xmt-out-" + [guid]::NewGuid().ToString("N") + ".txt")
-    $errFile = Join-Path $env:TEMP ("xmt-err-" + [guid]::NewGuid().ToString("N") + ".txt")
-    try { Remove-Item $outFile, $errFile -Force -ErrorAction SilentlyContinue } catch {}
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $Exe
+    $psi.Arguments = (($ExeArgs | ForEach-Object { Quote-Arg $_ }) -join " ")
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError  = $true
+    $psi.CreateNoWindow = $true
+    if ($Cwd) { $psi.WorkingDirectory = $Cwd }
 
-    $params = @{
-        FilePath = $Exe
-        ArgumentList = @($ExeArgs)
-        NoNewWindow = $true
-        Wait = $false
-        RedirectStandardOutput = $outFile
-        RedirectStandardError  = $errFile
-        PassThru = $true
-    }
-    if ($Cwd) { $params.WorkingDirectory = $Cwd }
-
-    $p = $null
+    $p = New-Object System.Diagnostics.Process
+    $p.StartInfo = $psi
     try {
-        $p = Start-Process @params
+        $null = $p.Start()
     } catch {
         return @{ ok=$false; exit=-1; out=""; err=("Cannot start " + $Exe + ": " + $_.Exception.Message) }
     }
-    if (-not $p) { return @{ ok=$false; exit=-1; out=""; err="Cannot start $Exe" } }
 
-    if ($Timeout -gt 0) {
-        $deadline = (Get-Date).AddSeconds($Timeout)
-        while (-not $p.HasExited -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
-        if (-not $p.HasExited) {
-            try { Stop-Process -Id $p.Id -Force } catch {}
-            Start-Sleep -Milliseconds 300
-            $out = if (Test-Path $outFile) { Get-Content $outFile -Raw } else { "" }
-            $err = if (Test-Path $errFile) { Get-Content $errFile -Raw } else { "" }
-            return @{ ok=$false; exit=124; out=$out; err=("Timeout ${Timeout}s; " + $err) }
+    $outTask = $p.StandardOutput.ReadToEndAsync()
+    $errTask = $p.StandardError.ReadToEndAsync()
+
+    $ms = if ($Timeout -gt 0) { $Timeout * 1000 } else { -1 }
+    if ($ms -gt 0) {
+        $finished = $p.WaitForExit($ms)
+        if (-not $finished) {
+            try { $p.Kill() } catch {}
+            $out = ""
+            try { $out = $outTask.Result } catch {}
+            return @{ ok=$false; exit=124; out=$out; err="Timeout ${Timeout}s" }
         }
+    } else {
+        $p.WaitForExit()
     }
 
+    $out = ""
+    $err = ""
+    try { $out = $outTask.Result } catch {}
+    try { $err = $errTask.Result } catch {}
     $exitCode = $p.ExitCode
-    if ($null -eq $exitCode) { $exitCode = 0 }
-
-    $out = if (Test-Path $outFile) { Get-Content $outFile -Raw } else { "" }
-    $err = if (Test-Path $errFile) { Get-Content $errFile -Raw } else { "" }
+    $p.Dispose()
     return @{ ok=($exitCode -eq 0); exit=$exitCode; out=$out; err=$err }
 }
 
