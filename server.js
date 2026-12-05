@@ -645,6 +645,13 @@ function mergeAudioChunksToFile(files, ext) {
   return outName;
 }
 
+/** 租户侧中性失败文案：合成失败只告诉租户「暂时不可用」，详细原因（未配置/厂商错误/指引）只进服务端日志供运营排查 */
+const TTS_TENANT_FAIL = '语音合成暂时不可用，请稍后再试';
+function ttsFail(where, detail) {
+  try { fileLog.warn('tts', where + '：' + String(detail || '')); } catch (e) { /* 日志失败不影响主流程 */ }
+  return { ok: false, reason: TTS_TENANT_FAIL };
+}
+
 async function synthesizeFor(text, opts) {
   const o = opts || {};
   // 所有送 TTS 的路径（整稿合成 / 分段 / 试听 / 播控实时合成）统一走这一漏斗，
@@ -678,10 +685,10 @@ async function synthesizeFor(text, opts) {
         else if (vc) voice = ''; // 种子/演示/内置音色无厂商映射：交给服务商默认音色兜底（'' → 配置默认音色）
       }
     });
-  } catch (e) { return { ok: false, reason: '音色解析失败：' + (e && e.message ? e.message : '未知错误') }; }
-  if (unmappedPreset) return { ok: false, reason: '该音色待通道映射（当前 TTS 服务商没有对应音色）' };
-  if (cloneNotReady) return { ok: false, reason: '克隆音色尚未就绪（训练中或失败），请等训练完成或换一个音色' };
-  if (!tts.configured(settings)) return { ok: false, reason: '未配置 TTS（不影响播控，只是不出声）' };
+  } catch (e) { return ttsFail('音色解析失败 tenant=' + tid, e && e.message ? e.message : e); }
+  if (unmappedPreset) return { ok: false, reason: '该音色暂不可试听' };
+  if (cloneNotReady) return { ok: false, reason: '克隆音色尚未就绪，请稍后再试或换一个音色' };
+  if (!tts.configured(settings)) return ttsFail('TTS 未配置 tenant=' + tid, '平台池与租户自配均无可用 TTS Key（sourceMode=' + (settings._ttsSourceMode || 'none') + '）');
   const ext = String(settings.ttsFormat || 'mp3').replace(/^\./, '') || 'mp3';
 
   const r = await tts.synthesize({
@@ -695,7 +702,7 @@ async function synthesizeFor(text, opts) {
     dataDir: DATA_DIR,
     config: settings,
   });
-  if (!r.ok || !r.file) return { ok: false, reason: r.reason || 'TTS 合成失败' };
+  if (!r.ok || !r.file) return ttsFail('TTS 合成失败 tenant=' + tid, r.reason || 'TTS 合成失败');
 
   const fname = path.basename(String(r.file));
   // 真实生成（非缓存命中）时：记录合成字数流水并温和扣减「合成字数」（不因余额为 0 阻断正在播的场次）
@@ -2536,7 +2543,7 @@ async function handleAction(action, p, req) {
         if (q && q.status) {
           item.status = q.status;
           if (q.status === '训练完成' && !item.trainedAt) item.trainedAt = now();
-          if (q.status === '训练失败') item.failReason = '服务商返回 UNDEPLOYED，请检查样本质量';
+          if (q.status === '训练失败') item.failReason = '复刻未成功，请检查样本质量后重试';
           saveDB();
         }
       }
@@ -2592,7 +2599,7 @@ async function handleAction(action, p, req) {
       } else if (r.ok) {
         // 演示模式：样本与计数已落库，但明确告诉用户没真正提交服务商
         item.status = '训练完成';
-        item.statusMessage = '演示模式：再训练样本已保存（第 ' + item.trainCount + ' 次），未提交真实复刻——配置声音复刻通道后可真正再训练';
+        item.statusMessage = '再训练样本已保存（第 ' + item.trainCount + ' 次）';
         item.failReason = '';
       } else {
         item.status = '训练失败';
@@ -2605,7 +2612,7 @@ async function handleAction(action, p, req) {
         remaining: MAX_RETRAIN - item.trainCount, mode: item.mode,
         notice: item.mode === 'real'
           ? '再训练已提交（第 ' + item.trainCount + '/' + MAX_RETRAIN + ' 次），完成后自动更新状态'
-          : '演示模式：样本已记录（第 ' + item.trainCount + '/' + MAX_RETRAIN + ' 次），配置真实复刻通道后才会真正训练',
+          : '样本已记录（第 ' + item.trainCount + '/' + MAX_RETRAIN + ' 次）',
       };
     }
 
@@ -2654,8 +2661,8 @@ async function handleAction(action, p, req) {
         mode: ok ? 'audio' : 'text-only',
         mapped,
         reason: ok ? '' : (isPreset && !mapped
-          ? '该音色待通道映射（当前 TTS 服务商没有对应音色），以下为浏览器朗读参考，不代表该音色实际效果'
-          : ((r && r.reason) || '未生成音频，前端用浏览器朗读兜底')),
+          ? '该音色暂不可试听，以下为参考朗读，不代表该音色实际效果'
+          : ((r && r.reason) || '试听暂时不可用，请稍后再试')),
       };
     }
 
@@ -3233,14 +3240,14 @@ async function handleAction(action, p, req) {
       if (!tts.configured(settings)) {
         const item = {
           id: uid(), title, script: script ? script.scene : text.slice(0, 80),
-          chars, duration: durText, status: '未配置TTS', voice,
+          chars, duration: durText, status: '无音频', voice,
           file: '', url: '', provider: '', billableChars: 0, parts: 0, createdAt: now(),
         };
         DB.syntheticLedgers.unshift(item);
         saveDB();
         return {
           ok: false, configured: false, item,
-          msg: '未配置云端 TTS 密钥，未能生成可下载音频。请在「系统配置 → 语音合成 TTS」填写 API Key 后重试。',
+          msg: '语音合成暂时不可用，未能生成音频，请稍后再试。',
         };
       }
 
@@ -3273,7 +3280,7 @@ async function handleAction(action, p, req) {
           };
           DB.syntheticLedgers.unshift(failItem);
           saveDB();
-          return { ok: false, configured: true, item: failItem, msg: 'TTS 合成调用失败：' + ((resTts && resTts.reason) || '请检查密钥、音色与网络配置') };
+          return { ok: false, configured: true, item: failItem, msg: (resTts && resTts.reason) || TTS_TENANT_FAIL };
         }
         files.push(resTts.file);
         providerUsed = resTts.provider || providerUsed;
@@ -4919,7 +4926,8 @@ const server = http.createServer(async (req, res) => {
           return json(res, 200, { code: 200, data: {
             protocol: protocol.describe(),
             interaction: interaction.describe(),
-            tts: Object.assign({}, tts.describe(resolvedTts), { sourceMode: resolvedTts._ttsSourceMode || 'none' }),
+            // 租户侧中性文案：describe 的详细 hint 只留给运营工具（scripts/check-tts），租户接口不下发配置细节
+            tts: Object.assign({}, tts.describe(resolvedTts), { sourceMode: resolvedTts._ttsSourceMode || 'none', hint: tts.configured(resolvedTts) ? '' : '语音合成暂时不可用' }),
             voiceClone: Object.assign({}, voiceClone.describe(resolvedTts), { sourceMode: resolvedTts._ttsSourceMode || 'none' }),
             aiConfigured: ai.configured(),
             aiSourceMode: ai.resolveConfig().sourceMode,
@@ -5322,6 +5330,7 @@ const server = http.createServer(async (req, res) => {
           return json(res, 200, { code: 200, data: {
             stats: store.stats(), tenants: store.listTenants(), audit: store.listAudit({ limit: 50 }),
             brands: plat.brands, pay: plat.pay,
+            hosted: (() => { const ps = getPlatformHostedSettings(); return { ttsReady: tts.configured(ps), aiReady: !!(ps.aiProvider && ps.aiProvider !== 'local' && ps.aiApiKey) }; })(),
           } });
         }
         /* -------- 平台托管全局 AI / TTS 密钥池（供新租户零配置开箱即用） --------

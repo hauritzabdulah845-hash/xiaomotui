@@ -59,11 +59,11 @@ test('uploadSample: 超限样本被拒绝', () => {
 
 /* ---------------- 模式判定 ---------------- */
 
-test('describe: 无配置 → 演示模式', () => {
+test('describe: 无配置 → 本地建档（mode=demo，租户文案中性不提演示/配置）', () => {
   const d = voiceClone.describe({});
   assert.strictEqual(d.real, false);
   assert.strictEqual(d.mode, 'demo');
-  assert.match(d.hint, /演示/);
+  assert.doesNotMatch(d.hint, /演示|配置|key/i);
 });
 
 test('describe: aliyun 有 key → 真实复刻', () => {

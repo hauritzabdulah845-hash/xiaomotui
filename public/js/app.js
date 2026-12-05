@@ -64,8 +64,17 @@ async function api(url, method, data) {
   if (j.code === 401 && TOKEN) { TOKEN = ''; localStorage.removeItem('og_token'); renderLogin(); throw new Error(j.msg || '登录已失效'); }
   // 4031 = 初始口令未改：后端只放行改密接口，前端直接切到强制改密页
   if (j.code === 4031) { MUST_CHANGE = true; renderForceChange(); throw new Error(j.msg || '请先修改初始密码'); }
-  if (j.code && j.code !== 200) throw new Error(j.msg || '请求失败');
+  if (j.code && j.code !== 200) { maybeQuotaGuide(j.msg); throw new Error(j.msg || '请求失败'); }
   return j.data !== undefined ? j.data : j;
+}
+/** 额度不足统一引导：租户唯一该看到的「钱」提示——弹窗直达购买套餐 */
+const QUOTA_ERR_RE = /余额不足|余额为 0|额度不足|额度已用完/;
+function maybeQuotaGuide(msg) {
+  if (!QUOTA_ERR_RE.test(String(msg || ''))) return;
+  openModal('额度不足', '<div class="tip">' + esc(msg) + '</div><div style="margin-top:10px;font-size:13px">购买套餐或兑换卡密后即可继续使用。</div>', [
+    { label: '稍后再说', run: closeModal },
+    { label: '去购买套餐', cls: 'primary', run: () => { closeModal(); openPackageCheckout(); } },
+  ]);
 }
 async function reload() { DB = await api('/api/bootstrap'); CTX = DB.__ctx || null; if (CTX && CTX.user) USER = Object.assign({}, USER, CTX.user); if (CTX && CTX.brand) applyBrandTheme(CTX.brand); render(); }
 function toast(msg) {
@@ -188,7 +197,7 @@ const MODULES = [
 
   { id: 'synthetic', name: '合成音频工坊', group: 'AI直播', coll: 'syntheticLedgers', custom: 'synthetic', desc: '调用真实云端 TTS 引擎合成并下载 MP3/WAV 口播成品，实时扣减合成字数额度',
     cols: [F('title','标题'),F('script','话术场景'),F('chars','字数'),F('duration','时长'),F('status','状态'),F('createdAt','时间')],
-    fields: [F('title','标题'),F('script','话术场景','select',['带货直播','团购直播','普通直播']),F('chars','字数','number'),F('duration','时长'),F('status','状态','select',['合成完成','合成中','未配置TTS','合成失败'])],
+    fields: [F('title','标题'),F('script','话术场景','select',['带货直播','团购直播','普通直播']),F('chars','字数','number'),F('duration','时长'),F('status','状态','select',['合成完成','合成中','无音频','合成失败'])],
     actions: [] },
 
   { id: 'douyin', name: '平台授权', group: 'AI直播', desc: '抖音开放平台 OAuth 授权、令牌管理与账号落库', custom: 'douyin' },
@@ -466,10 +475,10 @@ async function playVoiceAudition(voiceId, text, waveSelector) {
       u.onend = () => { if (waveEl) waveEl.classList.remove('playing'); };
       u.onerror = () => { if (waveEl) waveEl.classList.remove('playing'); };
       window.speechSynthesis.speak(u);
-      toast('演示模式：使用浏览器本地语音试听（配置 TTS Key 后可试听真实克隆音色）');
+      toast('已用本地语音播放（参考朗读）');
     } else {
       if (waveEl) waveEl.classList.remove('playing');
-      toast((r && r.reason) || '当前环境不支持本地语音朗读，请配置云端 TTS');
+      toast((r && r.reason) || '试听暂时不可用，请稍后再试');
     }
     return r;
   } catch (e) {
@@ -643,7 +652,7 @@ function openQuickVoiceRecorder(onCreated) {
           const r = await api('/api/action/trainVoice', 'POST', payload);
           stopTracks();
           closeModal();
-          toast(r.mode === 'real' ? '已提交云端音色复刻，稍后自动训练完成' : '演示模式已创建音色（可直接试听与开播）');
+          toast(r.mode === 'real' ? '已提交云端音色复刻，稍后自动训练完成' : '音色已创建（可直接试听与开播）');
           await reload();
           if (typeof onCreated === 'function' && r.item) onCreated(r.item);
         } catch (e) { toast(e.message); }
@@ -747,7 +756,7 @@ function voiceCardHTML(v, idx, selectedId, compact) {
           '<span class="voice-tag">' + esc(v.language || '中文') + '·' + esc(v.dialect || '普通话') + '</span>' +
           (v.style ? '<span class="voice-tag">' + esc(v.style) + '</span>' : '') +
           '<span class="voice-tag">' + esc(modeLabel) + '</span>' +
-          (v.engine === '系统内置' && v.providerVoices ? '<span class="voice-tag" style="' + (mapped ? 'color:#16a34a' : 'color:#d97706') + '">' + (mapped ? '已映射' : '待通道映射') + '</span>' : '') +
+          (v.engine === '系统内置' && v.providerVoices ? '<span class="voice-tag" style="' + (mapped ? 'color:#16a34a' : 'color:#d97706') + '">' + (mapped ? '已映射' : '暂不可试听') + '</span>' : '') +
           (v.engine !== '系统内置' && Number(v.trainCount) > 0 ? '<span class="voice-tag">再训练 ' + Number(v.trainCount) + '/15</span>' : '') +
         '</div>' +
       '</div>' +
@@ -790,7 +799,7 @@ function voiceHTML() {
     sel('vfStyle', [{ v: '全部', l: '全部风格' }, ...VOICE_STYLES.map(x => ({ v: x, l: x }))], f.style) +
     sel('vfSource', [{ v: 'all', l: '全部来源' }, { v: 'builtin', l: '系统音色' }, { v: 'clone', l: '我的克隆' }], f.source) +
     '<span class="muted">共 ' + filtered.length + ' / ' + list.length + ' 个音色</span>' +
-    '<span class="muted" style="font-size:12px">标「待通道映射」的系统音色暂无对应厂商音色，试听为浏览器朗读参考</span>' +
+    '<span class="muted" style="font-size:12px">标「暂不可试听」的系统音色试听为参考朗读，不代表实际效果</span>' +
   '</div>';
   const body = VOICE_VIEW_MODE === 'table'
     ? '<div class="panel table-wrap"><table><thead><tr><th>音色名称</th><th>用途</th><th>性别</th><th>语言/方言</th><th>来源</th><th>状态</th><th>操作</th></tr></thead><tbody>' +
@@ -867,7 +876,7 @@ function bindVoice() {
 function openRetrainModal(voiceId) {
   const item = (DB.voiceClones || []).find(x => x.id === voiceId);
   if (!item) return;
-  const body = '<div class="tip" style="margin-bottom:10px">给「' + esc(item.name) + '」追加一段更清晰的样本重新训练（已用 ' + (Number(item.trainCount) || 0) + '/15 次）。建议 5–30 秒、安静环境、与原样本同一人声。演示模式下只记录样本，不真正提交服务商。</div>' +
+  const body = '<div class="tip" style="margin-bottom:10px">给「' + esc(item.name) + '」追加一段更清晰的样本重新训练（已用 ' + (Number(item.trainCount) || 0) + '/15 次）。建议 5–30 秒、安静环境、与原样本同一人声。</div>' +
     '<div class="field full"><label>训练样本音频</label><input type="file" id="rtFile" accept="audio/*"></div>' +
     '<div class="field full"><label>样本时长（秒，可选）</label><input type="number" id="rtSecs" min="1" max="120" placeholder="如 12"></div>';
   openModal('声音再训练 · ' + item.name, body, [
@@ -1650,7 +1659,7 @@ async function loadConsole() {
           '</div>' +
           '<div class="kv"><span>在线会话 / 播放器</span><b>' + (st.sessions || 0) + ' / ' + (st.players || 0) + '</b></div>' +
           '<div class="kv"><span>已下发 / 已播完</span><b>' + (st.pushed || 0) + ' / ' + (st.played || 0) + '</b></div>' +
-          '<div class="kv"><span>TTS 音频引擎</span><b>' + (T.configured ? esc(T.provider || '已配置') : '文本兜底（未配 Key）') + '</b></div>' +
+          '<div class="kv"><span>TTS 音频引擎</span><b>' + (T.configured ? esc(T.provider || '已配置') : '文本播报') + '</b></div>' +
           '<div class="kv"><span>智能缓存 / 计费字符</span><b>命中 ' + (st.ttsCacheHits || 0) + ' · ' + (st.ttsBillableChars || 0) + ' 字符</b></div>' +
           '<div class="kv"><span>AI 实时改写 / 翻译</span><b>' + (proto.aiConfigured ? '已接入（' + (st.aiRewrites || 0) + '次）' : '本地模板兜底') + '</b></div>' +
           '<div class="table-wrap" style="margin-top:12px"><table style="min-width:0"><thead><tr><th>会话</th><th>状态</th><th>已播/弹幕</th><th>控播</th></tr></thead><tbody>' +
@@ -2751,7 +2760,7 @@ function systemHTML() {
     '</div><div class="tip">数据保存在服务端 SQLite（data/omnigrowth.db），按租户隔离。建议定期导出备份。导入会覆盖本企业全部业务数据，不会影响其他企业。</div>' +
     '<h3 style="margin-top:20px">服务状态</h3><div class="tip">版本 2.3.0 · 多租户直播语音版（共 22 个模块 / 40 个有效动作 / 1 条 WS 指令流）。已接云播控与浏览器播放器；GEO 与矩阵发布线已下线；上线前的证书、口令、字段加密状态请到「安全与上线检查」查看。</div></div>' +
     '<div class="panel box" style="grid-column:1/-1"><h3>语音合成与音色复刻（TTS）</h3>' +
-    (ttsLocked ? '<div class="tip" style="margin-bottom:12px">平台统一提供，已锁定：语音合成由平台统一提供并按合成字数扣算力分，本企业自配 Key 已停用（已保存的配置保留，平台开放后自动恢复）。</div>' : '<div class="tip" style="margin-bottom:12px">填好服务商与 Key 后：播报会从「文字稿」变成真实音频，音色克隆也会从演示模式切换为真实复刻。同一个 Key 同时用于合成与复刻。</div>') +
+    (ttsLocked ? '<div class="tip" style="margin-bottom:12px">平台统一提供，已锁定：语音合成由平台统一提供并按合成字数扣算力分，本企业自配 Key 已停用（已保存的配置保留，平台开放后自动恢复）。</div>' : '<div class="tip" style="margin-bottom:12px">填好服务商与 Key 后：播报会从「文字稿」变成真实音频，音色克隆也会切换为真实复刻。同一个 Key 同时用于合成与复刻。</div>') +
     '<div class="form-grid">' +
     '<div class="field"><label>服务商</label><select id="ttsProvider"' + dis + '>' +
       [['','未配置（纯文本降级）'],['aliyun','阿里 DashScope · CosyVoice'],['volc','火山引擎 · 语音合成'],['openai','OpenAI 兼容接口'],['custom','自建 TTS 服务']]
@@ -2763,7 +2772,7 @@ function systemHTML() {
     '<div class="field"><label>默认音色</label><input id="ttsVoice" value="' + esc(s.ttsVoice || '') + '" placeholder="longxiaochun / alloy"' + dis + '></div>' +
     '<div class="field"><label>复刻目标模型</label><input id="voiceCloneTargetModel" value="' + esc(s.voiceCloneTargetModel || 'cosyvoice-v3.5-flash') + '" placeholder="cosyvoice-v3.5-flash"' + dis + '></div>' +
     '</div><div style="margin-top:16px"><button class="btn primary" id="saveTts"' + dis + '>保存语音配置</button><button class="btn" id="testTts" style="margin-left:8px">测试合成</button></div>' +
-    '<div class="tip" id="ttsStatus">当前生效来源：' + ((CTX && CTX.ttsSourceMode === 'tenant') ? '本企业自有配置' : (CTX && CTX.ttsSourceMode === 'platform') ? (ttsLocked ? '平台统一提供（已锁定，按合成字数扣算力分）' : '平台托管算力池（本企业未填 Key 时自动兜底，按合成字数扣费）') : '未配置 —— 播控与话术照常可用，但不会出声（浏览器朗读兜底）') + '。接口地址留空用官方默认；火山填域名也会自动补全 /api/v1/tts。</div></div>' +
+    '<div class="tip" id="ttsStatus">当前生效来源：' + (ttsLocked ? '平台统一提供（已锁定，按合成字数扣算力分）' : (CTX && CTX.ttsSourceMode === 'tenant') ? '本企业自有配置' : (CTX && CTX.ttsSourceMode === 'platform') ? '平台托管算力池（本企业未填 Key 时自动兜底，按合成字数扣费）' : '未配置 —— 播控与话术照常可用') + '。接口地址留空用官方默认；火山填域名也会自动补全 /api/v1/tts。</div></div>' +
     '<div class="panel box" style="grid-column:1/-1"><h3>AI 引擎</h3>' +
     '<div class="form-grid">' +
     '<div class="field"><label>引擎模式</label><select id="aiProvider"><option value="local"' + ((s.aiProvider || 'local') === 'local' ? ' selected' : '') + '>本地模板引擎（免费，效果稳定）</option><option value="openai"' + (s.aiProvider === 'openai' ? ' selected' : '') + '>真实大模型（OpenAI 兼容接口）</option></select></div>' +
@@ -3400,22 +3409,23 @@ function syntheticHTML() {
   const ttsOk = !!(CTX && CTX.ttsConfigured);
   const trRows = rows.map(r => {
     const dlUrl = r.url ? (r.url + '&download=1&name=' + encodeURIComponent((r.title || 'audio') + '.mp3')) : '';
+    const stText = r.status === '未配置TTS' ? '无音频' : r.status;
     const playCell = r.url
       ? '<div style="display:flex;align-items:center;gap:6px"><audio controls preload="none" src="' + esc(r.url) + '" style="height:30px;max-width:210px"></audio><a class="btn mini primary" href="' + esc(dlUrl) + '" target="_blank" rel="noopener">⬇ 下载</a></div>'
-      : '<span class="muted" style="font-size:12px">' + (r.status === '未配置TTS' ? '需先配 TTS Key' : '无文件') + '</span>';
+      : '<span class="muted" style="font-size:12px">无文件</span>';
     return '<tr>' +
       '<td><b>' + esc(r.title) + '</b><div class="muted" style="font-size:11px">' + esc(r.provider || '本地记录') + (r.parts ? (' · ' + r.parts + '段') : '') + '</div></td>' +
       '<td><span class="cell" title="' + esc(r.script || '') + '">' + esc(cut(r.script || '—', 32)) + '</span></td>' +
       '<td>' + Number(r.chars || 0) + ' 字</td>' +
       '<td>' + esc(r.duration || '—') + '</td>' +
-      '<td>' + badge(r.status) + '</td>' +
+      '<td>' + badge(stText) + '</td>' +
       '<td>' + playCell + '</td>' +
       '<td class="mono">' + esc(String(r.createdAt || '').slice(0, 16).replace('T', ' ')) + '</td>' +
     '</tr>';
   }).join('');
 
   return '<div class="page-head"><h1>合成音频工坊</h1><p>调用云端 TTS 实时合成长篇口播成品，生成可在线试听与下载的 MP3/WAV 文件，按实际计费字符扣减「合成字数」</p></div>' +
-    (!ttsOk ? '<div class="trial-bar" style="margin-bottom:14px">⚠ 当前未配置云端 TTS 密钥，无法产出真实 MP3/WAV 文件。请到「系统与管理 → 语音合成 TTS」填写阿里云 CosyVoice / 火山引擎 / OpenAI TTS Key。</div>' : '') +
+    (!ttsOk ? '<div class="trial-bar" style="margin-bottom:14px">语音合成暂时不可用，当前无法生成音频文件，请稍后再试。</div>' : '') +
     '<div class="panel box" style="margin-bottom:16px">' +
       '<h3>新建语音合成任务</h3>' +
       '<div class="form-grid">' +
@@ -3789,6 +3799,8 @@ async function loadOem() {
       '<div class="toolbar"><button class="btn primary" id="btnNewBrand">+ 新增 OEM 白标品牌</button></div>' +
       '<div class="panel table-wrap" style="margin-bottom:18px"><table><thead><tr><th>品牌 / 域名</th><th>主题色</th><th>新用户试用配额</th><th>状态</th><th class="ops">操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
       '<div class="panel box" style="margin-bottom:18px"><h3>平台托管共享算力与语音密钥池（开箱即用租户兜底）</h3>' +
+      (hRes.ttsReady ? '' : '<div class="trial-bar" style="margin-bottom:12px;background:#fef2f2;border-color:#fecaca;color:#b91c1c">⚠ 平台 TTS 密钥池未就绪：租户试听与语音合成将无声。请填写 TTS 提供方、模型与 API Key 后保存。</div>') +
+      (hRes.aiReady ? '' : '<div class="trial-bar" style="margin-bottom:12px;background:#fffbeb;border-color:#fde68a;color:#92400e">⚠ 平台 AI 密钥池未就绪：AI 话术生成将不可用。请填写 AI 提供方、模型与 API Key 后保存。</div>') +
       '<div class="form-grid">' +
       '<div class="field"><label>AI 提供方</label><input id="hkAiProv" value="' + esc(hRes.aiProvider || 'openai') + '"></div>' +
       '<div class="field"><label>AI 接口地址</label><input id="hkAiUrl" value="' + esc(hRes.aiBaseUrl || '') + '" placeholder="https://api.openai.com/v1"></div>' +
@@ -3987,6 +3999,7 @@ async function loadTenants() {
 }
 function renderTenants() {
     $('#tenantsBody').innerHTML = tenantsBodyHTML(PLATFORM);
+    const ghk = $('#goHostedKeys'); if (ghk) ghk.onclick = () => navigate('oem');
     $('#btnNewTenant').onclick = openTenantForm;
     document.querySelectorAll('[data-exp-filter]').forEach(b => b.onclick = () => {
       TENANT_EXPIRY_FILTER = b.dataset.expFilter;
@@ -4112,7 +4125,9 @@ function tenantsBodyHTML(d) {
       '</td></tr>';
   }).join('');
   const fBtn = (key, label) => '<button class="btn mini' + (TENANT_EXPIRY_FILTER === key ? ' primary' : '') + '" data-exp-filter="' + key + '">' + label + '</button>';
-  return '<div class="stats">' +
+  const hostedAlert = (d.hosted && !d.hosted.ttsReady)
+    ? '<div class="trial-bar" style="margin-bottom:14px;background:#fef2f2;border-color:#fecaca;color:#b91c1c">⚠ 平台 TTS 密钥池未就绪：所有租户的试听与语音合成将无声。<button class="btn mini primary" id="goHostedKeys" style="margin-left:8px">去配置密钥池</button></div>' : '';
+  return hostedAlert + '<div class="stats">' +
     '<div class="stat"><span>租户总数</span><b>' + (s.tenants || 0) + '</b><small>正常 ' + (s.activeTenants || 0) + ' 个</small></div>' +
     '<div class="stat"><span>账号总数</span><b>' + (s.users || 0) + '</b><small>在线会话 ' + (s.sessions || 0) + '</small></div>' +
     '<div class="stat"><span>数据记录</span><b>' + (s.docs || 0) + '</b><small>数据库 ' + Math.round((s.dbSize || 0) / 1024) + ' KB</small></div>' +

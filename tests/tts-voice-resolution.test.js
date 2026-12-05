@@ -173,24 +173,24 @@ test('回归：新任务默认锚点音色开播，WS play 帧必须带音频 ur
   assert.ok(play.url && play.url.includes('/api/live/audio/'), 'play 帧必须带音频 url，实际 url=' + (play.url || '(空)') + ' textOnly=' + play.textOnly);
 });
 
-test('回归：待通道映射的预置音色试听给出明确提示，且不向厂商发无效 id', async () => {
+test('回归：暂不可试听的预置音色试听给出中性提示，且不向厂商发无效 id', async () => {
   const vcs = await tenantVoices();
   const unmapped = vcs.find((v) => v.presetId === 'pv-dh-f-07');
   assert.ok(unmapped, '空映射预置音色应存在');
   mockHits.length = 0;
   const pv = await req('/api/action/previewVoice', { method: 'POST', token: tenantToken, body: { id: unmapped.id, text: '空映射音色试听。' } });
   assert.equal(pv.data.mode, 'text-only');
-  assert.match(pv.data.reason || '', /待通道映射/);
+  assert.match(pv.data.reason || '', /暂不可试听/);
+  assert.doesNotMatch(pv.data.reason || '', /待通道映射|服务商|配置/);
   assert.equal(mockHits.length, 0, '待映射音色不应向厂商发请求');
 });
 
-test('回归：错误 Key 时试听必须透传真实失败原因（401 + 指引），而不是泛化提示', async () => {
+test('回归：错误 Key 时租户试听只见中性文案（详细原因进服务端日志，不向租户透传）', async () => {
   await setPoolKey('sk-wrong-key');
   const pv = await req('/api/action/previewVoice', { method: 'POST', token: tenantToken, body: { id: '', text: '错误密钥原因透传测试。' } });
   assert.equal(pv.data.mode, 'text-only');
-  assert.match(pv.data.reason || '', /TTS 合成失败/);
-  assert.match(pv.data.reason || '', /401/);
-  assert.match(pv.data.reason || '', /指引/);
+  assert.match(pv.data.reason || '', /暂时不可用/);
+  assert.doesNotMatch(pv.data.reason || '', /401|指引|Key|未配置/);
   await setPoolKey('sk-test');
   const ok = await req('/api/action/previewVoice', { method: 'POST', token: tenantToken, body: { id: '', text: '恢复正确密钥后的测试。' } });
   assert.equal(ok.data.mode, 'audio');

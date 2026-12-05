@@ -242,8 +242,25 @@
       renderApp();
       throw new Error(j.msg || '首次登录请先修改初始密码');
     }
-    if (j.code && j.code !== 200) throw new Error(j.msg || '操作失败');
+    if (j.code && j.code !== 200) { maybeQuotaGuide(j.msg); throw new Error(j.msg || '操作失败'); }
     return j.data !== undefined ? j.data : j;
+  }
+
+  /** 额度不足统一引导：弹层直达在线购买套餐 */
+  const QUOTA_ERR_RE = /余额不足|余额为 0|额度不足|额度已用完/;
+  function maybeQuotaGuide(msg) {
+    if (!QUOTA_ERR_RE.test(String(msg || ''))) return;
+    try {
+      openSheet(
+        '额度不足',
+        `<div style="font-size:13.5px;color:var(--ink-2);line-height:1.7">${esc(msg)}<br>购买套餐或兑换卡密后即可继续使用。</div>`,
+        `<button class="m-btn block" id="quotaLater">稍后再说</button><button class="m-btn block primary" id="quotaBuy">去购买套餐</button>`,
+        () => {
+          $('#quotaLater').onclick = closeSheet;
+          $('#quotaBuy').onclick = () => { closeSheet(); openRechargeSheet(); };
+        }
+      );
+    } catch (e) { /* 引导弹层失败不影响原错误提示 */ }
   }
 
   async function reloadDB(silent) {
@@ -911,7 +928,7 @@
     const ttsLocked = !!(STATE.ctx && STATE.ctx.ttsTenantKeyLocked);
     const ttsOk = ttsLocked ? !!(STATE.ctx && STATE.ctx.hostedTtsAvailable) : (!!s.ttsProvider && (s.ttsProvider === 'custom' ? !!s.ttsBaseUrl : s.ttsApiKey === '******'));
     const steps = [
-      { done: ttsOk, label: '配置语音合成', hint: ttsLocked ? '平台统一提供语音合成（按字数扣算力分），无需自配' : ((STATE.ctx && STATE.ctx.platformTts) ? '已可直接用平台语音合成（按字数扣费）；自配可免字数费' : '在 PC 管理端「系统与管理」里填'), act: 'pc', btn: 'PC 端配置' },
+      { done: ttsLocked ? true : ttsOk, label: ttsLocked ? '语音合成（平台统一提供）' : '配置语音合成', hint: ttsLocked ? '平台统一提供语音合成（按字数扣算力分），无需自配' : ((STATE.ctx && STATE.ctx.platformTts) ? '已可直接用平台语音合成（按字数扣费）；自配可免字数费' : '在 PC 管理端「系统与管理」里填'), act: 'pc', btn: 'PC 端配置' },
       { done: (STATE.db.scripts || []).length > 0, label: '准备第一份话术', hint: 'AI 生成或粘贴现成稿子', act: 'studio', btn: '去准备' },
       { done: (STATE.db.liveTasks || []).length > 0, label: '建开播任务', hint: '话术 + 音色 + 播报模式', act: 'live', btn: '去创建' },
       { done: (STATE.db.liveSessions || []).length > 0 || (STATE.db.livePlayLogs || []).length > 0, label: '完成首次开播', hint: '到中控台点开播听听效果', act: 'live', btn: '去开播' },
@@ -3017,12 +3034,8 @@
 
     box.innerHTML = `
       <div class="hint-card ${realCap ? 'ok' : 'warn'}">
-        <div class="hint-card-title">${realCap ? IC.check + ' 真实复刻已就绪' : IC.alert + ' 当前为演示模式'}</div>
+        <div class="hint-card-title">${realCap ? IC.check + ' 真实复刻已就绪' : IC.alert + ' 声音克隆'}</div>
         <div class="hint-card-body">${esc(cap.hint || '录制 5–30 秒样本即可生成专属音色。')}</div>
-        <div class="hint-card-foot">
-          <span>服务商：<b>${esc(cap.provider || '未配置')}</b></span>
-          <span>模型：<b>${esc(cap.model || '默认')}</b></span>
-        </div>
       </div>
 
       <div class="card" style="margin-bottom:12px">
@@ -3045,7 +3058,7 @@
         ${fsel('vfDialectH5', [{ v: '全部', l: '全部方言' }, ...DIALECTS.map((x) => ({ v: x, l: x }))], f.dialect)}
         ${fsel('vfSourceH5', [{ v: 'all', l: '全部来源' }, { v: 'builtin', l: '系统音色' }, { v: 'clone', l: '我的克隆' }], f.source)}
       </div>
-      <div style="font-size:12px;color:var(--ink-3);margin-bottom:10px">共 ${list.length} / ${all.length} 个音色 · 标「待通道映射」的系统音色暂无厂商对应音色，试听为浏览器朗读参考</div>
+      <div style="font-size:12px;color:var(--ink-3);margin-bottom:10px">共 ${list.length} / ${all.length} 个音色 · 标「暂不可试听」的系统音色试听为参考朗读</div>
 
       ${list.length ? list.map((v) => {
         const isReal = v.mode === 'real' && v.providerVoiceId;
@@ -3062,7 +3075,7 @@
             <div style="display:flex;gap:10px;align-items:center">
               <span class="voice-avatar" style="width:36px;height:36px;font-size:14px">${esc((v.name || '音').slice(0, 1))}</span>
               <div>
-                <div class="list-card-title">${esc(v.name)} ${isReal ? '<span class="pill live-s">真实</span>' : (v.engine === '系统内置' ? '<span class="pill muted">系统</span>' : '<span class="pill muted">演示</span>')}${v.engine === '系统内置' && v.providerVoices ? (mapped ? ' <span class="pill ok">已映射</span>' : ' <span class="pill warn">待通道映射</span>') : ''}</div>
+                <div class="list-card-title">${esc(v.name)} ${isReal ? '<span class="pill live-s">真实</span>' : (v.engine === '系统内置' ? '<span class="pill muted">系统</span>' : '')}${v.engine === '系统内置' && v.providerVoices ? (mapped ? ' <span class="pill ok">已映射</span>' : ' <span class="pill warn">暂不可试听</span>') : ''}</div>
                 <div style="font-size:12.5px;color:var(--ink-3);margin-top:2px">${esc(v.role || '主播')} · ${esc(v.gender || '女声')} · ${esc(v.language || '中文')} · ${esc(v.dialect || '普通话')}${v.style ? ' · ' + esc(v.style) : ''}</div>
               </div>
             </div>
@@ -3116,7 +3129,7 @@
           } else {
             speakLocal(text);
             setTimeout(() => { if (waveEl) waveEl.classList.remove('playing'); }, 3500);
-            toast('未配置 TTS，已用浏览器朗读兜底');
+            toast('已用本地语音播放（参考朗读）');
           }
         } catch (e) {
           speakLocal(text);
@@ -3178,7 +3191,7 @@
       '声音再训练 · ' + v.name,
       `
         <div class="form-field">
-          <div style="font-size:13px;color:var(--ink-2);line-height:1.6">给「${esc(v.name)}」追加一段更清晰的样本重新训练（已用 ${Number(v.trainCount) || 0}/15 次）。建议 5–30 秒、安静环境、与原样本同一人声。演示模式下只记录样本，不真正提交服务商。</div>
+          <div style="font-size:13px;color:var(--ink-2);line-height:1.6">给「${esc(v.name)}」追加一段更清晰的样本重新训练（已用 ${Number(v.trainCount) || 0}/15 次）。建议 5–30 秒、安静环境、与原样本同一人声。</div>
         </div>
         <div class="form-field">
           <label>训练样本音频</label>
@@ -3216,7 +3229,7 @@
       '克隆新音色',
       `
         <div class="hint-card ${cap.real ? 'ok' : 'warn'}">
-          <div class="hint-card-title">${cap.real ? '真实复刻模式' : '演示模式（仅本地建档）'}</div>
+          <div class="hint-card-title">${cap.real ? '真实复刻已就绪' : '声音克隆'}</div>
           <div class="hint-card-body">${esc((rule.tip) || '安静环境、单人朗读，5–30 秒。')}</div>
         </div>
 
@@ -3333,7 +3346,7 @@
             closeSheet();
             toast(r.item && r.item.status === '训练失败'
               ? ('复刻失败：' + (r.item.failReason || '未知原因'))
-              : (r.mode === 'real' ? '已提交云端复刻，通常 1–3 分钟完成，可点「复查」看进度' : '演示模式已建档（配置 TTS key 后可真实复刻）'));
+              : (r.mode === 'real' ? '已提交云端复刻，通常 1–3 分钟完成，可点「复查」看进度' : '音色已建档'));
             await reloadDB();
           } catch (e) { toast(e.message); btn.disabled = false; btn.textContent = '提交复刻'; }
         };
