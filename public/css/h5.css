@@ -2144,3 +2144,9 @@ button.setup-step:active {
   background: var(--grad-brand);
   box-shadow: 0 2px 9px rgba(20, 184, 166, 0.24);
 }
+
+/* Keep the active bottom-navigation icon on the same teal-green selection palette. */
+.tab-btn.active svg {
+  color: var(--cyan);
+  filter: drop-shadow(0 2px 8px rgba(45, 212, 191, 0.42));
+}
