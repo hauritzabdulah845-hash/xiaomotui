@@ -2138,3 +2138,9 @@ button.setup-step:active {
   font-size: 12.5px;
   color: var(--accent-soft);
   line-height: 1.6;
+
+/* Selected segmented tabs follow the teal-green theme; purple stays an accent, not a large fill. */
+.segmented .seg-btn.active {
+  background: var(--grad-brand);
+  box-shadow: 0 2px 9px rgba(20, 184, 166, 0.24);
+}
