@@ -35,10 +35,14 @@ const wsLib = require('./lib/ws-server');
 const liveAi = require('./lib/live-ai');
 const audioFrag = require('./lib/audio-fragment');
 const brandLib = require('./lib/brand');
+const pricing = require('./lib/pricing');
 const payLib = require('./lib/payment');
 const clientPackager = require('./lib/client-packager');
 const barrageCol = require('./lib/barrage-collector');
 const liveSchedule = require('./lib/live-schedule');
+
+/** 声音槽位单价（算力/个）：purchaseVoiceSlot 扣费与前端展示共用一处口径 */
+const VOICE_SLOT_PRICE = 50;
 
 /**
  * 产品线裁剪：本版本只做「直播语音中控」。
@@ -1562,7 +1566,7 @@ function recoverPending() {
 }
 recoverPending();
 
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.webmanifest': 'application/manifest+json; charset=utf-8', '.aac': 'audio/aac', '.webm': 'audio/webm' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.webmanifest': 'application/manifest+json; charset=utf-8', '.aac': 'audio/aac', '.webm': 'audio/webm' };
 
 function json(res, code, obj) {
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type,Authorization', 'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS' });
@@ -3445,7 +3449,7 @@ async function handleAction(action, p, req) {
       if (!Number.isFinite(nRaw) || nRaw < 1) throw new Error('购买数量至少为 1');
       const n = Math.floor(nRaw);
       if (n > 100) throw new Error('单次最多购买 100 个声音槽位，如需更多请分批购买');
-      const cost = n * 50;
+      const cost = n * VOICE_SLOT_PRICE;
       charge('算力', cost, '购买 ' + n + ' 个声音槽位', '购买服务');
       DB.settings.voiceSlots = Number(DB.settings.voiceSlots || 0) + n;
       logTask('声音克隆', '购买槽位', n + ' 个，消耗 ' + cost + ' 算力');
@@ -4057,6 +4061,21 @@ function sanitizeColl(coll, rows) {
 }
 
 /** 前端启动所需的上下文：租户、当前用户、额度、AI 状态、当前品牌 */
+/**
+ * 声音槽位三格数据（H5/PC 展示用，只读汇总，不改计费）：
+ * 总数 = 套餐含可复刻音色数（lib/pricing PLANS.voices）+ 已购槽位（settings.voiceSlots 累计）
+ * 已用 = 非系统内置的克隆音色数；剩余 = 总数 - 已用（下限 0）
+ */
+function voiceSlotInfo(tenant) {
+  const planName = String((tenant && tenant.plan) || '');
+  const planRec = pricing.PLANS.find((p) => p.id === planName || p.name === planName || (planName && p.name.startsWith(planName)));
+  const planVoices = planRec ? Number(planRec.voices || 0) : 0;
+  const purchased = Number((DB.settings || {}).voiceSlots || 0);
+  const used = (DB.voiceClones || []).filter((v) => v.engine !== '系统内置').length;
+  const total = planVoices + purchased;
+  return { planVoices, purchased, total, used, remain: Math.max(0, total - used), pricePerSlot: VOICE_SLOT_PRICE };
+}
+
 function clientMeta(req) {
   const ctx = store.context();
   const t = store.getTenant(ctx.dataTenant);
@@ -4092,6 +4111,7 @@ function clientMeta(req) {
     hostedAiAvailable: (() => { const ps = getPlatformHostedSettings(); return !!(ps.aiProvider && ps.aiProvider !== 'local' && ps.aiApiKey); })(),
     hostedTtsAvailable: tts.configured(getPlatformHostedSettings()),
     hasFfmpeg: audioFrag.hasFfmpeg(),
+    voiceSlots: voiceSlotInfo(t),
     isPlatform: ctx.tenantId === PLATFORM_TENANT
   };
 }

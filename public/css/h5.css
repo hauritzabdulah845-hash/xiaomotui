@@ -1784,3 +1784,225 @@ button.setup-step:active {
 .h5-wave.playing i:nth-child(2n){animation-delay:.12s}
 .h5-wave.playing i:nth-child(3n){animation-delay:.25s}
 @keyframes h5WavePulse{from{height:4px;opacity:.55}to{height:17px;opacity:1}}
+
+/* ==========================================================================
+   表面层升级（2026-12-05）：首页 hero 横幅 / 核心入口卡 / 步骤条 / 槽位三格 / 效果展示
+   ========================================================================== */
+
+/* 首页 hero 横幅：人物图 + 标题卖点（图可经 OEM 品牌 heroImageUrl 替换，默认 /img/hero-host.webp） */
+.hero-banner {
+  position: relative;
+  border-radius: var(--radius-xl);
+  overflow: hidden;
+  border: 1px solid rgba(167, 139, 250, 0.35);
+  background: linear-gradient(120deg, #1b1440 0%, #241a5e 52%, #312e81 100%);
+  min-height: 168px;
+  margin-bottom: 14px;
+  box-shadow: var(--shadow-card);
+}
+.hero-banner-img {
+  position: absolute;
+  right: 0; top: 0; bottom: 0;
+  width: 52%;
+  object-fit: cover;
+  object-position: 50% 18%;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 38%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 38%);
+}
+.hero-banner-body {
+  position: relative;
+  padding: 16px 14px 14px;
+  max-width: 68%;
+}
+.hero-banner-kicker {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: #c4b5fd;
+  border: 1px solid rgba(167, 139, 250, 0.5);
+  border-radius: 999px;
+  padding: 2px 9px;
+  margin-bottom: 8px;
+}
+.hero-banner-title {
+  font-size: 21px;
+  font-weight: 800;
+  line-height: 1.25;
+  color: #fff;
+  margin-bottom: 8px;
+}
+.hero-banner-points {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  line-height: 1.9;
+}
+.hero-banner-points li::before {
+  content: '✓';
+  color: #a78bfa;
+  font-weight: 800;
+  margin-right: 6px;
+}
+.hero-banner-cta {
+  background: linear-gradient(135deg, #7c3aed, #6366f1);
+  color: #fff;
+  border: none;
+  border-radius: 999px;
+  padding: 9px 20px;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(124, 58, 237, 0.45);
+}
+.hero-banner-cta:active { transform: scale(0.97); }
+
+/* 首页 5 个核心入口卡 */
+.core-cards {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.core-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 12px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--line);
+  background: var(--bg-1);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  min-height: 62px;
+}
+.core-card:active { transform: scale(0.98); }
+.core-card.wide { grid-column: 1 / -1; }
+.core-card .cc-icon {
+  width: 40px; height: 40px;
+  border-radius: 12px;
+  flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+  color: #fff;
+}
+.core-card .cc-icon svg { width: 20px; height: 20px; }
+.core-card b { display: block; font-size: 14.5px; line-height: 1.3; }
+.core-card small { display: block; font-size: 12px; color: var(--ink-3); margin-top: 2px; line-height: 1.45; }
+.cc-purple { background: linear-gradient(135deg, #7c3aed, #6366f1); }
+.cc-live { background: linear-gradient(135deg, #f43f5e, #ec4899); }
+.cc-cyan { background: linear-gradient(135deg, #0891b2, #06b6d4); }
+.cc-green { background: linear-gradient(135deg, #059669, #10b981); }
+.cc-amber { background: linear-gradient(135deg, #d97706, #f59e0b); }
+
+/* 步骤条（话术生成 / 改写页，与一键开播向导同一视觉语言） */
+.step-bar {
+  display: flex;
+  align-items: flex-start;
+  margin: 2px 0 14px;
+}
+.step-item {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  position: relative;
+  text-align: center;
+}
+.step-item::before {
+  content: '';
+  position: absolute;
+  top: 13px;
+  left: calc(-50% + 16px);
+  right: calc(50% + 16px);
+  height: 2px;
+  background: var(--line-strong);
+}
+.step-item:first-child::before { display: none; }
+.step-item.done::before { background: #7c3aed; }
+.step-dot {
+  width: 26px; height: 26px;
+  border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 12.5px; font-weight: 700;
+  background: var(--bg-3);
+  color: var(--ink-3);
+  border: 1px solid var(--line-strong);
+  position: relative;
+  z-index: 1;
+}
+.step-item.active .step-dot {
+  background: linear-gradient(135deg, #7c3aed, #6366f1);
+  color: #fff;
+  border-color: transparent;
+  box-shadow: 0 4px 12px rgba(124, 58, 237, 0.5);
+}
+.step-item.done .step-dot {
+  background: #7c3aed;
+  color: #fff;
+  border-color: transparent;
+}
+.step-label { font-size: 12px; color: var(--ink-3); line-height: 1.35; }
+.step-item.active .step-label { color: #fff; font-weight: 700; }
+.step-item.done .step-label { color: var(--ink-2); }
+
+/* 声音槽位三格 */
+.slot-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin: 10px 0;
+}
+.slot-box {
+  background: var(--bg-0);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 6px;
+  text-align: center;
+}
+.slot-box span { display: block; font-size: 12px; color: var(--ink-3); }
+.slot-box b { display: block; font-size: 20px; font-weight: 800; color: #fff; margin-top: 2px; }
+.slot-box.hot b { color: #a78bfa; }
+
+/* 话术改写效果展示（原话术 → 变量版） */
+.effect-demo {
+  border: 1px solid rgba(167, 139, 250, 0.35);
+  background: rgba(124, 58, 237, 0.08);
+  border-radius: 12px;
+  padding: 11px 12px;
+  margin-bottom: 12px;
+}
+.effect-demo-title { font-size: 13px; font-weight: 700; color: #c4b5fd; margin-bottom: 7px; }
+.effect-demo-row { font-size: 13px; line-height: 1.65; color: var(--ink-2); }
+.effect-demo-row + .effect-demo-row { margin-top: 6px; }
+.effect-demo-tag {
+  display: inline-block;
+  font-size: 11px; font-weight: 700;
+  border-radius: 6px;
+  padding: 1px 7px;
+  margin-right: 6px;
+  vertical-align: 1px;
+}
+.effect-demo-tag.src { background: rgba(148, 163, 210, 0.18); color: var(--ink-2); }
+.effect-demo-tag.dst { background: rgba(124, 58, 237, 0.35); color: #ddd6fe; }
+.effect-demo code {
+  font-family: inherit;
+  color: #f0abfc;
+  background: rgba(240, 171, 252, 0.10);
+  border-radius: 4px;
+  padding: 0 3px;
+}
+
+/* 直播规范页 */
+.rules-sec { margin-bottom: 14px; }
+.rules-sec h4 { margin: 0 0 7px; font-size: 14.5px; color: #fff; }
+.rules-sec ul { margin: 0; padding-left: 18px; font-size: 13px; color: var(--ink-2); line-height: 1.8; }
+.rules-sec .rules-self {
+  margin-top: 7px;
+  font-size: 12.5px;
+  color: #a78bfa;
+  line-height: 1.6;
+}

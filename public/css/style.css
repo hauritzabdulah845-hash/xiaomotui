@@ -201,3 +201,28 @@ td.ops button.danger:hover{background:#fdf1f1}
 .wave-bars.playing i:nth-child(4n){animation-delay:.36s}
 @keyframes wavePulse{from{height:4px;opacity:.55}to{height:20px;opacity:1}}
 .voice-card-ops{display:flex;flex-wrap:wrap;gap:6px;margin-top:auto}
+
+/* ---- 表面层升级（2026-12-05）：步骤条 / 槽位三格 / 效果展示（PC 浅色版） ---- */
+.step-bar{display:flex;align-items:flex-start;margin:2px 0 14px}
+.step-item{flex:1;display:flex;flex-direction:column;align-items:center;gap:5px;position:relative;text-align:center}
+.step-item::before{content:'';position:absolute;top:13px;left:calc(-50% + 16px);right:calc(50% + 16px);height:2px;background:var(--line)}
+.step-item:first-child::before{display:none}
+.step-item.done::before{background:var(--brand)}
+.step-dot{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-size:12.5px;font-weight:700;background:#eef2ff;color:var(--brand);border:1px solid #d9e2fb;position:relative;z-index:1}
+.step-item.active .step-dot{background:var(--brand);color:#fff;border-color:transparent;box-shadow:0 4px 12px rgba(52,87,213,.3)}
+.step-item.done .step-dot{background:var(--ok);color:#fff;border-color:transparent}
+.step-label{font-size:12px;color:var(--sub);line-height:1.35}
+.step-item.active .step-label{color:var(--ink);font-weight:700}
+.slot-strip{display:flex;gap:10px;align-items:stretch;flex-wrap:wrap;margin-bottom:12px}
+.slot-box{flex:1;min-width:120px;background:#f8faff;border:1px solid var(--line);border-radius:12px;padding:10px 12px;text-align:center}
+.slot-box span{display:block;font-size:12px;color:var(--sub)}
+.slot-box b{display:block;font-size:20px;font-weight:800;margin-top:2px}
+.slot-box.hot b{color:var(--brand)}
+.effect-demo{border:1px solid #d9e2fb;background:linear-gradient(180deg,#f5f8ff,#fff);border-radius:12px;padding:11px 12px;margin-bottom:12px}
+.effect-demo-title{font-size:13px;font-weight:700;color:var(--brand);margin-bottom:7px}
+.effect-demo-row{font-size:13px;line-height:1.65;color:#3c4a63}
+.effect-demo-row+.effect-demo-row{margin-top:6px}
+.effect-demo-tag{display:inline-block;font-size:11px;font-weight:700;border-radius:6px;padding:1px 7px;margin-right:6px;vertical-align:1px}
+.effect-demo-tag.src{background:#eef2ff;color:#5b6b82}
+.effect-demo-tag.dst{background:var(--brand);color:#fff}
+.effect-demo code{font-family:inherit;color:#7c3aed;background:rgba(124,58,237,.08);border-radius:4px;padding:0 3px}
