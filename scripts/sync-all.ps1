@@ -64,7 +64,7 @@ function Run-Process {
         FilePath = $Exe
         ArgumentList = @($ExeArgs)
         NoNewWindow = $true
-        Wait = $true
+        Wait = $false
         RedirectStandardOutput = $outFile
         RedirectStandardError  = $errFile
         PassThru = $true
@@ -366,21 +366,24 @@ if ($needDeploy) {
     if (-not $bk.ok) { W "  [warn] backup exited non-zero, continuing" "Yellow" }
     else { W "  [ok] backup done" "DarkGray" }
 
-    # fetch (so server knows the new commit - also needs bundle fallback)
-    W ("  [fetch] git fetch origin " + $Branch) "DarkGray"
+    # --- 默认本地直传：服务器直连 GitHub 经常挂起，不再尝试服务器 fetch ---
     $target = if ($needPush -or $needPull) { (Run-Git @("rev-parse","HEAD")).out.Trim() } else { $ghHead }
-    $sf = Run-SSH ("cd " + $ServerPath + " && sudo -u zhixunlive git fetch origin " + $Branch) -Timeout 120
-    if (-not $sf.ok) {
-        W "  server fetch failed, pulling bundle from local" "Yellow"
-        $tmpLocal = Join-Path $env:TEMP ("xmt-deploy-" + (Get-Random) + ".bundle")
-        $bkLocal = Run-Git @("bundle","create",$tmpLocal,"HEAD") -Timeout 60
-        if (-not $bkLocal.ok) { Fail 5 "Local bundle create failed" }
-        $scp = Run-Process -Exe "scp" -ExeArgs @($tmpLocal,("${ServerUser}@${ServerHost}:/tmp/xmt-deploy.bundle")) -Timeout 120
-        if (-not $scp.ok) { Fail 5 "scp bundle failed" }
-        $import = Run-SSH ("cd " + $ServerPath + " && sudo -u zhixunlive git fetch -f /tmp/xmt-deploy.bundle HEAD:refs/remotes/origin/" + $Branch + " && rm -f /tmp/xmt-deploy.bundle") -Timeout 60
-        if (-not $import.ok) { Fail 5 "Server bundle import failed: " + $import.err }
+    if (-not $target) { Fail 5 "Cannot determine target commit" }
+
+    W ("  [bundle] local -> server " + $target.Substring(0,8)) "DarkGray"
+    $tmpLocal = Join-Path $env:TEMP ("xmt-deploy-" + (Get-Random) + ".bundle")
+    $remoteBundle = "/tmp/xmt-deploy-" + (Get-Random) + ".bundle"
+    try {
+        $bkLocal = Run-Git @("bundle","create",$tmpLocal,"HEAD") -Timeout 180
+        if (-not $bkLocal.ok) { Fail 5 ("Local bundle create failed: " + $bkLocal.err) }
+        $scp = Run-Process -Exe "scp" -ExeArgs @($tmpLocal,("${ServerUser}@${ServerHost}:" + $remoteBundle)) -Timeout 180
+        if (-not $scp.ok) { Fail 5 ("scp bundle failed: " + $scp.err) }
+        $import = Run-SSH ("cd " + $ServerPath + " && sudo -u zhixunlive git fetch -f " + $remoteBundle + " HEAD:refs/remotes/origin/" + $Branch + " && rm -f " + $remoteBundle) -Timeout 90
+        if (-not $import.ok) { Fail 5 ("Server bundle import failed: " + $import.err) }
+        W "  [ok] bundle imported on server" "DarkGray"
+    } finally {
         Remove-Item $tmpLocal -Force -ErrorAction SilentlyContinue
-        W "  bundle fallback OK" "Green"
+        Run-SSH ("rm -f " + $remoteBundle) -Timeout 20 | Out-Null
     }
 
     # reset
