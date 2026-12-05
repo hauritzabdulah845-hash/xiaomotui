@@ -1226,6 +1226,15 @@
         <button class="m-btn sm primary" id="btnCreateTask">+ 新建</button>
       </div>
 
+      <!-- 贴直播间链接接弹幕：开播链路必经一步，常驻显眼入口（无任务时点按自动建任务） -->
+      <div id="pasteLinkEntry" role="button" style="display:flex;align-items:center;gap:10px;margin:10px 12px 0;padding:12px 14px;border-radius:14px;background:linear-gradient(135deg,rgba(109,40,217,0.35),rgba(99,102,241,0.18));border:1px solid rgba(167,139,250,0.45);cursor:pointer;min-height:44px">
+        <div style="flex:1;min-width:0">
+          <div style="font-size:15px;font-weight:700;color:#fff">${IC.link} 贴直播间链接 · 接弹幕</div>
+          <div id="pasteLinkSub" style="font-size:12.5px;color:var(--ink-2);margin-top:2px;line-height:1.5">贴抖音 / B站 / 快手直播间链接或分享口令，观众弹幕自动进来触发回复</div>
+        </div>
+        <span class="pill muted" id="pasteLinkState" style="flex-shrink:0">未连接</span>
+      </div>
+
       <div id="liveDynamicZone">
         ${buildLiveDynamicHTML()}
       </div>
@@ -1252,6 +1261,33 @@
     const editBtn = $('#btnEditTaskCfg');
     if (editBtn && t) editBtn.onclick = () => openTaskEditorSheet(t);
     $('#btnCreateTask').onclick = () => openTaskEditorSheet(null);
+
+    /* 贴链接入口：无任务时自动建一个默认任务再打开贴链接抽屉，不让用户先去建任务 */
+    const ple = $('#pasteLinkEntry');
+    if (ple) ple.onclick = async () => {
+      let task = activeTask();
+      if (!task) {
+        try {
+          const r = await api('/api/action/saveLiveTask', 'POST', { name: '弹幕直播任务', platform: '抖音' });
+          if (r && r.item) STATE.activeTaskId = r.item.id;
+          await reloadDB();
+          task = activeTask();
+          toast('已自动建好开播任务，贴上直播间链接即可接弹幕');
+        } catch (e) { toast(e.message); return; }
+      }
+      if (task) openBarrageConnectSheet(task);
+    };
+    /* 入口状态行：已在采集时显示平台与条数 */
+    if (t) {
+      api('/api/barrage/status?taskId=' + encodeURIComponent(t.id)).then((st) => {
+        const el = $('#pasteLinkState');
+        const sub = $('#pasteLinkSub');
+        if (!el || !st || !st.active) return;
+        el.textContent = '采集中';
+        el.className = 'pill ok';
+        if (sub) sub.textContent = `已连接 ${st.active.platformName} · 已采 ${st.active.stats ? st.active.stats.total : 0} 条弹幕，点这里可换链接或停止`;
+      }).catch(() => {});
+    }
 
     bindLiveDynamicEvents();
   }
@@ -3749,9 +3785,9 @@
           <span class="pill ${(STATE.db.socialAccounts || []).length ? 'ok' : 'muted'}">${(STATE.db.socialAccounts || []).length ? '已绑定 ' + (STATE.db.socialAccounts || []).length + ' 个' : '未绑定'}</span>
         </div>
         <div style="font-size:14px;color:var(--ink-2);line-height:1.6">
-          绑定抖音账号后，获客与私信模块可调用授权令牌。授权在抖音页面完成，完成后自动返回本页。
+          绑定抖音账号后，获客与私信模块可调用授权令牌。开播不需要绑定——在开播页贴直播间链接即可接弹幕。授权在抖音页面完成，完成后自动返回本页。
         </div>
-        <button class="m-btn primary block" id="minePlatformAuthBtn" style="margin-top:8px">绑定 / 管理抖音账号</button>
+        <button class="m-btn ${(STATE.db.socialAccounts || []).length ? 'primary' : ''} block" id="minePlatformAuthBtn" style="margin-top:8px">绑定 / 管理抖音账号</button>
       </div>
 
       <!-- 卡密兑换与持卡夹 -->
