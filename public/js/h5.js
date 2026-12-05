@@ -790,8 +790,8 @@
             </div>
           </div>
           <div class="form-field">
-            <label>设置安全密码 *（≥10位，含大小写/数字/符号）</label>
-            <input class="form-input" id="regPass" type="password" placeholder="如：Live@2026pilot">
+            <label>设置密码 *（至少 6 位，可用数字）</label>
+            <input class="form-input" id="regPass" type="password" placeholder="如：258036（好记的数字即可）">
           </div>
           <button class="m-btn primary block" id="h5RegBtn" style="margin-top:6px;padding:12px">立即开通（赠 ${tr.liveHours || 2}h 时长 + ${tr.ttsChars || 20000} 字）</button>
         `}
@@ -852,17 +852,19 @@
 
   function renderForceChangeScreen() {
     const root = $('#authRoot');
+    const role = (STATE.ctx && STATE.ctx.user && STATE.ctx.user.role) || '';
+    const strict = ['平台超管', '超级管理员'].includes(role);
     root.innerHTML = `
       <div class="auth-screen">
         <h2>请先更新初始密码</h2>
-        <p>为保障直播间与算力资产安全，首次使用初始密码登录需设置新口令（至少 12 位，包含大小写字母、数字与符号）。</p>
+        <p>为保障直播间与算力资产安全，首次使用初始密码登录需设置新口令（${strict ? '至少 12 位，包含大小写字母、数字与符号' : '至少 6 位，可用数字'}）。</p>
         <div class="form-field">
           <label>当前密码</label>
           <input class="form-input" id="fcOld" type="password" placeholder="输入当前初始密码">
         </div>
         <div class="form-field">
-          <label>新安全密码</label>
-          <input class="form-input" id="fcNew" type="password" placeholder="如：XmLive@2026#99">
+          <label>新密码</label>
+          <input class="form-input" id="fcNew" type="password" placeholder="${strict ? '如：XmLive@2026#99' : '如：258036（好记的数字即可）'}">
         </div>
         <button class="m-btn primary block" id="fcSubmitBtn">保存新密码并进入</button>
         <button class="m-btn block" id="fcLogoutBtn" style="margin-top:10px">切换其他账号</button>
@@ -4371,11 +4373,13 @@
   }
 
   function openChangePwdSheet() {
+    const role = (STATE.ctx && STATE.ctx.user && STATE.ctx.user.role) || '';
+    const strict = ['平台超管', '超级管理员'].includes(role);
     openSheet(
       '修改当前账号密码',
       `
         <div class="form-field"><label>当前密码</label><input class="form-input" id="cpOld" type="password"></div>
-        <div class="form-field"><label>新安全密码（≥12位，含大小写+数字+符号）</label><input class="form-input" id="cpNew" type="password" placeholder="如：XmLive@2026#88"></div>
+        <div class="form-field"><label>新密码（${strict ? '至少 12 位，含三类字符' : '至少 6 位，可用数字'}）</label><input class="form-input" id="cpNew" type="password" placeholder="${strict ? '如：XmLive@2026#88' : '如：258036（好记的数字即可）'}"></div>
       `,
       `<button class="m-btn block" id="cpCancel">取消</button><button class="m-btn primary block" id="cpSave">更新密码</button>`,
       () => {
@@ -4433,7 +4437,7 @@
           <div class="form-field"><label>管理员账号 *</label><input class="form-input" id="ntUser" placeholder="4-20位字母数字"></div>
           <div class="form-field"><label>套餐版本</label><select class="form-select" id="ntPlan"><option>标准</option><option>旗舰</option><option>试用</option></select></div>
         </div>
-        <div class="form-field"><label>初始安全密码 *（≥10位含三类字符）</label><input class="form-input" id="ntPass" value="Live@2026init"></div>
+        <div class="form-field"><label>初始密码 *（至少 6 位，可用数字）</label><input class="form-input" id="ntPass" value="Live@2026init"></div>
       `,
       `<button class="m-btn block" id="ntCancel">取消</button><button class="m-btn primary block" id="ntOk">立即开通并带演示数据</button>`,
       () => {

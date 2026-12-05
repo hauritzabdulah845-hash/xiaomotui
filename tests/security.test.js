@@ -39,18 +39,47 @@ test('强口令：三类以上 + 够长 + 无连续串应通过', () => {
   assert.equal(r.level, 'strong');
 });
 
-test('长度：普通账号 10 位、管理员 12 位', () => {
-  assert.equal(pol.analyzePassword('Aa1!aaaaaa').minLength, 10);           // 10 位恰好
-  const admin = pol.analyzePassword('Aa1!aaaaaa', { role: '企业管理员' });
+test('长度：租户侧账号 6 位、平台管理员 12 位', () => {
+  assert.equal(pol.analyzePassword('258036').minLength, 6);
+  // 企业管理员属租户侧，走 6 位策略
+  const ent = pol.analyzePassword('258036', { role: '企业管理员' });
+  assert.equal(ent.minLength, 6);
+  assert.equal(ent.ok, true, JSON.stringify(ent.problems));
+  // 平台管理员仍 12 位
+  const admin = pol.analyzePassword('Aa1!aaaaaa', { role: '平台超管' });
   assert.equal(admin.minLength, 12);
   assert.equal(admin.ok, false);
   assert.ok(admin.problems.some(p => p.code === 'tooShort'));
 });
 
-test('字符类别：只有两类字符时要拒', () => {
-  const r = pol.analyzePassword('Abcdefghij');
-  assert.equal(r.ok, false);
-  assert.ok(r.problems.some(p => p.code === 'tooFewClasses'));
+test('字符类别：租户侧不要求类别，平台管理员仍需三类', () => {
+  // 租户侧纯数字可通过类别关
+  const tenant = pol.analyzePassword('258036', { role: '普通用户' });
+  assert.equal(tenant.ok, true, JSON.stringify(tenant.problems));
+  assert.ok(!tenant.problems.some(p => p.code === 'tooFewClasses'));
+  // 平台管理员只有两类字符要拒（12 位、两类、无连续串）
+  const admin = pol.analyzePassword('KxQmVpLwZbNr', { role: '超级管理员' });
+  assert.equal(admin.ok, false);
+  assert.ok(admin.problems.some(p => p.code === 'tooFewClasses'));
+});
+
+test('租户侧：5 位数字太短被拒，6 位数字可注册，常见弱 PIN 仍被拦', () => {
+  const short = pol.analyzePassword('25803', { role: '企业管理员' });
+  assert.equal(short.ok, false);
+  assert.ok(short.problems.some(p => p.code === 'tooShort'));
+  const ok6 = pol.analyzePassword('258036', { role: '企业管理员' });
+  assert.equal(ok6.ok, true, JSON.stringify(ok6.problems));
+  for (const weak of ['123456', '111111', '000000']) {
+    assert.equal(pol.analyzePassword(weak, { role: '企业管理员' }).ok, false, weak + ' 应被拒');
+  }
+});
+
+test('平台管理员：6 位数字被拒，强口令通过', () => {
+  const pin = pol.analyzePassword('258036', { role: '平台超管' });
+  assert.equal(pin.ok, false);
+  assert.ok(pin.problems.some(p => p.code === 'tooShort'));
+  const strong = pol.analyzePassword('Lm7#qTr9vXk2', { role: '平台超管' });
+  assert.equal(strong.ok, true, JSON.stringify(strong.problems));
 });
 
 test('不允许包含登录账号 / 品牌名', () => {
@@ -95,6 +124,19 @@ test('失败锁定：达到阈值后锁定，到期自动解锁', () => {
   assert.equal(pol.lockStatus(r.state, now).locked, true);
   // 15 分钟后解锁
   assert.equal(pol.lockStatus(r.state, now + 15 * 60 * 1000).locked, false);
+});
+
+test('失败锁定：锁定到期后计数清零，不会错一次又锁', () => {
+  const now = 1700000000000;
+  let st = { count: 0, firstAt: now, lockedUntil: 0 };
+  let r;
+  for (let i = 0; i < 8; i++) { r = pol.recordFailure(st, now); st = r.state; }
+  assert.equal(r.locked, true);
+  // 16 分钟后（已解锁）再错一次：应从 1 重新计，不立即再锁
+  const later = now + 16 * 60 * 1000;
+  r = pol.recordFailure(st, later);
+  assert.equal(r.locked, false);
+  assert.equal(r.state.count, 1);
 });
 
 test('失败锁定：登录成功清空计数', () => {
