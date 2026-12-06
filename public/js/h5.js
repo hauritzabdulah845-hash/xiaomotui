@@ -166,6 +166,18 @@
     toastTimer = setTimeout(() => { host.innerHTML = ''; }, 2600);
   }
 
+  // 麦克风错误统一转中文提示（录音复刻、真人避让共用；别再直接显示 e.message 英文原文）
+  function micErrText(e, fallbackAction) {
+    const tail = fallbackAction ? '，或改用「' + fallbackAction + '」' : '';
+    return {
+      NotAllowedError: '麦克风权限被拒绝。请到系统设置→应用→智讯云播→权限，允许「麦克风」后重试' + tail,
+      NotFoundError: '未检测到可用麦克风，请检查设备' + tail,
+      OverconstrainedError: '未检测到可用麦克风，请检查设备' + tail,
+      NotReadableError: '麦克风被其他应用占用，请关闭占用后重试' + tail,
+      SecurityError: '当前页面不允许访问麦克风' + tail,
+    }[e && e.name] || ('无法访问麦克风：' + ((e && e.message) || '未知错误') + (fallbackAction ? '。可改用「' + fallbackAction + '」' : ''));
+  }
+
   function openSheet(title, bodyHTML, footHTML, onMount) {
     $('#sheetTitle').textContent = title || '详情';
     $('#sheetBody').innerHTML = bodyHTML || '';
@@ -1816,7 +1828,7 @@
           try {
             await LIVE_WS.duckCtrl.start();
             toast('已开启真人插话避让（说话时自动压低 AI 声音）');
-          } catch (e) { toast('无法开启麦克风：' + (e.message || e) + '。请检查系统麦克风权限并重启 APP 后重试'); }
+          } catch (e) { toast(micErrText(e)); }
         }
       };
     }
@@ -3330,14 +3342,7 @@
               if (sec >= 45) stopRec();
             }, 500);
           } catch (e) {
-            const micErr = {
-              NotAllowedError: '麦克风权限被拒绝。请到系统设置→应用→智讯云播→权限，允许「麦克风」后重试，或改用「上传音频」',
-              NotFoundError: '未检测到可用麦克风，请检查设备，或改用「上传音频」',
-              OverconstrainedError: '未检测到可用麦克风，请检查设备，或改用「上传音频」',
-              NotReadableError: '麦克风被其他应用占用，请关闭占用后重试，或改用「上传音频」',
-              SecurityError: '当前页面不允许访问麦克风，请改用「上传音频」',
-            }[e && e.name] || ('无法访问麦克风：' + ((e && e.message) || '未知错误') + '。可改用「上传音频」');
-            toast(micErr);
+            toast(micErrText(e, '上传音频'));
           }
         };
 

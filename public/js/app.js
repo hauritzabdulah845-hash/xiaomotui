@@ -760,7 +760,16 @@ function openQuickVoiceRecorder(onCreated) {
         if ($('#recClock')) $('#recClock').textContent = sec.toFixed(1) + 's / 15s';
         if (sec >= 15) $('#rvStopRec').click();
       }, 100);
-    } catch (e) { toast('麦克风启动失败：' + (e.message || '请检查权限') + '。请检查系统麦克风权限并重启 APP 后重试'); }
+    } catch (e) {
+      const micErr = {
+        NotAllowedError: '麦克风权限被拒绝。请在浏览器地址栏左侧的站点权限中允许「麦克风」后重试，或改用「选择音频文件」',
+        NotFoundError: '未检测到可用麦克风，请检查设备连接，或改用「选择音频文件」',
+        OverconstrainedError: '未检测到可用麦克风，请检查设备连接，或改用「选择音频文件」',
+        NotReadableError: '麦克风被其他应用占用，请关闭占用后重试，或改用「选择音频文件」',
+        SecurityError: '当前页面不允许访问麦克风，请改用「选择音频文件」',
+      }[e && e.name] || ('无法访问麦克风：' + ((e && e.message) || '未知错误') + '。可改用「选择音频文件」');
+      toast(micErr);
+    }
   };
 
   $('#rvStopRec').onclick = () => {
