@@ -1188,22 +1188,21 @@
             <button class="m-btn sm" id="heroRedeemBtn">${IC.ticket} 兑卡密</button>
           </div>
         </div>
-        <div style="font-size:12.5px;padding:6px 10px;background:#e8f5e9;border-radius:8px;border-left:3px solid #2e7d32;color:#1b5e20;margin-top:8px">✓ TTS 已配置 (aliyun · longxiaochun) · 生成话术可直接出声 · builtin 限制已解除</div>
         <div class="metrics-row">
           <div class="metric-box" data-ledger-type="算力" role="button" tabindex="0" style="cursor:pointer">
             <span>AI 算力 <i style="font-style:normal;color:var(--ink-3)">›</i></span>
             <b>${Number(bal['算力'] || 0)}</b>
-            <small>写稿/改写可用 · 生成 5 · 改写 3 · 变量化 3 · 按图 5 算力/篇</small>
+            <small>写稿/改写可用</small>
           </div>
           <div class="metric-box">
             <span>激活直播位</span>
             <b>${activeSeats}<small style="font-size:12px;color:var(--ink-3)"> / ${seats.length}</small></b>
-            <small>${seatCount.preset ? '含 ' + seatCount.preset + ' 个试用/预置位' : '多平台并发'}</small>
+            <small>多平台并发</small>
           </div>
           <div class="metric-box">
             <span>我的开播任务</span>
             <b>${tCount.mine}</b>
-            <small>${tasks.filter((t) => t.status === '直播中').length} 场直播中${tCount.preset ? ' · 另有 ' + tCount.preset + ' 个示例' : ''}</small>
+            <small>${tasks.filter((t) => t.status === '直播中').length} 场直播中</small>
           </div>
         </div>
       </div>
