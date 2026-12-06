@@ -1183,12 +1183,12 @@
               ${Number(bal['直播时长'] || 0).toFixed(1)} <small style="font-size:13px;font-weight:500;color:var(--ink-2)">小时</small>
             </div>
           </div>
-          <div style="font-size:12.5px;padding:6px 10px;background:#e8f5e9;border-radius:8px;border-left:3px solid #2e7d32;color:#1b5e20;margin-top:4px">✓ TTS 已配置 (aliyun · longxiaochun) · 生成话术可直接出声 · builtin 限制已解除</div>
           <div style="display:flex;gap:7px;flex-shrink:0">
             <button class="m-btn sm" id="heroDetailBtn">${IC.chart} 明细</button>
             <button class="m-btn sm" id="heroRedeemBtn">${IC.ticket} 兑卡密</button>
           </div>
         </div>
+        <div style="font-size:12.5px;padding:6px 10px;background:#e8f5e9;border-radius:8px;border-left:3px solid #2e7d32;color:#1b5e20;margin-top:8px">✓ TTS 已配置 (aliyun · longxiaochun) · 生成话术可直接出声 · builtin 限制已解除</div>
         <div class="metrics-row">
           <div class="metric-box" data-ledger-type="算力" role="button" tabindex="0" style="cursor:pointer">
             <span>AI 算力 <i style="font-style:normal;color:var(--ink-3)">›</i></span>
