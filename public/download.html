@@ -48,6 +48,13 @@
   .wx-mask .arrow{font-size:30px;display:block;margin-bottom:8px}
   .wx-mask.show{display:block}
   .foot{text-align:center;color:var(--muted);font-size:12px;margin-top:18px;line-height:1.8}
+  .hero-img{width:100%;border-radius:14px;display:block;margin-bottom:14px}
+  .feats{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px}
+  .feat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
+  .feat b{display:block;font-size:14.5px;margin-bottom:4px}
+  .feat span{font-size:12.5px;color:var(--muted);line-height:1.6}
+  .ios-note{text-align:center;font-size:13.5px;color:#d7ece5;line-height:1.8}
+  .ios-note a{color:#4ade80;text-decoration:none;font-weight:600}
 </style>
 </head>
 <body>
@@ -59,10 +66,22 @@
     <div class="ver" id="verLine"></div>
   </div>
 
+  <img class="hero-img" src="/img/hero-host.webp" alt="主播形象">
+
+  <div class="feats">
+    <div class="feat"><b>无人值守直播</b><span>话术自动轮播，熄屏也能持续开播</span></div>
+    <div class="feat"><b>声音克隆</b><span>录一段样本，克隆自己的声音播</span></div>
+    <div class="feat"><b>弹幕智能互动</b><span>观众提问自动应答，不冷场</span></div>
+    <div class="feat"><b>多平台并发</b><span>多直播间同时开播，统一控场</span></div>
+  </div>
+
   <div id="mainBox">
     <div class="card">
       <a class="dl-btn" id="dlBtn" href="#" download>下载 Android 版</a>
       <div class="dl-sub">适用于 Android 手机 · 安装包约 5MB</div>
+    </div>
+    <div class="card ios-note">
+      iOS 用户暂无安装包，请用浏览器打开 <a href="/h5">网页版</a> 使用，功能一致。
     </div>
     <div class="card qr-box">
       <div class="qr" id="qrBox"></div>
