@@ -4941,6 +4941,31 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/app/version' && req.method === 'GET') {
       return json(res, 200, { code: 200, data: appVersionLib.publicAppVersion(getAppVersionSettings(), publicBaseUrl(req)) });
     }
+    // APP 自动发布（CI 专用：GitHub Actions 构建后带 X-Publish-Token 调用，写入同一份版本配置）。
+    // 令牌走环境变量 ZX_APP_PUBLISH_TOKEN；未配置时接口禁用（503），绝不无鉴权开放。
+    if (p === '/api/app/publish' && req.method === 'POST') {
+      const expected = String(process.env.ZX_APP_PUBLISH_TOKEN || '');
+      if (!expected) return json(res, 503, { code: 503, msg: '发布接口未启用（服务端未配置 ZX_APP_PUBLISH_TOKEN）' });
+      const givenBuf = Buffer.from(String(req.headers['x-publish-token'] || ''));
+      const expectedBuf = Buffer.from(expected);
+      if (givenBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(givenBuf, expectedBuf)) {
+        return json(res, 401, { code: 401, msg: '发布令牌无效' });
+      }
+      const v = appVersionLib.validateAppVersionPatch(appVersionLib.mapPublishBody(data));
+      if (!v.ok) return json(res, 400, { code: 400, msg: v.msg });
+      if (!(v.patch.appVersionCode > 0)) return json(res, 400, { code: 400, msg: 'versionCode 必须为大于 0 的整数' });
+      const cur = appVersionLib.normalizeAppVersionConfig(getAppVersionSettings());
+      const nextMin = v.patch.appMinSupportedVersionCode != null ? v.patch.appMinSupportedVersionCode : cur.minSupportedVersionCode;
+      if (nextMin > v.patch.appVersionCode) return json(res, 400, { code: 400, msg: '最低支持版本不能高于最新版本号' });
+      const out = withTenant(PLATFORM_TENANT, () => {
+        const r = mergeSettings(v.patch);
+        saveDB();
+        return r;
+      });
+      const ip = String(req.headers['x-forwarded-for'] || (req.socket && req.socket.remoteAddress) || '');
+      store.audit({ tenantId: PLATFORM_TENANT, userId: 'ci', username: 'CI自动发布', role: '系统' }, '平台', 'APP版本发布(CI)', 'v' + (v.patch.appVersionName || cur.versionName || '') + ' (' + v.patch.appVersionCode + ')', mergeSummary(out).slice(0, 200), ip);
+      return json(res, 200, { code: 200, msg: 'APP 版本已发布', data: appVersionLib.publicAppVersion(getAppVersionSettings(), publicBaseUrl(req)) });
+    }
     if (p === '/api/client/android-config.kt' && req.method === 'GET') {
       const br = currentBrand(req, { code: u.searchParams.get('brand') || '' });
       const bodyKt = clientPackager.renderAndroidShellConfig({ baseUrl: publicBaseUrl(req), brand: br });

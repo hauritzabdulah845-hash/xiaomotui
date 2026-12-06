@@ -131,10 +131,10 @@ let dataDir = '';
 let adminToken = '';
 let tenantToken = '';
 
-async function req(p, { method = 'GET', token = '', body } = {}) {
-  const r = await fetch(BASE + p, {
+async function req(p, { method = 'GET', token = '', body, headers = {}, base = BASE } = {}) {
+  const r = await fetch(base + p, {
     method,
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}), ...headers },
     body: body ? JSON.stringify(body) : undefined,
   });
   const text = await r.text();
@@ -155,7 +155,7 @@ test.before(async () => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'xmt-app-version-test-'));
   child = spawn(process.execPath, ['server.js'], {
     cwd: ROOT,
-    env: { ...process.env, DATA_DIR: dataDir, PORT: String(PORT), HOST: '127.0.0.1', ZX_ALLOW_SELF_REGISTER: '1' },
+    env: { ...process.env, DATA_DIR: dataDir, PORT: String(PORT), HOST: '127.0.0.1', ZX_ALLOW_SELF_REGISTER: '1', ZX_APP_PUBLISH_TOKEN: 'test-publish-token-0123456789abcdef' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   child.stderr.on('data', () => {});
@@ -226,4 +226,66 @@ test('下载页 /download 可打开且含下载入口与二维码脚本', async 
   const qr = await req('/js/qr-lite.js');
   assert.equal(qr.status, 200);
   assert.ok(qr.text.includes('QrLite'));
+});
+
+/* ---------------- CI 自动发布接口 ---------------- */
+
+test('publish：无令牌/错令牌被拒（401）且不落库', async () => {
+  const body = { versionCode: 105, versionName: '2.4.2' };
+  const noToken = await req('/api/app/publish', { method: 'POST', body });
+  assert.equal(noToken.status, 401);
+  const badToken = await req('/api/app/publish', { method: 'POST', body, headers: { 'X-Publish-Token': 'wrong-token' } });
+  assert.equal(badToken.status, 401);
+  const after = await req('/api/app/version');
+  assert.equal(after.data.versionCode, 2, '被拒的发布不应改动已发布版本');
+});
+
+test('publish：正确令牌发布成功，公开接口随即生效', async () => {
+  const r = await req('/api/app/publish', {
+    method: 'POST',
+    headers: { 'X-Publish-Token': 'test-publish-token-0123456789abcdef' },
+    body: { versionCode: 105, versionName: '2.4.2', apkUrl: '/download/zhixun-livecloud-2.4.2.apk', changelog: 'CI 自动发布测试', forceUpdate: false },
+  });
+  assert.equal(r.j.code, 200, JSON.stringify(r.j));
+  assert.equal(r.data.versionCode, 105);
+  const pub = await req('/api/app/version');
+  assert.equal(pub.data.enabled, true);
+  assert.equal(pub.data.versionCode, 105);
+  assert.equal(pub.data.versionName, '2.4.2');
+  assert.equal(pub.data.apkUrl, BASE + '/download/zhixun-livecloud-2.4.2.apk');
+  assert.ok(pub.data.changelog.includes('自动发布'));
+});
+
+test('publish：versionCode 缺失/为 0 返回 400', async () => {
+  const r = await req('/api/app/publish', {
+    method: 'POST',
+    headers: { 'X-Publish-Token': 'test-publish-token-0123456789abcdef' },
+    body: { versionName: '2.4.3' },
+  });
+  assert.equal(r.status, 400);
+});
+
+test('publish：服务端未配置令牌时接口禁用（503）', async () => {
+  const port2 = PORT + 500;
+  const base2 = 'http://127.0.0.1:' + port2;
+  const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'xmt-app-publish-off-'));
+  const env2 = { ...process.env, DATA_DIR: dir2, PORT: String(port2), HOST: '127.0.0.1' };
+  delete env2.ZX_APP_PUBLISH_TOKEN;
+  const child2 = spawn(process.execPath, ['server.js'], { cwd: ROOT, env: env2, stdio: ['ignore', 'pipe', 'pipe'] });
+  child2.stderr.on('data', () => {});
+  try {
+    for (let i = 0; i < 60; i++) {
+      try { const h = await fetch(base2 + '/api/health'); if (h.ok) break; } catch (e) { /* 未就绪 */ }
+      await new Promise((res) => setTimeout(res, 250));
+    }
+    const r = await req('/api/app/publish', {
+      method: 'POST', base: base2,
+      headers: { 'X-Publish-Token': 'anything' },
+      body: { versionCode: 106, versionName: '2.4.3' },
+    });
+    assert.equal(r.status, 503);
+  } finally {
+    child2.kill('SIGKILL');
+    fs.rmSync(dir2, { recursive: true, force: true });
+  }
 });

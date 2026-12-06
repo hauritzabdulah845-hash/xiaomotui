@@ -3,6 +3,9 @@ name: Build Android APK
 # 手动触发：Actions 页点 Run workflow，可填服务器域名（不填则用占位域名，打出来的包装上打不开）
 # 固定签名：仓库 Secrets 需配 ZX_KEYSTORE_BASE64 / ZX_STORE_PASSWORD（可选 ZX_KEY_ALIAS / ZX_KEY_PASSWORD，默认 zhixun / 同 store 密码）。
 # 未配 Secrets 时回退打 debug 包（签名每次不同，覆盖安装会冲突，需先卸载旧版）。
+# 自动部署（可选）：配 ZX_DEPLOY_SSH_KEY / ZX_DEPLOY_HOST / ZX_DEPLOY_USER / ZX_APP_PUBLISH_TOKEN 后，
+# 构建完成自动把 APK 传到服务器并调用发布接口；未配则只构建+artifact，行为不变。
+# versionCode 自动生成：run_number + 100（保证大于手动版 2 且单调递增）。
 on:
   workflow_dispatch:
     inputs:
@@ -10,6 +13,19 @@ on:
         description: '服务器域名（https://...）'
         required: false
         default: 'https://live.example.com'
+      version_name:
+        description: '展示版本号（可选，如 2.4.2；留空读 build.gradle 现值）'
+        required: false
+        default: ''
+      changelog:
+        description: '更新说明（可选，自动发布时写入）'
+        required: false
+        default: ''
+      force_update:
+        description: '强制升级（旧版弹窗不可取消）'
+        required: false
+        type: boolean
+        default: false
 
 jobs:
   build:
@@ -17,6 +33,11 @@ jobs:
     env:
       # secrets 上下文不能用在 step 的 if 里，先映射到 env 再判断（值在日志中自动打码）
       ZX_KEYSTORE_BASE64: ${{ secrets.ZX_KEYSTORE_BASE64 }}
+      ZX_DEPLOY_SSH_KEY: ${{ secrets.ZX_DEPLOY_SSH_KEY }}
+      ZX_DEPLOY_HOST: ${{ secrets.ZX_DEPLOY_HOST }}
+      ZX_DEPLOY_USER: ${{ secrets.ZX_DEPLOY_USER }}
+      ZX_DEPLOY_PATH: ${{ secrets.ZX_DEPLOY_PATH }}
+      ZX_APP_PUBLISH_TOKEN: ${{ secrets.ZX_APP_PUBLISH_TOKEN }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -30,6 +51,21 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Compute version
+        id: ver
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+          VERSION_NAME_INPUT: ${{ inputs.version_name }}
+        run: |
+          VC=$(( RUN_NUMBER + 100 ))
+          VN="$VERSION_NAME_INPUT"
+          if [ -z "$VN" ]; then
+            VN=$(grep 'versionName' mobile/android/app/build.gradle | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+          fi
+          if [ -z "$VN" ]; then echo "无法确定 versionName" >&2; exit 1; fi
+          echo "versionCode=$VC versionName=$VN"
+          echo "code=$VC" >> "$GITHUB_OUTPUT"
+          echo "name=$VN" >> "$GITHUB_OUTPUT"
       - name: Decode release keystore (if configured)
         if: ${{ env.ZX_KEYSTORE_BASE64 != '' }}
         run: echo "$ZX_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/zhixun-release.p12"
@@ -41,13 +77,55 @@ jobs:
           ZX_STORE_PASSWORD: ${{ secrets.ZX_STORE_PASSWORD }}
           ZX_KEY_ALIAS: ${{ secrets.ZX_KEY_ALIAS }}
           ZX_KEY_PASSWORD: ${{ secrets.ZX_KEY_PASSWORD }}
-        run: gradle assembleRelease -PzxBaseUrl="${{ inputs.base_url }}" --console=plain
+          ZX_VERSION_CODE: ${{ steps.ver.outputs.code }}
+          ZX_VERSION_NAME: ${{ steps.ver.outputs.name }}
+          BASE_URL_INPUT: ${{ inputs.base_url }}
+        run: gradle assembleRelease -PzxBaseUrl="$BASE_URL_INPUT" -PzxVersionCode="$ZX_VERSION_CODE" -PzxVersionName="$ZX_VERSION_NAME" --console=plain
       - name: Build debug APK (fallback, no signing secrets)
         if: ${{ env.ZX_KEYSTORE_BASE64 == '' }}
         working-directory: mobile/android
-        run: gradle assembleDebug -PzxBaseUrl="${{ inputs.base_url }}" --console=plain
+        env:
+          ZX_VERSION_CODE: ${{ steps.ver.outputs.code }}
+          ZX_VERSION_NAME: ${{ steps.ver.outputs.name }}
+          BASE_URL_INPUT: ${{ inputs.base_url }}
+        run: gradle assembleDebug -PzxBaseUrl="$BASE_URL_INPUT" -PzxVersionCode="$ZX_VERSION_CODE" -PzxVersionName="$ZX_VERSION_NAME" --console=plain
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: zhixun-livecloud-apk
           path: mobile/android/app/build/outputs/apk/**/*.apk
+      - name: Deploy APK to server and publish version
+        if: ${{ env.ZX_DEPLOY_SSH_KEY != '' }}
+        env:
+          BASE_URL_INPUT: ${{ inputs.base_url }}
+          CHANGELOG_INPUT: ${{ inputs.changelog }}
+          FORCE_UPDATE_INPUT: ${{ inputs.force_update }}
+          VERSION_CODE: ${{ steps.ver.outputs.code }}
+          VERSION_NAME: ${{ steps.ver.outputs.name }}
+        run: |
+          set -euo pipefail
+          APK=$(find mobile/android/app/build/outputs/apk -name '*.apk' | head -1)
+          if [ -z "$APK" ]; then echo "未找到构建产物 APK" >&2; exit 1; fi
+          APK_NAME="zhixun-livecloud-${VERSION_NAME}.apk"
+          cp "$APK" "$RUNNER_TEMP/$APK_NAME"
+          DEPLOY_PATH="${ZX_DEPLOY_PATH:-/opt/zhixunlive/public/download/}"
+          mkdir -p ~/.ssh
+          printf '%s\n' "$ZX_DEPLOY_SSH_KEY" > ~/.ssh/zx_deploy_key
+          chmod 600 ~/.ssh/zx_deploy_key
+          ssh-keyscan -H "$ZX_DEPLOY_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+          echo "上传 $APK_NAME 到 $ZX_DEPLOY_USER@$ZX_DEPLOY_HOST:$DEPLOY_PATH"
+          scp -i ~/.ssh/zx_deploy_key -o StrictHostKeyChecking=accept-new "$RUNNER_TEMP/$APK_NAME" "$ZX_DEPLOY_USER@$ZX_DEPLOY_HOST:$DEPLOY_PATH"
+          PAYLOAD=$(jq -n \
+            --argjson versionCode "$VERSION_CODE" \
+            --arg versionName "$VERSION_NAME" \
+            --arg apkUrl "/download/$APK_NAME" \
+            --arg changelog "$CHANGELOG_INPUT" \
+            --argjson forceUpdate "$FORCE_UPDATE_INPUT" \
+            '{versionCode:$versionCode, versionName:$versionName, apkUrl:$apkUrl, changelog:$changelog, forceUpdate:$forceUpdate}')
+          echo "调用发布接口 $BASE_URL_INPUT/api/app/publish"
+          curl -fsS -X POST "$BASE_URL_INPUT/api/app/publish" \
+            -H "Content-Type: application/json" \
+            -H "X-Publish-Token: $ZX_APP_PUBLISH_TOKEN" \
+            -d "$PAYLOAD"
+          echo
+          echo "发布完成：v$VERSION_NAME ($VERSION_CODE)"

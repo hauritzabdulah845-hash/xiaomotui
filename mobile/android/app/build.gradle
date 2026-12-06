@@ -12,8 +12,9 @@ android {
         applicationId "com.zhixun.livecloud"
         minSdk 24          // Android 7.0：覆盖国内约 98% 活跃设备
         targetSdk 34
-        versionCode 2
-        versionName "2.4.1"
+        // 版本号可由构建时注入（CI 自动发布用 -PzxVersionCode / -PzxVersionName），缺省保持手动版现值
+        versionCode (project.findProperty('zxVersionCode') ?: '2').toString().toInteger()
+        versionName (project.findProperty('zxVersionName') ?: '2.4.1').toString()
         // 服务器域名：构建时用 -PzxBaseUrl=https://你的域名 注入；不传则用占位域名（装上打不开）
         buildConfigField "String", "ZX_BASE_URL", "\"${project.findProperty('zxBaseUrl') ?: 'https://live.example.com'}\""
     }
