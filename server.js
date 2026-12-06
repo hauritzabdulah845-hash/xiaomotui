@@ -2684,9 +2684,11 @@ async function handleAction(action, p, req) {
       const isPreset = !!(item && item.engine === '系统内置' && item.providerVoices);
       const mappedId = isPreset ? voicePresets.mappedVoiceId(item, provider) : '';
       const mapped = !isPreset || !!mappedId;
-      const voice = item ? (item.providerVoiceId || mappedId || item.id) : String((DB.settings || {}).ttsVoice || '');
+      const hasRealTts = String(resolved.ttsProvider || resolved.provider || '').trim() && String(resolved.ttsApiKey || resolved.apiKey || '').trim();
+      let voice = item ? (item.providerVoiceId || mappedId || item.id) : String((DB.settings || {}).ttsVoice || '');
+      if (isPreset && !mappedId && !item.providerVoiceId && hasRealTts) voice = String(resolved.ttsVoice || (DB.settings || {}).ttsVoice || 'longxiaochun');
       const cur = store.context() || {};
-      const r = (isPreset && !mappedId && !item.providerVoiceId) ? null : await synthesizeFor(text, {
+      const r = (isPreset && !mappedId && !item.providerVoiceId && !hasRealTts) ? null : await synthesizeFor(text, {
         voice,
         language: p.language || (item && item.language) || '中文',
         dialect: p.dialect || (item && item.dialect) || '普通话',
