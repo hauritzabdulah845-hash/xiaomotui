@@ -13,8 +13,10 @@ android {
         minSdk 24          // Android 7.0：覆盖国内约 98% 活跃设备
         targetSdk 34
         // 版本号可由构建时注入（CI 自动发布用 -PzxVersionCode / -PzxVersionName），缺省保持手动版现值
-        versionCode (project.findProperty('zxVersionCode') ?: '2').toString().toInteger()
-        versionName (project.findProperty('zxVersionName') ?: '2.4.1').toString()
+        def zxVcProp = project.findProperty('zxVersionCode')
+        def zxVnProp = project.findProperty('zxVersionName')
+        versionCode (zxVcProp != null && zxVcProp.toString().trim() ? zxVcProp.toString().trim().toInteger() : 2)
+        versionName (zxVnProp != null && zxVnProp.toString().trim() ? zxVnProp.toString().trim() : '2.4.1')
         // 服务器域名：构建时用 -PzxBaseUrl=https://你的域名 注入；不传则用占位域名（装上打不开）
         buildConfigField "String", "ZX_BASE_URL", "\"${project.findProperty('zxBaseUrl') ?: 'https://live.example.com'}\""
     }
@@ -24,9 +26,9 @@ android {
     signingConfigs {
         release {
             storeFile file(System.getenv("ZX_KEYSTORE_PATH") ?: "../keystore/zhixun-release.p12")
-            storePassword System.getenv("ZX_STORE_PASSWORD")
+            storePassword System.getenv("ZX_STORE_PASSWORD") ?: ""
             keyAlias System.getenv("ZX_KEY_ALIAS") ?: "zhixun"
-            keyPassword System.getenv("ZX_KEY_PASSWORD") ?: System.getenv("ZX_STORE_PASSWORD")
+            keyPassword System.getenv("ZX_KEY_PASSWORD") ?: System.getenv("ZX_STORE_PASSWORD") ?: ""
             storeType "PKCS12"
         }
     }
