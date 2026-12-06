@@ -3869,7 +3869,7 @@ function oemHTML() {
 function bindOem() { loadOem(); }
 async function loadOem() {
   try {
-    const [bRes, pRes, hRes] = await Promise.all([api('/api/platform/brands'), api('/api/pay/config'), api('/api/platform/hosted-keys')]);
+    const [bRes, pRes, hRes, avRes] = await Promise.all([api('/api/platform/brands'), api('/api/pay/config'), api('/api/platform/hosted-keys'), api('/api/platform/app-version').catch(() => ({}))]);
     const list = (bRes.items && bRes.items.length) ? bRes.items : [bRes.defaultBrand];
     const isCustom = !!(bRes.items && bRes.items.length);
     const rows = list.map(b => {
@@ -3904,6 +3904,17 @@ async function loadOem() {
       '<div class="field"><label>允许自助注册试用</label><select id="hkAllowSelfRegister"><option value="0"' + (hRes.allowSelfRegister === true ? '' : ' selected') + '>关闭（默认 · 人工模式，账号由平台开通）</option><option value="1"' + (hRes.allowSelfRegister === true ? ' selected' : '') + '>开启（任何人可自助注册试用租户）</option></select></div>' +
       '</div><div style="margin-top:14px"><button class="btn primary" id="saveHostedKeys">保存平台托管密钥池</button></div>' +
       '<div class="tip">新注册商家无需填写 Key 即可直接使用 AI 话术、TTS 合成与声音复刻（可在「系统设置」关闭托管兜底）。密钥 AES-256-GCM 加密存储且绝不下发前端。</div></div>' +
+      '<div class="panel box" style="margin-bottom:18px"><h3>APP 版本发布（Android 壳升级提示 + 下载页）</h3>' +
+      (avRes.enabled ? '' : '<div class="trial-bar" style="margin-bottom:12px;background:#fffbeb;border-color:#fde68a;color:#92400e">尚未发布 APP 版本：壳不会弹升级提示，下载页显示「敬请期待」。填好版本号并保存后生效。</div>') +
+      '<div class="form-grid">' +
+      '<div class="field"><label>展示版本号（versionName）</label><input id="avVersionName" value="' + esc(avRes.versionName || '') + '" placeholder="如 2.4.1"></div>' +
+      '<div class="field"><label>内部版本号（versionCode，递增整数）</label><input id="avVersionCode" type="number" min="0" value="' + esc(avRes.versionCode || 0) + '"></div>' +
+      '<div class="field full"><label>APK 下载地址（留空用默认 ' + esc(avRes.defaultApkPath || '/download/zhixun-livecloud.apk') + '，把 APK 放到服务器 public/download/ 下）</label><input id="avApkUrl" value="' + esc(avRes.appApkUrl || '') + '" placeholder="留空用默认路径，或填 https 完整地址"></div>' +
+      '<div class="field"><label>最低支持版本（versionCode，低于此版本强制升级，0=不限）</label><input id="avMinSupported" type="number" min="0" value="' + esc(avRes.minSupportedVersionCode || 0) + '"></div>' +
+      '<div class="field"><label>强制升级</label><select id="avForceUpdate"><option value="0"' + (avRes.forceUpdate === true ? '' : ' selected') + '>关闭（用户可点「稍后」）</option><option value="1"' + (avRes.forceUpdate === true ? ' selected' : '') + '>开启（弹窗不可取消）</option></select></div>' +
+      '<div class="field full"><label>更新说明（多行，展示在升级弹窗与下载页）</label><textarea id="avChangelog" rows="4">' + esc(avRes.changelog || '') + '</textarea></div>' +
+      '</div><div style="margin-top:14px"><button class="btn primary" id="saveAppVersion">保存 APP 版本配置</button></div>' +
+      '<div class="tip">发新版三步：① 构建 APK 并放到服务器 public/download/（默认文件名 zhixun-livecloud.apk）② 在此填版本号保存 ③ 已装旧版的用户下次启动自动收到升级提示，新用户打开下载页 ' + esc(avRes.downloadPageUrl || '/download') + ' 安装。</div></div>' +
       '<div class="panel box"><h3>商业化支付通道配置（平台统一收单）</h3>' +
       '<div class="form-grid">' +
       '<div class="field"><label>支付通道</label><select id="payProvider">' +
@@ -3947,6 +3958,20 @@ async function loadOem() {
           allowSelfRegister: $('#hkAllowSelfRegister').value === '1',
         });
         toast('平台托管共享密钥池已加密保存');
+        await loadOem();
+      } catch (e) { toast(e.message); }
+    };
+    if ($('#saveAppVersion')) $('#saveAppVersion').onclick = async () => {
+      try {
+        await api('/api/platform/app-version', 'POST', {
+          appVersionName: $('#avVersionName').value.trim(),
+          appVersionCode: Number($('#avVersionCode').value || 0),
+          appApkUrl: $('#avApkUrl').value.trim(),
+          appMinSupportedVersionCode: Number($('#avMinSupported').value || 0),
+          appForceUpdate: $('#avForceUpdate').value === '1',
+          appChangelog: $('#avChangelog').value,
+        });
+        toast('APP 版本配置已保存');
         await loadOem();
       } catch (e) { toast(e.message); }
     };

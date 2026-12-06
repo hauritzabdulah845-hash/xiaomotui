@@ -24,10 +24,10 @@ object ShellConfig {
      * UA 里带这个标记，前端 / 服务端就能识别「运行在壳里」。
      * 前端 app-shell.js 还会读 window.ZhixunShell，两者互为兜底。
      */
-    const val UA_TAG = "ZhixunApp/1.0.0"
+    val UA_TAG: String get() = "ZhixunApp/" + BuildConfig.VERSION_NAME
 
-    /** 壳版本，会通过 ShellBridge.getVersion() 暴露给 H5 */
-    const val SHELL_VERSION = "1.0.0"
+    /** 壳版本，会通过 ShellBridge.getVersion() 暴露给 H5；以构建配置为准，与 versionName 保持一致 */
+    val SHELL_VERSION: String get() = BuildConfig.VERSION_NAME
 
     /** Debug 包打开 WebView 调试（chrome://inspect 可连） */
     const val DEBUG_WEBVIEW = true

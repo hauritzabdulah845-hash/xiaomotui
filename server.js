@@ -44,6 +44,7 @@ const balDetail = require('./lib/balance-detail');
 const backupLib = require('./lib/backup');
 const payLib = require('./lib/payment');
 const clientPackager = require('./lib/client-packager');
+const appVersionLib = require('./lib/app-version');
 const barrageCol = require('./lib/barrage-collector');
 const liveSchedule = require('./lib/live-schedule');
 const fileLog = require('./lib/file-logger');
@@ -584,6 +585,13 @@ function brandWithPlatformFlags(req, opts) {
     maintenanceNote: String(sys.maintenanceNote || ''),
     notice: String(sys.notice || ''),
   });
+}
+
+/** APP 版本发布配置（平台租户 settings；公开接口与下载页共用，见 lib/app-version.js） */
+function getAppVersionSettings() {
+  try {
+    return withTenant(PLATFORM_TENANT, () => JSON.parse(JSON.stringify(DB.settings || {})));
+  } catch (e) { return {}; }
 }
 
 /** 解析实际生效的 TTS/克隆配置（永不向租户前端泄露平台原密钥）。
@@ -1627,7 +1635,7 @@ function recoverPending() {
 }
 recoverPending();
 
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.webmanifest': 'application/manifest+json; charset=utf-8', '.aac': 'audio/aac', '.webm': 'audio/webm' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.webmanifest': 'application/manifest+json; charset=utf-8', '.aac': 'audio/aac', '.webm': 'audio/webm', '.apk': 'application/vnd.android.package-archive' };
 
 function json(res, code, obj) {
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type,Authorization', 'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS' });
@@ -4892,7 +4900,7 @@ const server = http.createServer(async (req, res) => {
 
   /* -------- 静态资源 -------- */
   if (!p.startsWith('/api/')) {
-    const file = p === '/' ? '/index.html' : ((p === '/app' || p === '/app/' || p === '/h5' || p === '/h5/') ? '/app.html' : p);
+    const file = p === '/' ? '/index.html' : ((p === '/app' || p === '/app/' || p === '/h5' || p === '/h5/') ? '/app.html' : ((p === '/download' || p === '/download/') ? '/download.html' : p));
     const fp = path.join(PUBLIC, path.normalize(file).replace(/^(\.\.[/\\])+/, ''));
     if (!fp.startsWith(PUBLIC)) { res.writeHead(403); return res.end('Forbidden'); }
     return fs.readFile(fp, (err, buf) => {
@@ -4928,6 +4936,10 @@ const server = http.createServer(async (req, res) => {
       const br = currentBrand(req, { code: u.searchParams.get('brand') || '' });
       const manifest = clientPackager.buildClientManifest({ baseUrl: publicBaseUrl(req), brand: br, rootDir: ROOT });
       return json(res, 200, { code: 200, data: manifest });
+    }
+    // APP 升级检查（公开，壳启动时拉取；未发布版本时 enabled:false，壳不提示）
+    if (p === '/api/app/version' && req.method === 'GET') {
+      return json(res, 200, { code: 200, data: appVersionLib.publicAppVersion(getAppVersionSettings(), publicBaseUrl(req)) });
     }
     if (p === '/api/client/android-config.kt' && req.method === 'GET') {
       const br = currentBrand(req, { code: u.searchParams.get('brand') || '' });
@@ -6370,6 +6382,33 @@ const server = http.createServer(async (req, res) => {
             msg: want ? '已开启自助注册，APP 登录页会出现「免费开通」入口' : '已关闭自助注册，APP 登录页只保留登录',
             data: { allowSelfRegister: selfRegisterOpen(), maintenance: sys.maintenance === true, effective: selfRegisterOpen() && sys.maintenance !== true },
           });
+        }
+        /* -------- APP 版本发布（平台上下文，壳升级检查与下载页共用同一份配置） -------- */
+        if (p === '/api/platform/app-version' && req.method === 'GET') {
+          requirePlatform();
+          const s = getAppVersionSettings();
+          return json(res, 200, { code: 200, data: Object.assign(appVersionLib.normalizeAppVersionConfig(s), {
+            appApkUrl: s.appApkUrl || '',
+            defaultApkPath: appVersionLib.DEFAULT_APK_PATH,
+            downloadPageUrl: publicBaseUrl(req) + '/download',
+          }) });
+        }
+        if (p === '/api/platform/app-version' && req.method === 'POST') {
+          requirePlatform();
+          const v = appVersionLib.validateAppVersionPatch(data);
+          if (!v.ok) return json(res, 400, { code: 400, msg: v.msg });
+          // 与合并后现状一起校验：最低支持版本不能高于最新版本号
+          const cur = appVersionLib.normalizeAppVersionConfig(getAppVersionSettings());
+          const nextCode = v.patch.appVersionCode != null ? v.patch.appVersionCode : cur.versionCode;
+          const nextMin = v.patch.appMinSupportedVersionCode != null ? v.patch.appMinSupportedVersionCode : cur.minSupportedVersionCode;
+          if (nextMin > nextCode) return json(res, 400, { code: 400, msg: '最低支持版本不能高于最新版本号' });
+          const out = withTenant(PLATFORM_TENANT, () => {
+            const r = mergeSettings(v.patch);
+            saveDB();
+            return r;
+          });
+          store.audit(ctx, '平台', 'APP版本发布', 'v' + (v.patch.appVersionName || cur.versionName || '') + ' (' + nextCode + ')', mergeSummary(out).slice(0, 200), ctx.ip);
+          return json(res, 200, { code: 200, msg: 'APP 版本配置已保存', data: appVersionLib.publicAppVersion(getAppVersionSettings(), publicBaseUrl(req)) });
         }
         /* -------- 平台白标 OEM 品牌管理（强制平台上下文，防 impersonate 读写错租户） -------- */
         if (p === '/api/platform/brands' && req.method === 'GET') {

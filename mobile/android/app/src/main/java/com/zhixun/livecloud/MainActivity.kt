@@ -128,6 +128,9 @@ class MainActivity : AppCompatActivity() {
 
         web.loadUrl(ShellConfig.entryUrl)
 
+        // APP 升级检查（异步，失败静默；有新版弹原生升级窗）
+        AppUpdater.checkForUpdate(this)
+
         floatActionReceiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
                 val cmd = intent?.getStringExtra(FloatingControlService.EXTRA_CMD) ?: return
@@ -249,6 +252,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        AppUpdater.cleanup(this)
         floatActionReceiver?.let { unregisterReceiver(it) }
         stopService(Intent(this, FloatingControlService::class.java))
         stopService(Intent(this, LiveService::class.java))

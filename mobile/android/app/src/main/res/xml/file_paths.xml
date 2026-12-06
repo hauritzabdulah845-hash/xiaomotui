@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- 升级 APK：DownloadManager 下载到应用专属外部 Download 目录 -->
+    <external-files-path name="apk_download" path="Download/" />
+    <!-- 兜底：外部目录不可用时落缓存目录 -->
+    <cache-path name="apk_cache" path="." />
+</paths>

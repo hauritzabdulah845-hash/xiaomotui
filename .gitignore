@@ -50,3 +50,6 @@ mobile/ios/Pods/
 *.xcuserstate
 .DS_Store
 mobile/keystore/
+
+# APK 构建产物不入库（只放服务器 public/download/）
+*.apk

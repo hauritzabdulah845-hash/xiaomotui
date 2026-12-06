@@ -12,6 +12,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- 录音克隆音色 -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- APP 升级：下载 APK 后调起系统安装 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- 可选：悬浮窗（本骨架未实现浮窗，权限先声明，后续要用再申请） -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
@@ -47,5 +49,16 @@
         <service
             android:name=".FloatingControlService"
             android:exported="false" />
+
+        <!-- 升级 APK 安装：把下载目录里的安装包以 content:// 形式交给系统安装器 -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
 </manifest>
