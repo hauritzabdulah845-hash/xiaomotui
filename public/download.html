@@ -19,7 +19,7 @@
   }
   .wrap{width:100%;max-width:430px}
   .brand{display:flex;flex-direction:column;align-items:center;text-align:center;margin:18px 0 22px}
-  .logo{width:84px;height:84px;border-radius:20px;background:var(--card);border:1px solid var(--line);
+  .logo{width:84px;height:84px;border-radius:20px;background:var(--card);border:1px solid var(--line);overflow:hidden;
     display:flex;align-items:center;justify-content:center;overflow:hidden;margin-bottom:14px}
   .logo img{width:100%;height:100%;object-fit:cover}
   .logo .lt{font-size:36px;font-weight:700;color:var(--accent)}
@@ -60,7 +60,7 @@
 <body>
 <div class="wrap">
   <div class="brand">
-    <div class="logo" id="logoBox"><span class="lt" id="logoText">智</span></div>
+    <div class="logo" id="logoBox"><img src="/img/logo.png" alt="智讯云播"></div>
     <h1 id="appName">智讯云播</h1>
     <p id="slogan"></p>
     <div class="ver" id="verLine"></div>
@@ -136,7 +136,7 @@
       if (b.name) { $('appName').textContent = b.name; document.title = b.name + ' APP 下载'; }
       if (b.slogan) $('slogan').textContent = b.slogan;
       if (b.logoUrl) $('logoBox').innerHTML = '<img src="' + b.logoUrl + '" alt="">';
-      else if (b.logoText) $('logoText').textContent = b.logoText;
+      else if (b.logoText) $('logoBox').innerHTML = '<span class="lt">' + b.logoText + '</span>';
       var foot = [];
       if (b.supportContact) foot.push('客服：' + b.supportContact);
       if (b.icpNote) foot.push(b.icpNote);
