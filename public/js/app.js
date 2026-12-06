@@ -621,7 +621,16 @@ function bindVuMeter(prefix) {
     try {
       if (PC_DUCK_CTRL.isEnabled()) PC_DUCK_CTRL.stop();
       else { await PC_DUCK_CTRL.start(); toast('麦克风实时监听已开启'); }
-    } catch (e) { toast((e.message || '无法访问麦克风') + '。请检查系统麦克风权限并重启 APP 后重试'); }
+    } catch (e) {
+      const micErr = {
+        NotAllowedError: '麦克风权限被拒绝。请在浏览器地址栏左侧的站点权限中允许「麦克风」后重试',
+        NotFoundError: '未检测到可用麦克风，请检查设备连接',
+        OverconstrainedError: '未检测到可用麦克风，请检查设备连接',
+        NotReadableError: '麦克风被其他应用占用，请关闭占用后重试',
+        SecurityError: '当前页面不允许访问麦克风',
+      }[e && e.name] || ('无法访问麦克风：' + ((e && e.message) || '未知错误'));
+      toast(micErr);
+    }
   };
   const th = document.getElementById(prefix + 'DuckThresh');
   if (th) th.oninput = () => {

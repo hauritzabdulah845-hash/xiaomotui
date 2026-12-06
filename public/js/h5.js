@@ -3330,7 +3330,16 @@
               $('#vcRecState').textContent = '录音中… ' + sec + 's' + (sec > 30 ? '（超长，建议 10s 左右）' : '');
               if (sec >= 45) stopRec();
             }, 500);
-          } catch (e) { toast('无法访问麦克风：' + e.message + '。请检查系统麦克风权限并重启 APP 后重试'); }
+          } catch (e) {
+            const micErr = {
+              NotAllowedError: '麦克风权限被拒绝。请到系统设置→应用→智讯云播→权限，允许「麦克风」后重试，或改用「上传音频」',
+              NotFoundError: '未检测到可用麦克风，请检查设备，或改用「上传音频」',
+              OverconstrainedError: '未检测到可用麦克风，请检查设备，或改用「上传音频」',
+              NotReadableError: '麦克风被其他应用占用，请关闭占用后重试，或改用「上传音频」',
+              SecurityError: '当前页面不允许访问麦克风，请改用「上传音频」',
+            }[e && e.name] || ('无法访问麦克风：' + ((e && e.message) || '未知错误') + '。可改用「上传音频」');
+            toast(micErr);
+          }
         };
 
         function stopRec() {

@@ -211,7 +211,22 @@ class MainActivity : AppCompatActivity() {
                 req.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
             } else {
                 req.deny()
-                Toast.makeText(this, "需要麦克风权限才能录制音色样本", Toast.LENGTH_LONG).show()
+                // 永久拒绝（不再询问）时系统不会再弹窗，直接引导到应用设置页手动开启
+                val permanent = !ActivityCompat.shouldShowRequestPermissionRationale(
+                    this, Manifest.permission.RECORD_AUDIO
+                )
+                if (permanent) {
+                    Toast.makeText(this, "麦克风权限已被拒绝，请在设置中开启", Toast.LENGTH_LONG).show()
+                    try {
+                        startActivity(
+                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                data = Uri.fromParts("package", packageName, null)
+                            }
+                        )
+                    } catch (e: Exception) { /* 无设置页则仅提示 */ }
+                } else {
+                    Toast.makeText(this, "需要麦克风权限才能录制音色样本", Toast.LENGTH_LONG).show()
+                }
             }
         }
     }
