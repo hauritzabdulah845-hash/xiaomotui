@@ -433,7 +433,10 @@
     }
   }
 
-  /* ==========================================================================
+  document.getElementById('heroDetailBtn') && (document.getElementById('heroDetailBtn').onclick = () => openBalanceDetail('直播时长'));
+  $$('[data-ledger-type]').forEach((el) => { el.addEventListener('click', () => openBalanceDetail(el.dataset.ledgerType)); el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openBalanceDetail(el.dataset.ledgerType); } }); });
+
+    /* ==========================================================================
      云播控 WebSocket 引擎（复用服务端 /ws/live 14类下行 + 8类上行协议）
      ========================================================================== */
 
@@ -752,8 +755,16 @@
     const bSlogan = br.slogan || '一人控多场 · AI 助播 · 8 种音频编排 · 实时弹幕场控';
     const tr = br.trial || { days: 14, liveHours: 10, ttsChars: 130000 };
     const brandCode = br.code || new URLSearchParams(location.search).get('brand') || '';
-    // 平台开关「允许自助注册试用」默认关：关时隐藏免费开通入口（人工模式，账号由平台开通）
-    const regOpen = !(br && br.allowSelfRegister === false);
+    /*
+     * 平台开关「允许自助注册试用」默认关（人工模式，账号由平台开通）。
+     * 这里以前写的是 `!(br.allowSelfRegister === false)`：
+     *   · 品牌还没加载回来（STATE.brand=null）、或品牌来自 bootstrap/登录态快照（旧版没有该字段）
+     *     时，undefined !== false → 入口冒出来；
+     *   · 同一个 APP 首屏（品牌未回）有入口，等 /api/brand 回来后又消失，
+     *     用户看到的就是「有时有、有时没有」。
+     * 现在改成白名单：只有明确为 true 才显示，且维护模式下一律隐藏。
+     */
+    const regOpen = br.allowSelfRegister === true && br.maintenance !== true;
     if (!regOpen && authMode === 'reg') authMode = 'login';
     root.innerHTML = `
       <div class="auth-screen">
@@ -771,7 +782,7 @@
         ${authMode === 'login' ? `
           <div class="form-field">
             <label>登录账号</label>
-            <input class="form-input" id="h5User" value="" placeholder="请输入企业账号（新用户点上方「免费开通」）">
+            <input class="form-input" id="h5User" value="" placeholder="${regOpen ? '请输入企业账号（新用户点上方「免费开通」）' : '请输入平台开通的企业账号'}">
           </div>
           <div class="form-field">
             <label>登录密码</label>
@@ -780,7 +791,7 @@
           <button class="m-btn primary block" id="h5LoginBtn" style="margin-top:6px;padding:12px">立即进入 APP</button>
 
           ${regOpen ? `<div class="demo-quick-box">
-            <span>快捷入口（首次使用推荐点右上角「免费开通」，即送试用礼包）：</span>
+            <span>快捷入口（首次使用点上方「免费开通」，即送试用礼包）：</span>
             <div style="display:flex;gap:8px">
               <button class="m-btn sm primary" style="flex:1" id="h5GoRegQuick">30秒免费注册体验</button>
               <button class="m-btn sm" style="flex:1" data-quick="admin">平台超管端 (admin)</button>
@@ -912,7 +923,10 @@
     STATE.ctx = null;
     localStorage.removeItem('og_token');
     localStorage.removeItem('og_orig');
+    // 丢掉登录态品牌快照（它可能带着旧开关），重新拉公开接口再渲染登录页
+    STATE.brand = null;
     renderApp();
+    loadH5Brand();
   }
 
   /* ==========================================================================
@@ -1085,6 +1099,15 @@
     const unread = notices.some((n) => !n.read);
     const activeSeats = seats.filter((s) => s.status === '已激活').length;
     const isImpersonating = !!(ctx.user && ctx.user.impersonate);
+    /*
+     * 资产归属：预置样例（系统给的示例任务/商品）不计入「我的」。
+     * 统计口径来自服务端 __ctx.assetCounts（lib/asset-origin.js），前端不自己猜名字。
+     */
+    const counts = ctx.assetCounts || {};
+    const tCount = counts.liveTasks || { total: tasks.length, preset: 0, mine: tasks.length };
+    const seatCount = counts.liveSeats || { total: seats.length, preset: 0, mine: seats.length };
+    const myTasks = tasks.filter((t) => (t.origin || 'user') !== 'preset');
+    const myActiveSeats = seats.filter((s) => (s.origin || 'user') !== 'preset' && s.status === '已激活').length;
 
     vp.innerHTML = `
       <div class="app-header">
@@ -1161,24 +1184,25 @@
             </div>
           </div>
           <div style="display:flex;gap:7px;flex-shrink:0">
+            <button class="m-btn sm" id="heroDetailBtn">${IC.chart} 明细</button>
             <button class="m-btn sm" id="heroRedeemBtn">${IC.ticket} 兑卡密</button>
           </div>
         </div>
         <div class="metrics-row">
-          <div class="metric-box">
-            <span>AI 算力</span>
+          <div class="metric-box" data-ledger-type="算力" role="button" tabindex="0" style="cursor:pointer">
+            <span>AI 算力 <i style="font-style:normal;color:var(--ink-3)">›</i></span>
             <b>${Number(bal['算力'] || 0)}</b>
-            <small>写稿/改写可用</small>
+            <small>写稿/改写可用 · 生成 5 · 改写 3 · 变量化 3 · 按图 5 算力/篇</small>
           </div>
           <div class="metric-box">
             <span>激活直播位</span>
             <b>${activeSeats}<small style="font-size:12px;color:var(--ink-3)"> / ${seats.length}</small></b>
-            <small>多平台并发</small>
+            <small>${seatCount.preset ? '含 ' + seatCount.preset + ' 个试用/预置位' : '多平台并发'}</small>
           </div>
           <div class="metric-box">
-            <span>开播任务</span>
-            <b>${tasks.length}</b>
-            <small>${tasks.filter((t) => t.status === '直播中').length} 场直播中</small>
+            <span>我的开播任务</span>
+            <b>${tCount.mine}</b>
+            <small>${tasks.filter((t) => t.status === '直播中').length} 场直播中${tCount.preset ? ' · 另有 ' + tCount.preset + ' 个示例' : ''}</small>
           </div>
         </div>
       </div>
@@ -1217,7 +1241,7 @@
           <span class="card-title">${IC.mic} 我的开播任务</span>
           <button class="card-more" id="homeNewTaskLink">+ 新建任务</button>
         </div>
-        ${tasks.length ? tasks.map((t) => {
+        ${tasks.length ? [...myTasks, ...tasks.filter((t) => (t.origin || 'user') === 'preset')].map((t) => {
           const m = modeInfo(t.audio && t.audio.mode);
           const isLive = t.status === '直播中';
           return `
@@ -1226,6 +1250,7 @@
                 <div>
                   <div class="list-card-title">${esc(t.name)}</div>
                   <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:5px">
+                    ${(t.origin || 'user') === 'preset' ? '<span class="pill warn">示例</span>' : ''}
                     <span class="pill muted">${esc(t.platform || '抖音')}</span>
                     <span class="pill">${esc(m.name)}</span>
                     <span class="pill muted">${esc(t.dialect || '普通话')} · ${(t.stream || []).length}段</span>
@@ -1255,7 +1280,7 @@
                 <div class="list-card-title">${esc(s.name)}</div>
                 <div style="font-size:12.5px;color:var(--ink-3);margin-top:2px">绑定手机：${esc(s.phone || '未绑定')} · 有效期：${esc(s.expiry || '长期')}</div>
               </div>
-              <span class="pill ${s.status === '已激活' ? 'ok' : 'warn'}">${esc(s.status)}</span>
+              <span class="pill ${s.status === '已激活' ? 'ok' : (s.status === '空闲' && (s.origin || '') === 'preset' ? 'ok' : 'warn')}">${esc(s.status === '空闲' && (s.origin || '') === 'preset' ? '试用已开通' : s.status)}</span>
             </div>
             <div class="list-card-foot">
               <span>席位配额：<b>${Number(s.hours || 0)}</b> 小时</span>
@@ -4186,7 +4211,29 @@
      公共业务抽屉（卡密兑换 / 批量制卡 / 位卡核销 / 对账单 / 平台能力 / 通知 / 改密 / 开通租户）
      ========================================================================== */
 
-  function openRedeemSheet() {
+  function openBalanceDetail(type) {
+    const t = type || '直播时长';
+    openSheet('余额明细 · ' + t, '<div id="balDetailBody" style="padding:8px 0">加载中…</div>', '<button class="m-btn sm" onclick="closeSheet()">关闭</button>', async (body) => {
+      try {
+        const r = await api('/api/ledgers?type=' + encodeURIComponent(t) + '&limit=20', 'GET', null, true); // true = 不需要 token 对某些？保持原 api
+        const d = r.data || {};
+        const items = d.items || [];
+        const comp = d.composition || [];
+        const html = (comp.length ? '<div style="margin-bottom:10px;font-size:12.5px;color:var(--ink-3)">构成：' + comp.map(c => c.label + ' ' + c.amount).join(' · ') + '</div>' : '') +
+          '<table style="width:100%;border-collapse:collapse;font-size:12.5px">' +
+          '<tr style="text-align:left;border-bottom:1px solid #ddd"><th>时间</th><th>方向</th><th>金额</th><th>原因</th></tr>' +
+          items.map(x => '<tr style="border-bottom:1px solid #eee"><td style="padding:4px 2px">' + (x.at ? x.at.slice(0, 10) + ' ' + x.at.slice(11, 16) : '') + '</td><td>' + (x.direction || '') + '</td><td style="font-weight:600;color:' + (x.signed >= 0 ? 'var(--green)' : 'var(--red)') + '">' + (x.signed >= 0 ? '+' : '') + x.signed + '</td><td style="max-width:160px;overflow:hidden;text-overflow:ellipsis">' + (x.reason || '') + '</td></tr>').join('') +
+          '</table>' +
+          (items.length < (d.total || 0) ? '<div style="margin-top:6px;color:var(--ink-2)">仅显示最近 ' + items.length + ' / ' + d.total + ' 条，点下拉或传 offset 翻页</div>' : '') +
+          (d.migratedNoDetail ? '<div style="margin-top:6px;color:#c27;font-size:12px">↳ 余额有历史迁移数据，但无明细流水（可能是旧版本写入）</div>' : '');
+        document.getElementById('balDetailBody').innerHTML = html;
+      } catch (e) {
+        document.getElementById('balDetailBody').innerHTML = '<div style="color:var(--red)">加载失败：' + (e && e.message ? e.message : e) + '</div>';
+      }
+    });
+  }
+
+    function openRedeemSheet() {
     const unused = (STATE.db.cardKeys || []).filter((c) => c.status === '未使用');
     const seats = STATE.db.liveSeats || [];
     openSheet(

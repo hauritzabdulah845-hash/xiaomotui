@@ -36,6 +36,12 @@ const liveAi = require('./lib/live-ai');
 const audioFrag = require('./lib/audio-fragment');
 const brandLib = require('./lib/brand');
 const pricing = require('./lib/pricing');
+const insights = require('./lib/platform-insights');
+const padmin = require('./lib/platform-admin');
+const panaly = require('./lib/platform-analytics');
+const assetOrigin = require('./lib/asset-origin');
+const balDetail = require('./lib/balance-detail');
+const backupLib = require('./lib/backup');
 const payLib = require('./lib/payment');
 const clientPackager = require('./lib/client-packager');
 const barrageCol = require('./lib/barrage-collector');
@@ -346,7 +352,7 @@ function seed() {
         createdAt: now()
       },
       ...(privatePack ? [{
-        id: uid(), name: '示例 · 私域经营打法《不出门、不开口、可复制》', seatId: '', platform: '抖音',
+        id: uid(), name: '示例 · 私域经营打法《不出门、不开口、可复制》', seatId: '', platform: '抖音', origin: 'preset',
         liveUrl: 'https://live.douyin.com/000000000', roomId: '000000000',
         scriptId: privatePackScriptId, status: '未开播', mode: '全自动',
         liveType: '普通', industry: '私域经营打法',
@@ -544,13 +550,40 @@ function getPlatformHostedSettings() {
     // 平台开关：允许租户自配 TTS Key（默认关，平台统一扣分口径；env ZX_ALLOW_TENANT_TTS_KEY=1 可兜底打开）
     allowTenantTtsKey: ps.allowTenantTtsKey === true || process.env.ZX_ALLOW_TENANT_TTS_KEY === '1',
     // 平台开关：允许自助注册试用（默认关，人工模式口径；env ZX_ALLOW_SELF_REGISTER=1 可兜底打开）
-    allowSelfRegister: ps.allowSelfRegister === true || process.env.ZX_ALLOW_SELF_REGISTER === '1',
+    // 显式关标记：后台把开关拨到「关」时落一个 allowSelfRegisterExplicit=false，
+    // 用来覆盖 env 兜底 —— 否则运维在界面上关了、重启后 env 又把它打开，
+    // 正是「有的人能关有的人关不掉」的来源。
+    allowSelfRegister: ps.allowSelfRegisterExplicit === false
+      ? false
+      : (ps.allowSelfRegister === true || process.env.ZX_ALLOW_SELF_REGISTER === '1'),
   };
 }
 
 /** 自助注册是否开放（平台开关默认关；关时 /api/register 拒绝，账号只能由平台开通） */
 function selfRegisterOpen() {
   return getPlatformHostedSettings().allowSelfRegister === true;
+}
+
+/**
+ * 品牌视图 + 平台开关（登录页/H5 登录页据此决定是否显示「免费开通」）。
+ *
+ * 坑：以前只有未登录的 GET /api/brand 挂这个字段，而：
+ *   · 已登录的 GET /api/brand（第二段同名路由）、GET /api/me、/api/bootstrap.__ctx.brand、
+ *     登录返回体、注册返回体，全都是裸 publicBrandView() —— 没有该字段；
+ *   · 前端判断写的是 allowSelfRegister === false 才隐藏。
+ * 于是同一个 APP 里，「未登录首屏」和「登录态拿到的品牌」对同一个开关给出两种答案：
+ * 平台明明关了自助注册，退出登录后 /api/brand 补齐字段前的一瞬间、或品牌来自 bootstrap
+ * 时，又冒出「免费开通」入口。统一走这个函数，保证所有出口口径一致。
+ */
+function brandWithPlatformFlags(req, opts) {
+  const br = currentBrand(req, opts);
+  const sys = store.getMeta('system', {}) || {};
+  return Object.assign(brandLib.publicBrandView(br), {
+    allowSelfRegister: selfRegisterOpen(),
+    maintenance: sys.maintenance === true,
+    maintenanceNote: String(sys.maintenanceNote || ''),
+    notice: String(sys.notice || ''),
+  });
 }
 
 /** 解析实际生效的 TTS/克隆配置（永不向租户前端泄露平台原密钥）。
@@ -1155,10 +1188,16 @@ function blankTenantData(companyName, adminUser, brand) {
     // 系统预置音色目录（带货/普通话/方言/多语种/特色），新租户开箱即有
     voicePresets.ensurePresets(base.voiceClones, uid, now);
     base.liveSeats = [
-      { id: uid(), name: '1号直播机位（试用）', platform: '抖音', accountName: '待绑定直播间', status: '空闲', hours: trialHours, expiry: new Date(Date.now() + ((b.trial && b.trial.days) || 14) * 86400000).toISOString().slice(0, 10), createdAt: now() }
+      {
+        id: uid(), name: '1号直播机位（试用）', platform: '抖音', accountName: '待绑定直播间',
+        // 试用席位开箱即是「已激活」：时长已经在 trialLedgersFor 里发过一次，
+        // 再点「激活」绝不能二次发放（见 activateSeat 的幂等保护）。
+        status: '空闲', origin: 'preset', grantedLedgerId: null, activatedAt: null,
+        hours: trialHours, expiry: new Date(Date.now() + ((b.trial && b.trial.days) || 14) * 86400000).toISOString().slice(0, 10), createdAt: now()
+      }
     ];
     base.products = [
-      { id: uid(), name: '夏季冰丝防晒衣（示例商品）', price: 79, unit: '件', status: '在售', sellingPoints: ['UPF50+全波段防晒', '凉感透气不闷汗', '支持7天无理由退换'], notes: '点击可修改为您的真实商品', createdAt: now() }
+      { id: uid(), name: '夏季冰丝防晒衣（示例商品）', price: 79, unit: '件', status: '在售', origin: 'preset', sellingPoints: ['UPF50+全波段防晒', '凉感透气不闷汗', '支持7天无理由退换'], notes: '点击可修改为您的真实商品', createdAt: now() }
     ];
     base.autoReplies = [
       { id: uid(), type: '关键词', keyword: '多少钱|价格|优惠', reply: '亲，今天直播间专属优惠价，点左下角小黄车看规格和立减券哦~', enabled: '启用', matchType: '包含', priority: 10, minIntervalSeconds: 12, createdAt: now() },
@@ -1172,12 +1211,14 @@ function blankTenantData(companyName, adminUser, brand) {
       const packScriptId = uid();
       base.scripts = [{
         id: packScriptId, scene: '普通直播', product: '私域经营打法',
+        origin: 'preset',
         industry: '私域经营打法', type: '行业模板', source: 'industry-pack',
         content: packBlocks.map((b) => '【' + b.name + '】' + b.text).join('\n\n'),
         riskLevel: 'ok', createdAt: now(),
       }];
       base.liveTasks = [{
         id: uid(), name: '示例 · 私域经营打法《不出门、不开口、可复制》', seatId: '', platform: '抖音',
+        origin: 'preset',   // 系统预置样例：不计入「我的开播任务」，可一键清理
         liveUrl: 'https://live.douyin.com/000000000', roomId: '000000000',
         scriptId: packScriptId, status: '未开播', mode: '全自动',
         liveType: '普通', industry: '私域经营打法',
@@ -2856,6 +2897,7 @@ async function handleAction(action, p, req) {
         const r = mergeRecord(base, patch, schemaOf('liveTasks'));
         task = Object.assign(base, r.record);
         if (!task.name) task.name = '未命名开播任务';
+        task.origin = 'user';        // 客户自建：计入「我的开播任务」
         DB.liveTasks.unshift(task);
       }
       let tl = eng.buildTimeline(task.stream || []);
@@ -3054,6 +3096,7 @@ async function handleAction(action, p, req) {
         status: eng.STATUS.IDLE,
       };
       const cloned = Object.assign(base, clonePatch);
+      cloned.origin = 'user';        // 一键复播出来的也是客户自己的
       hydrateTaskPools(cloned);
       DB.liveTasks.unshift(cloned);
       logTask('AI直播', '一键复播', cloned.name);
@@ -3329,7 +3372,7 @@ async function handleAction(action, p, req) {
       if (!card) throw new Error('位卡不存在');
       if (card.status === '已使用') throw new Error('该位卡已被使用');
       card.status = '已使用'; card.usedAt = now();
-      const seat = { id: uid(), name: '位卡兑换-' + card.code, phone: p.phone || '', status: '已激活', expiry: '', hours: Number(card.quota) || 100, remark: '来自' + card.source, createdAt: now() };
+      const seat = { id: uid(), name: '位卡兑换-' + card.code, phone: p.phone || '', status: '已激活', expiry: '', hours: Number(card.quota) || 100, remark: '来自' + card.source, origin: 'user', settledAt: now(), grantedHours: Number(card.quota) || 100, createdAt: now() };
       DB.liveSeats.unshift(seat);
       DB.ledgers.unshift({ id: uid(), type: '直播时长', direction: '收入', amount: seat.hours, reason: '位卡兑换 ' + card.code, bizType: '兑换', createdAt: now() });
       logTask('直播位卡', '兑换', card.code + ' → ' + seat.hours + ' 小时'); saveDB(); return { item: seat };
@@ -3337,9 +3380,31 @@ async function handleAction(action, p, req) {
     case 'activateSeat': {
       const seat = (DB.liveSeats || []).find(x => x.id === p.id);
       if (!seat) throw new Error('直播位不存在');
-      seat.status = '已激活'; seat.activatedAt = now();
-      DB.ledgers.unshift({ id: uid(), type: '直播时长', direction: '收入', amount: Number(seat.hours) || 0, reason: '直播位激活 ' + seat.name, bizType: '赠送', createdAt: now() });
-      logTask('运营台', '激活直播位', seat.name); saveDB(); return { item: seat };
+      /*
+       * 幂等保护（2026-12-06 修复）：
+       * 之前这里对同一个 id 每调用一次就 unshift 一条「直播位激活 +hours」，
+       * 重复点击 / 请求重放 / 前端状态回滚后再点，都能给账户无限加时长，
+       * 账本被污染（实测连点三次 10h → 40h）。现在：
+       *   · 已激活 → 不再入账，只返回结果（幂等）
+       *   · 是否发过用 settled 标记判断：grantedLedgerId 或 settledAt
+       */
+      const settled = !!(seat.grantedLedgerId || seat.settledAt);
+      if (seat.status === '已激活' && settled) {
+        return { item: seat, activated: false, grantedHours: 0, msg: '该直播位已激活，时长已在上次发放，本次不重复入账' };
+      }
+      const grantHours = Number(seat.hours) || 0;
+      const ledgerId = 'ledger-' + uid();
+      seat.status = '已激活';
+      seat.activatedAt = seat.activatedAt || now();
+      seat.settledAt = now();
+      seat.grantedLedgerId = ledgerId;
+      seat.grantedHours = grantHours;
+      if (grantHours > 0) {
+        DB.ledgers.unshift({ id: ledgerId, type: '直播时长', direction: '收入', amount: grantHours, reason: '直播位激活 ' + seat.name, bizType: '赠送', createdAt: now(), seatId: seat.id });
+      }
+      logTask('运营台', '激活直播位', seat.name + '（+ ' + grantHours + ' 小时，仅此一次）');
+      saveDB();
+      return { item: seat, activated: true, grantedHours: grantHours, msg: '直播位已激活，' + (grantHours > 0 ? ('发放 ' + grantHours + ' 小时（仅此一次）') : '无附加时长') };
     }
 
     /* ---- 财务 / 系统动作 ---- */
@@ -3752,6 +3817,7 @@ async function handleAction(action, p, req) {
         schedule: tpl.schedule ? JSON.parse(JSON.stringify(tpl.schedule)) : {},
         semiAutoReply: !!tpl.semiAutoReply,
         status: '待开播',
+        origin: 'user',              // 套用模板是客户主动行为
         createdAt: now(),
       };
       if (!t.stream.length && t.scriptId) {
@@ -3988,6 +4054,223 @@ function statementFor(from, to) {
   });
 }
 
+/* ------------------------------------------------------------------ */
+/* 平台数据分析（P2）：留存 / 试用转化 / 流失预警                         */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 每个租户的「活跃痕迹」：哪些天、哪些月有业务动作。
+ * 业务动作 = 开播（场次）/ 播报流水 / 账变（扣费、充值）/ 下单。
+ * 只看登录不算 —— 点开看一眼不等于在用。
+ * 为了不把每个租户几万条流水全捞进内存，这里只保留「日期集合」+ 最近 N 天计数。
+ */
+function tenantActivity(tenantId, nowMs, windowDays) {
+  const since = new Date(nowMs - (windowDays || 180) * 86400000).toISOString();
+  return withTenant(tenantId, () => {
+    const marks = new Map();     // 'YYYY-MM-DD' → 次数
+    const months = new Set();
+    let lastAt = '';
+    let liveNow = 0;
+    let users = 0;
+    const add = (at, weight) => {
+      const t = new Date(at || 0).getTime();
+      if (!Number.isFinite(t) || t <= 0) return;
+      const iso = new Date(t).toISOString();
+      if (!lastAt || iso > lastAt) lastAt = iso;
+      if (t < new Date(since).getTime() || t > nowMs) return;
+      const d = panaly.dayOf(iso);
+      marks.set(d, (marks.get(d) || 0) + (weight || 1));
+      months.add(panaly.monthOf(iso));
+    };
+    for (const x of (DB.liveSessions || [])) add(x.endedAt || x.startedAt, 3);
+    for (const x of (DB.livePlayLogs || [])) add(x.createdAt, 1);
+    for (const x of (DB.ledgers || [])) add(x.createdAt, 2);
+    for (const x of (DB.orders || [])) add(x.paidAt || x.createdAt, 3);
+    for (const x of (DB.liveTasks || [])) {
+      if (x.status === eng.STATUS.LIVE) liveNow++;
+      add(x.createdAt, 1);
+    }
+    users = (DB.users || []).filter((u) => u.status !== '停用').length;
+    return {
+      lastAt,
+      months: Array.from(months).sort(),
+      days: Array.from(marks.keys()).sort(),
+      recent14: 0,
+      prev14: 0,
+      liveNow,
+      users,
+    };
+  });
+}
+
+/** 平台分析：留存矩阵 + 试用转化 + 流失预警 + 日活 */
+function platformAnalytics(query) {
+  const q = query || {};
+  const nowMs = Date.now();
+  const months = Math.max(1, Math.min(12, Number(q.months) || 6));
+  const tenants = store.listTenants().filter((t) => t.id !== PLATFORM_TENANT);
+  const rows = [];
+  for (const t of tenants) {
+    const act = tenantActivity(t.id, nowMs, 190);
+    const paid = withTenant(t.id, () => {
+      const os = (DB.orders || []).filter((o) => o.status === 'paid');
+      const first = os.slice().sort((a, b) => String(a.paidAt || '').localeCompare(String(b.paidAt || '')))[0];
+      return {
+        paidTotal: os.reduce((s, o) => s + (Number(o.amountYuan) || 0), 0),
+        paidOrders: os.length,
+        firstPaidAt: first ? (first.paidAt || '') : '',
+      };
+    });
+    // 活跃日的 14 天强度：用于「使用量腰斩」判断
+    const dayMs = (k) => new Date(k + 'T12:00:00').getTime();
+    const recent14 = act.days.filter((k) => dayMs(k) >= nowMs - 14 * 86400000).length;
+    const prev14 = act.days.filter((k) => dayMs(k) >= nowMs - 28 * 86400000 && dayMs(k) < nowMs - 14 * 86400000).length;
+    rows.push({
+      id: t.id, name: t.name, plan: t.plan, status: t.status,
+      createdAt: t.createdAt, trialEndsAt: t.trialEndsAt || '',
+      paidTotal: paid.paidTotal, paidOrders: paid.paidOrders,
+      convertedAt: paid.firstPaidAt,      // 首次支付时间 = 转化时间
+      activeMonths: act.months,
+      activeDaysList: act.days,
+      lastAt: act.lastAt,
+      recent14, prev14,
+      activeDays: act.days.length,
+      users: act.users, liveNow: act.liveNow,
+    });
+  }
+  const ret = panaly.retention(rows.map((r) => ({
+    id: r.id, name: r.name, plan: r.plan, createdAt: r.createdAt, activeMonths: r.activeMonths,
+  })), { months, nowMs });
+  const conv = panaly.trialConversion(rows, { months, nowMs });
+  const churn = panaly.churnRisk({ rows, nowMs });
+  const dau = panaly.dailyActive(rows, { days: Math.min(90, months * 30), nowMs });
+  return {
+    generatedAt: new Date(nowMs).toISOString(),
+    months,
+    retention: ret,
+    conversion: conv,
+    churn,
+    dailyActive: dau,
+    tenants: rows.map((r) => ({
+      id: r.id, name: r.name, plan: r.plan, status: r.status, createdAt: r.createdAt,
+      activeDays: r.activeDays, lastAt: r.lastAt, liveNow: r.liveNow,
+      paidTotal: Math.round(r.paidTotal * 100) / 100, paidOrders: r.paidOrders,
+    })),
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* 平台运营聚合（P0）                                                  */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 判「付费租户」：试用与 OEM 之外都算付费（OEM 一单一议，单列）。
+ * 公告人群、大盘套餐分布、续费提醒都用这一个口径，不要各写各的。
+ */
+const isPaidPlan = (plan) => !!plan && plan !== '试用' && plan !== 'OEM';
+
+/**
+ * 租户列表附加字段：到期天数、余额、是否直播中。
+ * 租户管理页要在一行里看出「还能用几天 / 还有多少额度 / 现在有没有在播」，
+ * 不希望点开每个租户才发现。这里只做汇总，不做任何写操作。
+ */
+function tenantBadge(t) {
+  if (!t || !t.id) return {};
+  const daysLeft = insights.daysLeftOf(t.trialEndsAt, Date.now());
+  let balances = {};
+  let liveNow = 0;
+  try {
+    const s = withTenant(t.id, () => ({
+      balances: insights.balanceMap(DB.ledgers || []),
+      liveNow: (DB.liveTasks || []).filter((x) => x.status === eng.STATUS.LIVE).length,
+    }));
+    balances = s.balances;
+    liveNow = s.liveNow;
+  } catch (e) { /* 租户数据异构时不影响列表 */ }
+  return {
+    daysLeft,
+    expiringSoon: daysLeft != null && daysLeft > 0 && daysLeft <= 7,
+    expired: daysLeft != null && daysLeft <= 0,
+    balances,
+    liveNow,
+  };
+}
+
+/**
+ * 读出某租户的经营字段（用户/订单/账本/任务/场次）。
+ * 只取需要的字段，避免把一个租户几千条商品/话术全搬进内存 —— 平台大盘是
+ * 「遍历所有租户」的接口，单次请求的内存占用必须可预期。
+ */
+function tenantSnapshot(tenantId) {
+  return withTenant(tenantId, () => ({
+    users: (DB.users || []).map((u) => ({
+      id: u.id, username: u.username, role: u.role, status: u.status || '正常',
+      createdAt: u.createdAt || '', lastLoginAt: u.lastLoginAt || '',
+    })),
+    orders: (DB.orders || []).map((o) => Object.assign({}, o)),
+    ledgers: (DB.ledgers || []).map((l) => ({
+      id: l.id, type: l.type, direction: l.direction, amount: l.amount,
+      reason: l.reason, bizType: l.bizType, createdAt: l.createdAt,
+    })),
+    tasks: (DB.liveTasks || []).map((t) => ({ id: t.id, name: t.name, status: t.status, platform: t.platform })),
+    sessions: (DB.liveSessions || []).map((s) => ({
+      taskId: s.taskId, task: s.task, platform: s.platform, startedAt: s.startedAt,
+      endedAt: s.endedAt, billedMs: s.billedMs, status: s.status,
+    })),
+  }));
+}
+
+/** 全站租户摘要（带缓存：大盘 8 秒内的重复刷新直接复用，避免每次遍历全库） */
+const platformDigestCache = { at: 0, key: '', data: null };
+function platformDigests(from, to, force) {
+  const range = billing.resolveRange(from, to, Date.now());
+  const key = range.from + '|' + range.to;
+  if (!force && platformDigestCache.data && platformDigestCache.key === key
+    && Date.now() - platformDigestCache.at < 8000) {
+    return { range, list: platformDigestCache.data, cached: true };
+  }
+  const tenants = store.listTenants();
+  const list = [];
+  for (const t of tenants) {
+    const snap = tenantSnapshot(t.id);
+    list.push(insights.tenantDigest(Object.assign({ tenant: t, range }, snap)));
+  }
+  platformDigestCache.at = Date.now();
+  platformDigestCache.key = key;
+  platformDigestCache.data = list;
+  return { range, list, cached: false };
+}
+
+/** 平台大盘：营收 / 订单 / 开播中 / TTS 消耗 / 到期预警 / 待办 */
+function platformDashboard(from, to) {
+  const { range, list } = platformDigests(from, to);
+  const agg = insights.aggregate(list, { range });
+  const ps = getPlatformHostedSettings();
+  const hosted = { ttsReady: tts.configured(ps), aiReady: !!(ps.aiProvider && ps.aiProvider !== 'local' && ps.aiApiKey) };
+  // 超时未支付要跨全部租户、且不受账期限制，单独扫一遍「未支付订单」
+  const staleOrders = [];
+  for (const t of store.listTenants()) {
+    const rows = withTenant(t.id, () => (DB.orders || []).filter((o) => o.status !== 'paid').map((o) => ({
+      orderNo: o.orderNo, title: o.title, amountYuan: o.amountYuan, createdAt: o.createdAt,
+      tenantName: t.name, tenantId: t.id, status: o.status,
+    })));
+    for (const r of rows) staleOrders.push(r);
+  }
+  const alerts = insights.buildAlerts({ totals: agg.totals, expiring: agg.expiring, hosted, orders: staleOrders });
+  return Object.assign(agg, {
+    alerts,
+    hosted,
+    hub: liveHub.stats(),
+    platform: {
+      version: PRODUCT_VERSION,
+      uptimeSec: Math.round(process.uptime()),
+      db: store.stats(),
+      audit: store.listAudit({ limit: 8 }),
+    },
+    staleOrders: staleOrders.slice(0, 50),
+  });
+}
+
 // ---------- HTTP 服务 ----------
 // 默认只监听本机：对外由 HTTPS 反代（scripts/start-all.js）承接。
 // 需要局域网直连调试时用：HOST=0.0.0.0 node server.js
@@ -4097,13 +4380,13 @@ function clientMeta(req) {
   const daysLeft = t && t.trialEndsAt ? Math.ceil((new Date(t.trialEndsAt) - Date.now()) / 86400000) : null;
   const trialExpired = !!(t && t.plan === '试用' && t.trialEndsAt && new Date(t.trialEndsAt) < new Date());
   const me = (DB.users || []).find(x => x.id === ctx.userId);
-  const brand = currentBrand(req, { tenantId: ctx.dataTenant });
+  const brand = brandWithPlatformFlags(req, { tenantId: ctx.dataTenant });
   return {
     tenant: t ? {
       id: t.id, name: t.name, plan: t.plan, status: t.status,
       brandId: t.brandId || '', trialEndsAt: t.trialEndsAt, expireAt: t.expireAt || '', daysLeft, trialExpired
     } : null,
-    brand: brandLib.publicBrandView(brand),
+    brand,
     user: {
       id: ctx.userId, username: ctx.username, name: me ? me.name : ctx.username, role: ctx.role,
       impersonate: ctx.impersonate,
@@ -4127,7 +4410,16 @@ function clientMeta(req) {
     hostedTtsAvailable: tts.configured(getPlatformHostedSettings()),
     hasFfmpeg: audioFrag.hasFfmpeg(),
     voiceSlots: voiceSlotInfo(t),
-    isPlatform: ctx.tenantId === PLATFORM_TENANT
+    isPlatform: ctx.tenantId === PLATFORM_TENANT,
+    // 平台账号额外下发权限点与系统开关：前端按 perms 渲染，后端仍然逐接口校验
+    authz: ctx.tenantId === PLATFORM_TENANT ? platformAuthz(ctx) : null,
+    // 资产归属统计（预置样例 vs 客户自建），前端首页据此显示「我的」数量
+    assetCounts: {
+      liveTasks: assetOrigin.splitCount('liveTasks', DB.liveTasks || []),
+      products: assetOrigin.splitCount('products', DB.products || []),
+      scripts: assetOrigin.splitCount('scripts', DB.scripts || []),
+      liveSeats: assetOrigin.splitCount('liveSeats', DB.liveSeats || []),
+    },
   };
 }
 
@@ -4279,6 +4571,12 @@ async function doLogin(req, res, data) {
       token, user: publicUser(fresh || hit.user),
       mustChangePassword: !!(fresh && fresh.pwdMustChange),
       tenant: { id: tenant.id, name: tenant.name, plan: tenant.plan },
+      // 平台账号：登录即下发权限点（子管理员首屏就要知道哪些菜单能用）
+      authz: hit.tenantId === PLATFORM_TENANT
+        ? platformAuthz({ tenantId: hit.tenantId, userId: hit.user.id, username: hit.user.username, role: hit.user.role })
+        : null,
+      // 品牌随登录一起下发：前端不再依赖「/api/brand 是否已经回来」决定登录页长相
+      brand: brandWithPlatformFlags(req, { tenantId: hit.tenantId }),
       settings: maskSettings(store.loadData(hit.tenantId).settings)
     }
   });
@@ -4287,6 +4585,10 @@ async function doLogin(req, res, data) {
 const registerThrottle = new Map();   // ip -> { n, resetAt }
 
 async function doRegister(req, res, data) {
+  const sys = store.getMeta('system', {});
+  if (sys.maintenance) {
+    return json(res, 403, { code: 403, msg: '系统维护中：' + (sys.maintenanceNote || '暂停自助注册，请联系平台开通账号') });
+  }
   // 平台开关「允许自助注册试用」默认关（人工模式：账号由平台开通）；关时直接拒绝
   if (!selfRegisterOpen()) {
     return json(res, 403, { code: 403, msg: '平台已关闭自助注册，请联系平台开通账号' });
@@ -4334,15 +4636,124 @@ async function doRegister(req, res, data) {
       token,
       user: publicUser(admin),
       tenant: { id: tenant.id, name: tenant.name, plan: tenant.plan, brandId: tenant.brandId || '', trialEndsAt: tenant.trialEndsAt },
-      brand: brandLib.publicBrandView(brand),
+      brand: brandWithPlatformFlags(req, { code: data.brandCode || '', brandId: tenant.brandId || '' }),
       trial: brand.trial,
     }
   });
 }
 
+/**
+ * 预置样例资产汇总：告诉客户「你有几条是自己的、几条是系统给的」。
+ * 首页的「开播任务 6」就应该显示 mine；preset 单独挂个「含 N 个示例」。
+ */
+function presetAssetsSummary() {
+  const cols = {
+    liveTasks: assetOrigin.splitCount('liveTasks', DB.liveTasks || []),
+    products: assetOrigin.splitCount('products', DB.products || []),
+    scripts: assetOrigin.splitCount('scripts', DB.scripts || []),
+    liveSeats: assetOrigin.splitCount('liveSeats', DB.liveSeats || []),
+  };
+  return {
+    collections: cols,
+    presetTotal: Object.keys(cols).reduce((s, k) => s + cols[k].preset, 0),
+    hint: '预置样例只在「我的」统计之外展示，可一键清理；清理不影响余额与直播记录。',
+  };
+}
+
+/**
+ * 清理预置样例。默认只清 liveTasks / products / scripts，
+ * 直播位（liveSeats）一律不自动删：可能已被绑定或发过时长，动了会破坏对账。
+ */
+function clearPresetAssets(kinds) {
+  const allow = ['liveTasks', 'products', 'scripts'];
+  const detail = [];
+  const kept = [];
+  let removed = 0;
+  for (const k of (Array.isArray(kinds) ? kinds : [])) {
+    if (!allow.includes(k)) {
+      kept.push(k);
+      continue;
+    }
+    const before = (DB[k] || []).length;
+    const ids = new Set(assetOrigin.presetIds(k, DB[k] || []));
+    if (!ids.size) continue;
+    DB[k] = (DB[k] || []).filter((x) => !ids.has(String(x.id || '')));
+    const n = before - DB[k].length;
+    removed += n;
+    detail.push(k + ' 删除 ' + n + ' 条');
+  }
+  // 预置话术被清掉后，引用它的预置任务也要一起走（否则任务空转）
+  if (kinds.includes('scripts')) {
+    const taskIds = new Set(assetOrigin.presetIds('liveTasks', DB.liveTasks || []));
+    if (taskIds.size) {
+      DB.liveTasks = (DB.liveTasks || []).filter((t) => !(taskIds.has(String(t.id || '')) && !(t.stream || []).length));
+    }
+  }
+  saveDB();
+  return { removed, detail, kept: Array.from(new Set(kept)), ok: true };
+}
+
 function requirePlatform() {
   const ctx = store.context();
   if (!ctx || ctx.tenantId !== PLATFORM_TENANT) { const e = new Error('需要平台管理员权限'); e.status = 403; throw e; }
+}
+
+/* ------------------------------------------------------------------ */
+/* 子管理员（P1）：平台角色 × 权限点                                     */
+/* ------------------------------------------------------------------ */
+
+/** 当前平台账号的权限上下文（角色默认权限 + 该账号的自定义授权） */
+function platformActor(ctx) {
+  const c = ctx || store.context() || {};
+  let extra = [];
+  try {
+    const u = withTenant(PLATFORM_TENANT, () => (DB.users || []).find((x) => x.id === c.userId));
+    extra = u && Array.isArray(u.platformPerms) ? u.platformPerms : [];
+  } catch (e) { /* 平台库异常时按角色默认权限 */ }
+  return { role: String(c.role || ''), perms: extra, ctx: c };
+}
+
+/**
+ * 平台权限闸门。平台超管恒通过；子管理员按权限表判断，无权直接 403。
+ * 返回 true 表示放行（调用方照常继续），false 表示已写响应。
+ */
+function requirePerm(res, ctx, perm) {
+  if (ctx.tenantId !== PLATFORM_TENANT) {
+    json(res, 403, { code: 403, msg: '需要平台管理员权限' });
+    return false;
+  }
+  const actor = platformActor(ctx);
+  if (padmin.can(actor.role, perm, { grants: actor.perms })) return true;
+  json(res, 403, {
+    code: 403,
+    msg: '当前平台角色（' + (actor.role || '未知') + '）没有「' + (padmin.PERM_LABELS[perm] || perm) + '」权限，请联系平台超管开通',
+    data: { need: perm, role: actor.role },
+  });
+  return false;
+}
+
+/** 子管理员可见的权限清单（前端按它渲染按钮） */
+function platformAuthz(ctx) {
+  const actor = platformActor(ctx);
+  const perms = padmin.ALL_PERMS.filter((p) => padmin.can(actor.role, p, { grants: actor.perms }));
+  // 显式给默认值：前端拿到的开关字段永远是布尔/字符串，不会出现 undefined
+  const rawSys = store.getMeta('system', {}) || {};
+  const system = {
+    maintenance: rawSys.maintenance === true,
+    maintenanceNote: String(rawSys.maintenanceNote || ''),
+    notice: String(rawSys.notice || ''),
+  };
+  return {
+    role: actor.role,
+    isOwner: actor.role === padmin.ROLE_OWNER,
+    perms,
+    system,
+    subRoles: Object.keys(padmin.SUB_ROLES).map((k) => ({
+      role: k, label: padmin.SUB_ROLES[k].label, desc: padmin.SUB_ROLES[k].desc,
+      perms: padmin.SUB_ROLES[k].perms,
+    })),
+    permLabels: padmin.PERM_LABELS,
+  };
 }
 
 /** 平台侧建租户：一次事务写完租户行 + 初始数据 + 管理员（支持指定天数与绑定 OEM 品牌） */
@@ -4506,9 +4917,10 @@ const server = http.createServer(async (req, res) => {
 
     // 公开白标品牌 & 客户端下载包（登录页/落地页/打包脚本直接拉取，不含敏感密钥）
     if (p === '/api/brand' && req.method === 'GET' && !req.headers.authorization) {
-      const br = currentBrand(req, { code: u.searchParams.get('brand') || '' });
-      // 登录页据此决定是否展示「免费开通」入口（平台开关默认关时隐藏）
-      return json(res, 200, { code: 200, data: Object.assign(brandLib.publicBrandView(br), { allowSelfRegister: selfRegisterOpen() }) });
+      // 登录页据此决定是否展示「免费开通」入口（平台开关关 或 维护中 都隐藏）
+      const data = brandWithPlatformFlags(req, { code: u.searchParams.get('brand') || '' });
+      data.allowSelfRegister = data.allowSelfRegister && !data.maintenance;
+      return json(res, 200, { code: 200, data });
     }
     if (p === '/api/client/downloads' && req.method === 'GET') {
       const br = currentBrand(req, { code: u.searchParams.get('brand') || '' });
@@ -4708,8 +5120,8 @@ const server = http.createServer(async (req, res) => {
         if (p === '/api/logout' && req.method === 'POST') { store.deleteSession(token); return json(res, 200, { code: 200, msg: '已退出' }); }
         if (p === '/api/me') return json(res, 200, { code: 200, data: clientMeta(req) });
         if (p === '/api/brand' && req.method === 'GET') {
-          const br = currentBrand(req, { tenantId: ctx.dataTenant, code: u.searchParams.get('brand') || '' });
-          return json(res, 200, { code: 200, data: brandLib.publicBrandView(br) });
+          // 与未登录分支同一口径：登录态刷新页面时也要拿到 allowSelfRegister
+          return json(res, 200, { code: 200, data: brandWithPlatformFlags(req, { tenantId: ctx.dataTenant, code: u.searchParams.get('brand') || '' }) });
         }
 
         /* -------- 改密（强制改密时唯一放行的写接口） -------- */
@@ -4730,6 +5142,52 @@ const server = http.createServer(async (req, res) => {
             sessionMaxDays: Math.round(pol.POLICY.sessionMaxMs / 86400000),
             mustChangePassword: !!(me && me.pwdMustChange)
           } });
+        }
+
+        /* -------- 余额明细（对账下钻）--------
+         * 首页「可用直播时长余额 205.1 小时」必须能点开看构成，否则客户无法自证。
+         * type 不传 = 返回全部 5 类余额摘要；传了 = 该类型的分页明细。
+         */
+        if (p === '/api/ledgers' && req.method === 'GET') {
+          const type = String(u.searchParams.get('type') || '').trim();
+          const ledgers = DB.ledgers || [];
+          const range = {
+            from: String(u.searchParams.get('from') || ''),
+            to: String(u.searchParams.get('to') || ''),
+          };
+          if (!type) {
+            const all = balDetail.balanceDetailAll(ledgers, { from: range.from, to: range.to, recent: 3 });
+            return json(res, 200, { code: 200, data: {
+              balances: insights.balanceMap(ledgers),
+              types: balDetail.TYPES.map((t) => Object.assign({ type: t }, all[t])),
+              range,
+            } });
+          }
+          if (!balDetail.TYPES.includes(type)) {
+            return json(res, 400, { code: 400, msg: '不支持的余额类型：' + type + '（可选：' + balDetail.TYPES.join(' / ') + '）' });
+          }
+          const d = balDetail.balanceDetail(ledgers, type, {
+            from: range.from, to: range.to,
+            limit: u.searchParams.get('limit') || 50,
+            offset: u.searchParams.get('offset') || 0,
+          });
+          return json(res, 200, { code: 200, data: d });
+        }
+
+        /* -------- 预置样例资产：统计 / 一键清理 -------- */
+        if (p === '/api/presets' && req.method === 'GET') {
+          return json(res, 200, { code: 200, data: presetAssetsSummary() });
+        }
+        if (p === '/api/presets/clear' && req.method === 'POST') {
+          if (!isAdmin(ctx.role)) return json(res, 403, { code: 403, msg: '仅管理员可清理预置样例' });
+          const kinds = Array.isArray(data.kinds) && data.kinds.length ? data.kinds : ['liveTasks', 'products', 'scripts'];
+          const out = clearPresetAssets(kinds);
+          store.audit(ctx, '系统', '清理预置样例资产', out.removed + ' 条', out.detail.join('；'), ctx.ip);
+          return json(res, 200, {
+            code: 200,
+            msg: '已清理 ' + out.removed + ' 条预置样例' + (out.kept.length ? ('（保留 ' + out.kept.join('、') + '）') : ''),
+            data: out,
+          });
         }
 
         /* -------- 对账报表 -------- */
@@ -4773,6 +5231,21 @@ const server = http.createServer(async (req, res) => {
           (safe.socialAccounts || []).forEach(a => { if (a.accessToken) a.accessToken = '******'; if (a.refreshToken) a.refreshToken = '******'; });
           (safe.users || []).forEach(x => { delete x.password; });
           safe.__ctx = clientMeta(req);
+          // 归属统计：前端首页「开播任务」只算自建，预置样例单独标注（口径见 lib/asset-origin.js）
+          safe.__ctx.assetCounts = {
+            liveTasks: assetOrigin.splitCount('liveTasks', safe.liveTasks || []),
+            products: assetOrigin.splitCount('products', safe.products || []),
+            scripts: assetOrigin.splitCount('scripts', safe.scripts || []),
+            liveSeats: assetOrigin.splitCount('liveSeats', safe.liveSeats || []),
+          };
+          // 每条记录带上 origin，前端直接按字段渲染「示例」徽章，不再自己猜名字
+          safe.liveTasks = assetOrigin.tagCollection('liveTasks', safe.liveTasks || []);
+          safe.liveSeats = assetOrigin.tagCollection('liveSeats', safe.liveSeats || []);
+          safe.products = assetOrigin.tagCollection('products', safe.products || []);
+          safe.scripts = assetOrigin.tagCollection('scripts', safe.scripts || []);
+          // 平台公告：全局表按人群过滤，不占租户 notices（租户自己的通知仍走 notices）
+          try { safe.announcements = store.announcementsFor(store.getTenant(ctx.dataTenant) || {}); }
+          catch (e) { safe.announcements = []; }
           return json(res, 200, { code: 200, data: safe });
         }
 
@@ -4846,7 +5319,7 @@ const server = http.createServer(async (req, res) => {
           return json(res, 200, { code: 200, msg: settled.alreadyPaid ? '订单已核销' : '演示支付成功，已实时入账', data: settled });
         }
         if (p === '/api/pay/config' && req.method === 'GET') {
-          requirePlatform();
+          if (!requirePerm(res, ctx, 'settings.pay')) return;
           // 平台支付配置同 hosted-keys：强制平台上下文，避免 impersonate 时读错租户
           const s = withTenant(PLATFORM_TENANT, () => JSON.parse(JSON.stringify(DB.settings || {})));
           return json(res, 200, { code: 200, data: Object.assign(payLib.describePay(s), {
@@ -4860,7 +5333,7 @@ const server = http.createServer(async (req, res) => {
           }) });
         }
         if (p === '/api/pay/config' && req.method === 'POST') {
-          requirePlatform();
+          if (!requirePerm(res, ctx, 'settings.pay')) return;
           const patch = {};
           ['payProvider', 'payAppId', 'payPublicKey', 'payPrivateKey', 'payWebhookSecret', 'payNotifyUrl', 'payMockEnabled']
             .forEach((k) => { if (k in data) patch[k] = data[k]; });
@@ -5322,22 +5795,492 @@ const server = http.createServer(async (req, res) => {
 
         /* -------- 平台控制台 -------- */
         if (p === '/api/platform/overview' && req.method === 'GET') {
-          requirePlatform();
+          if (!requirePerm(res, ctx, 'tenant.read')) return;
           const plat = withTenant(PLATFORM_TENANT, () => ({
             brands: Array.isArray(DB.brands) && DB.brands.length ? JSON.parse(JSON.stringify(DB.brands)) : [brandLib.defaultBrand()],
             pay: payLib.describePay(DB.settings || {}),
           }));
           return json(res, 200, { code: 200, data: {
-            stats: store.stats(), tenants: store.listTenants(), audit: store.listAudit({ limit: 50 }),
+            stats: store.stats(),
+            // 租户列表附带「到期天 / 余额 / 是否直播中」，供租户管理页直接展示与筛选
+            tenants: store.listTenants().map((t) => Object.assign({}, t, tenantBadge(t))),
+            audit: store.listAudit({ limit: 50 }),
             brands: plat.brands, pay: plat.pay,
             hosted: (() => { const ps = getPlatformHostedSettings(); return { ttsReady: tts.configured(ps), aiReady: !!(ps.aiProvider && ps.aiProvider !== 'local' && ps.aiApiKey) }; })(),
           } });
+        }
+
+        /* -------- 平台数据分析（P2）：留存 / 试用转化 / 流失预警 -------- */
+        if (p === '/api/platform/analytics' && req.method === 'GET') {
+          if (!requirePerm(res, ctx, 'overview.view')) return;
+          const d = platformAnalytics({ months: u.searchParams.get('months') });
+          return json(res, 200, { code: 200, data: d });
+        }
+        if (p === '/api/platform/analytics/export.csv' && req.method === 'GET') {
+          if (!requirePerm(res, ctx, 'overview.view')) return;
+          const d = platformAnalytics({ months: u.searchParams.get('months') });
+          const rows = [];
+          const row = (arr) => rows.push(arr.map(billing.csvCell).join(','));
+          row(['平台数据分析', '生成时间', d.generatedAt]);
+          rows.push('');
+          row(['【按开通月留存】']);
+          row(['开通月份', '租户数'].concat(d.retention.overall.cells.map((c, i) => (i === 0 ? '开通当月' : ('第 ' + i + ' 月')))));
+          for (const c of d.retention.cohorts) {
+            row([c.cohort, c.size].concat(c.cells.map((x) => (x.rate == null ? '' : x.rate + '%'))));
+          }
+          rows.push('');
+          row(['【试用转化】']);
+          row(['试用租户', '已转化', '转化率', '平均转化天数', '仍在试用', '2 天内到期未转化']);
+          row([d.conversion.totals.trials, d.conversion.totals.converted, d.conversion.totals.rate + '%',
+            d.conversion.totals.avgDaysToConvert == null ? '' : d.conversion.totals.avgDaysToConvert,
+            d.conversion.totals.stillTrial, d.conversion.totals.expiringSoon]);
+          rows.push('');
+          row(['【按开通月转化率】']);
+          row(['月份', '试用数', '转化数', '转化率']);
+          for (const c of d.conversion.cohorts) row([c.cohort, c.total, c.converted, c.rate + '%']);
+          rows.push('');
+          row(['【流失预警】']);
+          row(['租户', '风险分', '等级', '原因', '距上次动作(天)', '剩余天数', '累计付费', '建议动作']);
+          for (const x of d.churn.items) {
+            row([x.name, x.score, x.level, x.reasons.join('；'), x.daysSinceLast == null ? '' : x.daysSinceLast,
+              x.daysLeft == null ? '' : x.daysLeft, x.paidTotal, x.suggestion]);
+          }
+          store.audit(ctx, '平台', '导出数据分析', d.generatedAt.slice(0, 10), '留存/转化/流失', ctx.ip);
+          res.writeHead(200, {
+            'Content-Type': 'text/csv; charset=utf-8',
+            'Content-Disposition': 'attachment; filename="' + encodeURIComponent('平台数据分析_' + d.generatedAt.slice(0, 10) + '.csv') + '"',
+            'Cache-Control': 'no-store'
+          });
+          // 用 Buffer 显式拼 BOM：res.end 对字符串会走 utf8 编码，但中间若有转换
+          // 可能丢失 BOM；显式字节最稳，Excel 打开才不会乱码。
+          return res.end(Buffer.concat([Buffer.from([0xEF, 0xBB, 0xBF]), Buffer.from(rows.join('\r\n') + '\r\n', 'utf8')]));
+        }
+
+        /* -------- 平台权限上下文（P1）：前端据此渲染按钮，不做前端假鉴权 -------- */
+        if (p === '/api/platform/authz' && req.method === 'GET') {
+          requirePlatform();
+          return json(res, 200, { code: 200, data: platformAuthz(ctx) });
+        }
+
+        /* -------- 子管理员（P1）：平台运营 / 客服 / 运维，按权限点分权 -------- */
+        if (p === '/api/platform/admins' && req.method === 'GET') {
+          if (!requirePerm(res, ctx, 'admin.manage')) return;
+          const users = withTenant(PLATFORM_TENANT, () => (DB.users || []).map((u) => ({
+            id: u.id, username: u.username, name: u.name, role: u.role,
+            status: u.status || '启用', platformPerms: u.platformPerms || [],
+            lastLoginAt: u.lastLoginAt || '', createdAt: u.createdAt || '',
+          })));
+          return json(res, 200, { code: 200, data: {
+            items: users,
+            roles: Object.keys(padmin.SUB_ROLES).map((k) => ({
+              role: k, label: padmin.SUB_ROLES[k].label, desc: padmin.SUB_ROLES[k].desc,
+            })),
+            allPerms: padmin.ALL_PERMS, permLabels: padmin.PERM_LABELS,
+          } });
+        }
+        if (p === '/api/platform/admins' && req.method === 'POST') {
+          if (!requirePerm(res, ctx, 'admin.manage')) return;
+          const username = String(data.username || '').trim();
+          const password = String(data.password || '');
+          const role = String(data.role || '');
+          if (!/^[a-zA-Z0-9_]{4,20}$/.test(username)) return json(res, 400, { code: 400, msg: '账号需为 4-20 位字母、数字或下划线' });
+          if (!padmin.isSubRole(role)) return json(res, 400, { code: 400, msg: '只能创建「平台运营 / 平台客服 / 平台运维」子管理员' });
+          if (store.usernameTaken(username)) return json(res, 400, { code: 400, msg: '该账号已被占用' });
+          // 平台账号口令按最严策略（12 位 + 三类字符），与平台超管同一档
+          const chk = pol.analyzePassword(password, { username, role: '超级管理员' });
+          if (!chk.ok) return json(res, 400, { code: 400, msg: '密码不符合要求：' + pol.explain(chk) });
+          const extra = padmin.normalizeGrants(data.grants);
+          const created = withTenant(PLATFORM_TENANT, () => {
+            if (!Array.isArray(DB.users)) DB.users = [];
+            const u = makeAdmin(username, password, String(data.name || username).slice(0, 40), role);
+            u.platformPerms = extra;
+            u.pwdMustChange = true;       // 平台账号一律首登改密
+            u.createdBy = ctx.username;
+            DB.users.unshift(u);
+            saveDB();
+            return JSON.parse(JSON.stringify(u));
+          });
+          store.audit(ctx, '平台', '新增子管理员', created.username, role + (extra.length ? ' + ' + extra.join(',') : ''), ctx.ip);
+          return json(res, 200, {
+            code: 200,
+            msg: '子管理员已创建（' + role + '），该账号首次登录需设置新密码',
+            data: { id: created.id, username: created.username, role: created.role, platformPerms: created.platformPerms },
+          });
+        }
+        if (p === '/api/platform/admins/reset-password' && req.method === 'POST') {
+          if (!requirePerm(res, ctx, 'admin.manage')) return;
+          const targetId = String(data.id || '');
+          const pwd = String(data.password || '');
+          const done = withTenant(PLATFORM_TENANT, () => {
+            const u = (DB.users || []).find((x) => x.id === targetId);
+            if (!u) return { notFound: true };
+            if (u.role === padmin.ROLE_OWNER) return { isOwner: true };
+            return { username: u.username };
+          });
+          if (done.notFound) return json(res, 404, { code: 404, msg: '账号不存在' });
+          if (done.isOwner) return json(res, 400, { code: 400, msg: '平台超管请用「修改我的密码」' });
+          const chk = pol.analyzePassword(pwd, { username: done.username, role: '超级管理员' });
+          if (!chk.ok) return json(res, 400, { code: 400, msg: '密码不符合要求：' + pol.explain(chk) });
+          withTenant(PLATFORM_TENANT, () => {
+            const u = (DB.users || []).find((x) => x.id === targetId);
+            u.password = hashPwd(pwd);
+            u.pwdMustChange = true;
+            u.pwdChangedAt = '';
+            saveDB();
+            store.deleteUserSessions(u.id);
+          });
+          store.audit(ctx, '平台', '重置子管理员密码', done.username, '', ctx.ip);
+          return json(res, 200, { code: 200, msg: '已重置，该账号下次登录需重新设置密码' });
+        }
+
+        // 注意顺序：具体路径必须写在 /admins/:id 之前，否则 reset-password 会被当成 id
+        const adminMatch = p.match(/^\/api\/platform\/admins\/([^/]+)$/);
+        if (adminMatch) {
+          if (!requirePerm(res, ctx, 'admin.manage')) return;
+          const targetId = decodeURIComponent(adminMatch[1]);
+          if (targetId === ctx.userId && req.method === 'DELETE') return json(res, 400, { code: 400, msg: '不能删除自己' });
+          const out = withTenant(PLATFORM_TENANT, () => {
+            const u = (DB.users || []).find((x) => x.id === targetId);
+            if (!u) return { notFound: true };
+            if (u.username === 'admin' && u.role === padmin.ROLE_OWNER) return { protected: true };
+            if (req.method === 'PATCH') {
+              if (u.role === padmin.ROLE_OWNER) return { protected: true };
+              if (data.role !== undefined) {
+                if (!padmin.isSubRole(data.role)) return { badRole: true };
+                u.role = String(data.role);
+              }
+              if (data.status !== undefined) u.status = data.status === '停用' ? '停用' : '启用';
+              if (data.grants !== undefined) u.platformPerms = padmin.normalizeGrants(data.grants);
+              if (data.name !== undefined) u.name = String(data.name || u.username).slice(0, 40);
+              saveDB();
+              if (u.status === '停用') store.deleteUserSessions(u.id);
+              return { updated: { id: u.id, username: u.username, role: u.role, status: u.status, platformPerms: u.platformPerms || [] } };
+            }
+            if (req.method === 'DELETE') {
+              if (u.role === padmin.ROLE_OWNER) return { protected: true };
+              const removed = DB.users.splice(DB.users.indexOf(u), 1)[0];
+              saveDB();
+              store.deleteUserSessions(removed.id);
+              return { removed: { username: removed.username, role: removed.role } };
+            }
+            return { methodNotAllowed: true };
+          });
+          if (out.notFound) return json(res, 404, { code: 404, msg: '账号不存在' });
+          if (out.protected) return json(res, 400, { code: 400, msg: '平台超管账号不可被修改或删除' });
+          if (out.badRole) return json(res, 400, { code: 400, msg: '角色只能是平台运营 / 平台客服 / 平台运维' });
+          if (out.updated) {
+            store.audit(ctx, '平台', '修改子管理员', out.updated.username, out.updated.role + ' / ' + out.updated.status, ctx.ip);
+            return json(res, 200, { code: 200, msg: '已更新', data: out.updated });
+          }
+          if (out.removed) {
+            store.audit(ctx, '平台', '删除子管理员', out.removed.username, out.removed.role, ctx.ip);
+            return json(res, 200, { code: 200, msg: '已删除' });
+          }
+          return json(res, 405, { code: 405, msg: '方法不支持' });
+        }
+
+        /* -------- 在线会话管理（P1）：跨租户看谁在线，可踢下线 -------- */
+        if (p === '/api/platform/sessions' && req.method === 'GET') {
+          if (!requirePerm(res, ctx, 'ops.health.view')) return;
+          const rows = store.listAllSessions({ limit: u.searchParams.get('limit') || 500 });
+          const names = {};
+          for (const t of store.listTenants()) names[t.id] = t.name;
+          const items = rows.map((r) => Object.assign({}, r, {
+            tenantName: names[r.tenantId] || r.tenantId,
+            dataTenantName: r.impersonate ? (names[r.impersonate] || r.impersonate) : '',
+          }));
+          const byTenant = new Map();
+          for (const r of items) {
+            const k = r.tenantId;
+            const o = byTenant.get(k) || { tenantId: k, tenantName: r.tenantName, sessions: 0, users: new Set() };
+            o.sessions++;
+            o.users.add(r.username || r.userId);
+            byTenant.set(k, o);
+          }
+          return json(res, 200, { code: 200, data: {
+            items,
+            total: items.length,
+            byTenant: Array.from(byTenant.values()).map((x) => ({
+              tenantId: x.tenantId, tenantName: x.tenantName, sessions: x.sessions, users: x.users.size,
+            })).sort((a, b) => b.sessions - a.sessions),
+            canManage: padmin.can(platformActor(ctx).role, 'ops.session.manage', { grants: platformActor(ctx).perms }),
+          } });
+        }
+        if (p === '/api/platform/sessions/revoke' && req.method === 'POST') {
+          if (!requirePerm(res, ctx, 'ops.session.manage')) return;
+          const target = String(data.token || '');
+          const uid1 = String(data.userId || '');
+          if (target) {
+            if (target === ctx.token) return json(res, 400, { code: 400, msg: '不能踢掉当前登录的自己' });
+            store.deleteSession(target);
+            store.audit(ctx, '平台', '强制下线（单会话）', target.slice(0, 12) + '…', String(data.note || ''), ctx.ip);
+            return json(res, 200, { code: 200, msg: '该会话已下线' });
+          }
+          if (uid1) {
+            const n = store.deleteUserSessions(uid1);
+            store.audit(ctx, '平台', '强制下线（该账号全部会话）', uid1, n + ' 个会话', ctx.ip);
+            return json(res, 200, { code: 200, msg: '已踢下线 ' + n + ' 个会话' });
+          }
+          return json(res, 400, { code: 400, msg: '缺少 token 或 userId' });
+        }
+
+        /* -------- 系统运维（P1）：备份 / 证书 / 健康 / 存储 -------- */
+        if (p === '/api/platform/ops' && req.method === 'GET') {
+          if (!requirePerm(res, ctx, 'ops.ops.view')) return;
+          const base = opsStatus();
+          const backupDir = process.env.BACKUP_DIR || path.join(ROOT, 'backups');
+          let backups = [];
+          try { backups = backupLib.listBackups({ dir: backupDir }).slice(0, 30); } catch (e) { backups = []; }
+          const backupsAll = (() => { try { return backupLib.listBackups({ dir: backupDir }); } catch (e) { return []; } })();
+          const totalBytes = backupsAll.reduce((s, b) => s + Number(b.size || b.bytes || 0), 0);
+          let storage = { dataDir: DATA_DIR, dbSize: 0, ttsCacheBytes: 0, ttsCacheFiles: 0, backupDir, backupBytes: totalBytes, backupCount: backupsAll.length, logsBytes: 0 };
+          try {
+            storage.dbSize = fs.statSync(DB_FILE).size;
+            if (fs.existsSync(TTS_CACHE_DIR)) {
+              for (const f of fs.readdirSync(TTS_CACHE_DIR)) {
+                try { const st = fs.statSync(path.join(TTS_CACHE_DIR, f)); if (st.isFile()) { storage.ttsCacheBytes += st.size; storage.ttsCacheFiles++; } } catch (e) { /* ignore */ }
+              }
+            }
+            const logDir = process.env.LOG_DIR || path.join(ROOT, 'logs');
+            if (fs.existsSync(logDir)) {
+              for (const f of fs.readdirSync(logDir)) {
+                try { const st = fs.statSync(path.join(logDir, f)); if (st.isFile()) storage.logsBytes += st.size; } catch (e) { /* ignore */ }
+              }
+            }
+          } catch (e) { /* 存储统计失败不影响状态页 */ }
+          return json(res, 200, { code: 200, data: Object.assign(base, {
+            scheduler: backupJob && backupJob.info ? backupJob.info : { enabled: false },
+            backups: backups.map((b) => ({
+              file: b.file, bytes: b.size || b.bytes || 0, createdAt: b.createdAt,
+              createdAtLocal: b.createdAtLocal, ok: b.ok !== false, counts: b.counts || null,
+              humanSize: backupLib.humanSize(b.size || b.bytes || 0),
+            })),
+            storage,
+            live: { hub: liveHub.stats(), sessions: liveHub.describe().slice(0, 50) },
+            system: store.getMeta('system', {}),
+          }) });
+        }
+        if (p === '/api/platform/ops/backup' && req.method === 'POST') {
+          if (!requirePerm(res, ctx, 'ops.ops.view')) return;
+          const dir = process.env.BACKUP_DIR || path.join(ROOT, 'backups');
+          let result;
+          try {
+            result = await backupLib.createBackup({ dbFile: DB_FILE, dir, encrypt: process.env.BACKUP_ENCRYPT === '1' });
+          } catch (e) {
+            return json(res, 500, { code: 500, msg: '备份失败：' + e.message });
+          }
+          store.audit(ctx, '平台', '手动备份', path.basename(result.file || ''), backupLib.humanSize(result.bytes || 0) + ' / ' + (result.durationMs || 0) + 'ms', ctx.ip);
+          platformDigestCache.at = 0;
+          return json(res, 200, {
+            code: 200,
+            msg: '备份完成：' + path.basename(result.file || '') + '（' + backupLib.humanSize(result.bytes || 0) + '）',
+            data: { file: result.file, bytes: result.bytes, sha256: result.sha256, counts: result.counts, mode: result.mode, durationMs: result.durationMs },
+          });
+        }
+        if (p === '/api/platform/ops/backup/verify' && req.method === 'POST') {
+          if (!requirePerm(res, ctx, 'ops.ops.view')) return;
+          const file = path.basename(String(data.file || ''));
+          const dir = process.env.BACKUP_DIR || path.join(ROOT, 'backups');
+          if (!file) return json(res, 400, { code: 400, msg: '缺少备份文件名' });
+          const full = path.join(dir, file);
+          if (!full.startsWith(dir) || !fs.existsSync(full)) return json(res, 404, { code: 404, msg: '备份文件不存在' });
+          const v = backupLib.verifyBackup(full, { passphrase: process.env.BACKUP_PASSPHRASE || '' });
+          store.audit(ctx, '平台', '校验备份', file, v.ok ? '通过' : ('失败：' + v.error), ctx.ip);
+          return json(res, 200, { code: v.ok ? 200 : 400, msg: v.ok ? '备份校验通过' : ('备份校验失败：' + v.error), data: v });
+        }
+        if (p === '/api/platform/ops/meta' && req.method === 'POST') {
+          if (!requirePerm(res, ctx, 'ops.ops.view')) return;
+          const patch = {};
+          if ('maintenance' in data) patch.maintenance = data.maintenance === true;
+          if ('maintenanceNote' in data) patch.maintenanceNote = String(data.maintenanceNote || '').slice(0, 300);
+          if ('notice' in data) patch.notice = String(data.notice || '').slice(0, 300);
+          const prev = store.getMeta('system', {});
+          const next = Object.assign({}, prev, patch);
+          store.setMeta('system', next);
+          store.audit(ctx, '平台', '系统开关', '维护模式', (next.maintenance ? '开' : '关') + ' / ' + (next.notice || ''), ctx.ip);
+          return json(res, 200, { code: 200, msg: '已保存', data: next });
+        }
+
+        /* -------- 平台运营大盘（P0）：营收 / 订单 / 开播中 / TTS 消耗 / 到期预警 -------- */
+        if (p === '/api/platform/dashboard' && req.method === 'GET') {
+          if (!requirePerm(res, ctx, 'overview.view')) return;
+          const d = platformDashboard(u.searchParams.get('from'), u.searchParams.get('to'));
+          return json(res, 200, { code: 200, data: d });
+        }
+
+        /* -------- 全站订单（跨租户，支持状态/关键字/账期筛选与 CSV 导出） -------- */
+        if (p === '/api/platform/orders' && req.method === 'GET') {
+          if (!requirePerm(res, ctx, 'money.order.read')) return;
+          const range = billing.resolveRange(u.searchParams.get('from'), u.searchParams.get('to'), Date.now());
+          const entries = store.listTenants().map((t) => ({
+            tenant: t,
+            orders: withTenant(t.id, () => (DB.orders || []).map((o) => Object.assign({}, o))),
+          }));
+          const out = insights.collectOrders(entries, {
+            status: u.searchParams.get('status') || 'all',
+            q: u.searchParams.get('q') || '',
+            tenantId: u.searchParams.get('tenantId') || '',
+            // 订单页默认看最近 90 天，避免把全部历史一次性吐给前端
+            range: u.searchParams.get('all') === '1' ? null : (u.searchParams.get('from') || u.searchParams.get('to') ? range : { startMs: Date.now() - 90 * 86400000, endMs: Date.now() }),
+            limit: u.searchParams.get('limit') || 300,
+          });
+          return json(res, 200, { code: 200, data: Object.assign(out, { range: { from: range.from, to: range.to } }) });
+        }
+        if (p === '/api/platform/orders/export.csv' && req.method === 'GET') {
+          if (!requirePerm(res, ctx, 'money.order.read')) return;
+          const range = billing.resolveRange(u.searchParams.get('from'), u.searchParams.get('to'), Date.now());
+          const entries = store.listTenants().map((t) => ({
+            tenant: t,
+            orders: withTenant(t.id, () => (DB.orders || []).map((o) => Object.assign({}, o))),
+          }));
+          const out = insights.collectOrders(entries, {
+            status: u.searchParams.get('status') || 'all',
+            q: u.searchParams.get('q') || '',
+            tenantId: u.searchParams.get('tenantId') || '',
+            range: u.searchParams.get('all') === '1' ? null : range,
+            limit: 5000,
+          });
+          store.audit(ctx, '平台', '导出全站订单', range.from + '~' + range.to, out.total + ' 笔', ctx.ip);
+          res.writeHead(200, {
+            'Content-Type': 'text/csv; charset=utf-8',
+            'Content-Disposition': 'attachment; filename="' + encodeURIComponent('全站订单_' + range.from + '_' + range.to + '.csv') + '"',
+            'Cache-Control': 'no-store'
+          });
+          return res.end(insights.ordersCSV(out.items));
+        }
+
+        /* -------- 全站账单（按租户聚合，口径同 lib/billing） -------- */
+        if (p === '/api/platform/billing' && req.method === 'GET') {
+          if (!requirePerm(res, ctx, 'money.bill.read')) return;
+          const range = billing.resolveRange(u.searchParams.get('from'), u.searchParams.get('to'), Date.now());
+          const fid = String(u.searchParams.get('tenantId') || '');
+          const list = store.listTenants().filter((t) => !fid || t.id === fid);
+          const entries = list.map((t) => ({
+            tenant: t,
+            statement: withTenant(t.id, () => billing.buildStatement({
+              sessions: DB.liveSessions || [], ledgers: DB.ledgers || [], cards: DB.cardKeys || [],
+              tasks: DB.liveTasks || [], from: range.from, to: range.to, now: Date.now(),
+            })),
+          }));
+          return json(res, 200, { code: 200, data: insights.mergeStatements(entries) });
+        }
+        if (p === '/api/platform/billing/export.csv' && req.method === 'GET') {
+          if (!requirePerm(res, ctx, 'money.bill.export')) return;
+          const range = billing.resolveRange(u.searchParams.get('from'), u.searchParams.get('to'), Date.now());
+          const fid = String(u.searchParams.get('tenantId') || '');
+          const list = store.listTenants().filter((t) => !fid || t.id === fid);
+          const entries = list.map((t) => ({
+            tenant: t,
+            statement: withTenant(t.id, () => billing.buildStatement({
+              sessions: DB.liveSessions || [], ledgers: DB.ledgers || [], cards: DB.cardKeys || [],
+              tasks: DB.liveTasks || [], from: range.from, to: range.to, now: Date.now(),
+            })),
+          }));
+          const merged = insights.mergeStatements(entries);
+          store.audit(ctx, '平台', '导出全站账单', range.from + '~' + range.to, list.length + ' 个租户', ctx.ip);
+          res.writeHead(200, {
+            'Content-Type': 'text/csv; charset=utf-8',
+            'Content-Disposition': 'attachment; filename="' + encodeURIComponent('全站账单_' + range.from + '_' + range.to + '.csv') + '"',
+            'Cache-Control': 'no-store'
+          });
+          return res.end(insights.statementCSV(merged));
+        }
+
+        /* -------- 一键调额度 / 加时长 / 调套餐（平台代操作，全部可审计） -------- */
+        if (p === '/api/platform/grant' && req.method === 'POST') {
+          if (!requirePerm(res, ctx, 'money.grant')) return;
+          const tid = String(data.tenantId || '');
+          const t = store.getTenant(tid);
+          if (!t) return json(res, 404, { code: 404, msg: '租户不存在' });
+          if (tid === PLATFORM_TENANT) return json(res, 400, { code: 400, msg: '平台租户不参与额度调整' });
+          const reason = String(data.reason || '').trim().slice(0, 120);
+          if (!reason) return json(res, 400, { code: 400, msg: '请填写调整原因（会写进客户账本与审计）' });
+
+          // 1) 额度：正数 = 补贴发放，负数 = 扣减（扣减不允许把余额扣成负数）
+          const grants = data.grants && typeof data.grants === 'object' ? data.grants : {};
+          const wanted = [];
+          for (const [field, ledgerType] of Object.entries(insights.GRANT_FIELDS)) {
+            const amount = Number(grants[field] || 0);
+            if (!Number.isFinite(amount) || amount === 0) continue;
+            if (Math.abs(amount) > 1e9) return json(res, 400, { code: 400, msg: '调整数量超出允许范围' });
+            wanted.push({ field, ledgerType, amount });
+          }
+          // 2) 套餐：改 plan；加天数：把到期时间往后推（过期从今天算，未过期从原到期日算）
+          const planPatch = {};
+          if (data.plan) {
+            if (!insights.PLAN_CHOICES.includes(String(data.plan))) return json(res, 400, { code: 400, msg: '未知套餐：' + data.plan });
+            planPatch.plan = String(data.plan);
+          }
+          const addDays = Number(data.addDays || 0);
+          if (Number.isFinite(addDays) && addDays !== 0) {
+            if (Math.abs(addDays) > 3650) return json(res, 400, { code: 400, msg: '天数超出允许范围' });
+            const baseMs = t.trialEndsAt ? Math.max(Date.now(), new Date(t.trialEndsAt).getTime()) : Date.now();
+            const end = new Date(baseMs + addDays * 86400000);
+            planPatch.trialEndsAt = end.toISOString();
+            planPatch.expireAt = end.toISOString().slice(0, 10);
+          }
+          if (planPatch.plan || planPatch.trialEndsAt) {
+            planPatch.status = '正常';   // 调额度/加时长视为重新履约，顺手把停用改回正常
+            store.updateTenant(tid, planPatch);
+          }
+
+          const applied = withTenant(tid, () => {
+            if (!Array.isArray(DB.ledgers)) DB.ledgers = [];
+            const entries = [];
+            for (const w of wanted) {
+              const bal = balanceOf(w.ledgerType);
+              if (w.amount < 0 && bal + w.amount < 0) {
+                throw new Error(w.ledgerType + '余额不足：当前 ' + bal + '，本次要扣 ' + Math.abs(w.amount));
+              }
+              const entry = {
+                id: uid(), type: w.ledgerType,
+                direction: w.amount > 0 ? '收入' : '支出',
+                amount: Math.abs(w.amount),
+                reason: '平台调整：' + reason,
+                bizType: '管理员调整',
+                createdAt: now(),
+              };
+              DB.ledgers.unshift(entry);
+              entries.push(entry);
+            }
+            if (entries.length) saveDB();
+            return entries;
+          });
+          const detail = []
+            .concat(applied.map((e) => e.type + (e.direction === '收入' ? '+' : '-') + e.amount))
+            .concat(planPatch.plan ? ['套餐→' + planPatch.plan] : [])
+            .concat(planPatch.trialEndsAt ? ['到期→' + String(planPatch.trialEndsAt).slice(0, 10)] : []);
+          // 记在被操作的租户名下：平台全局视图照样能看到（平台查全部），
+          // 客户自己查审计时也能看到「平台超管给我调了什么」——透明优于隐藏。
+          store.audit({ tenantId: tid, userId: ctx.userId, username: ctx.username, role: ctx.role },
+            '平台', '调整租户额度', t.name, (detail.join(' ') + '；原因：' + reason + '（操作人：' + ctx.username + '）').slice(0, 300), ctx.ip);
+          // 客户自己也该看到账变，写一条通知（不写账本，账本只记金额）
+          try {
+            withTenant(tid, () => {
+              if (!Array.isArray(DB.notices)) DB.notices = [];
+              DB.notices.unshift({
+                id: uid(), title: '账户额度调整',
+                content: '平台已为你调整：' + detail.join('、') + (reason ? ('（' + reason + '）') : '') + '。如有疑问请联系客服。',
+                read: false, createdAt: now(),
+              });
+              saveDB();
+            });
+          } catch (e) { /* 通知失败不影响调账 */ }
+          platformDigestCache.at = 0;
+          return json(res, 200, {
+            code: 200,
+            msg: '已调整' + (detail.length ? '：' + detail.join('、') : ''),
+            data: { ledgerEntries: applied, tenant: tenantBadge(store.getTenant(tid)) }
+          });
         }
         /* -------- 平台托管全局 AI / TTS 密钥池（供新租户零配置开箱即用） --------
          * 注意：必须强制在 PLATFORM_TENANT 上下文读写。管理员「进入租户查看」(impersonate)
          * 时 dataTenant 是被查看租户，若按当前上下文读写，密钥会写进该租户而非平台池，
          * getPlatformHostedSettings 读不到 → 全站提示「未配置 TTS」。 */
         if (p === '/api/platform/hosted-keys' && req.method === 'GET') {
+          // 读密钥池配置等于看到「用的哪家模型、哪个地址」，只给能改它的人看；
+          // 大盘只需要 hosted.ttsReady/aiReady 两个布尔值（已含在 /api/platform/overview）
+          if (!requirePerm(res, ctx, 'settings.keys')) return;
           requirePlatform();
           const s = withTenant(PLATFORM_TENANT, () => JSON.parse(JSON.stringify(DB.settings || {})));
           return json(res, 200, { code: 200, data: {
@@ -5359,6 +6302,7 @@ const server = http.createServer(async (req, res) => {
           } });
         }
         if (p === '/api/platform/hosted-keys' && req.method === 'POST') {
+          if (!requirePerm(res, ctx, 'settings.keys')) return;
           requirePlatform();
           const patch = {};
           [
@@ -5390,13 +6334,51 @@ const server = http.createServer(async (req, res) => {
             allowSelfRegister: getPlatformHostedSettings().allowSelfRegister,
           } });
         }
+        /* -------- 自助注册开关（独立接口）--------
+         * 为什么单独拎出来：开关以前只藏在「平台托管密钥池」面板里，那个面板要
+         * settings.keys —— 运营/运维/客服都看不到，于是「谁能让 APP 出现注册入口」
+         * 变成超管专属。开关本身不是密钥，不该和高危密钥绑在一起。 */
+        if (p === '/api/platform/register-switch' && req.method === 'GET') {
+          if (!requirePerm(res, ctx, 'ops.register.switch')) return;
+          const sys = store.getMeta('system', {}) || {};
+          return json(res, 200, { code: 200, data: {
+            allowSelfRegister: selfRegisterOpen(),
+            maintenance: sys.maintenance === true,
+            // 给界面一句人话，避免运营自己猜「为什么入口还是不显示」
+            effective: selfRegisterOpen() && sys.maintenance !== true,
+          } });
+        }
+        if (p === '/api/platform/register-switch' && req.method === 'POST') {
+          if (!requirePerm(res, ctx, 'ops.register.switch')) return;
+          requirePlatform();
+          const want = data.allowSelfRegister === true;
+          const prev = selfRegisterOpen();
+          withTenant(PLATFORM_TENANT, () => {
+            // allowSelfRegisterExplicit 让「关」能压过 env 兜底（ZX_ALLOW_SELF_REGISTER=1）
+            mergeSettings({ allowSelfRegister: want, allowSelfRegisterExplicit: want });
+            saveDB();
+          });
+          if (want !== prev) {
+            store.audit(ctx, '平台', '自助注册开关', want ? '开' : '关',
+              '允许自助注册试用由' + (prev ? '开' : '关') + '改为' + (want ? '开' : '关') + '（关=人工模式，账号由平台开通；APP 登录页入口随之显隐）', ctx.ip);
+          }
+          const sys = store.getMeta('system', {}) || {};
+          return json(res, 200, {
+            code: 200,
+            msg: want ? '已开启自助注册，APP 登录页会出现「免费开通」入口' : '已关闭自助注册，APP 登录页只保留登录',
+            data: { allowSelfRegister: selfRegisterOpen(), maintenance: sys.maintenance === true, effective: selfRegisterOpen() && sys.maintenance !== true },
+          });
+        }
         /* -------- 平台白标 OEM 品牌管理（强制平台上下文，防 impersonate 读写错租户） -------- */
         if (p === '/api/platform/brands' && req.method === 'GET') {
+          // 品牌只读：订单/租户页要拿品牌名；写操作单独要求 settings.oem
+          if (!requirePerm(res, ctx, 'overview.view')) return;
           requirePlatform();
           const brands = withTenant(PLATFORM_TENANT, () => (Array.isArray(DB.brands) ? JSON.parse(JSON.stringify(DB.brands)) : []));
           return json(res, 200, { code: 200, data: { items: brands, defaultBrand: brandLib.defaultBrand() } });
         }
         if (p === '/api/platform/brands' && req.method === 'POST') {
+          if (!requirePerm(res, ctx, 'settings.oem')) return;
           requirePlatform();
           const br = brandLib.normalizeBrand(data);
           const dup = withTenant(PLATFORM_TENANT, () => {
@@ -5412,7 +6394,7 @@ const server = http.createServer(async (req, res) => {
         }
         const brMatch = p.match(/^\/api\/platform\/brands\/([^/]+)$/);
         if (brMatch) {
-          requirePlatform();
+          if (!requirePerm(res, ctx, req.method === 'DELETE' ? 'settings.oem' : 'settings.oem')) return;
           const bid = decodeURIComponent(brMatch[1]);
           const out = withTenant(PLATFORM_TENANT, () => {
             if (!Array.isArray(DB.brands)) DB.brands = [];
@@ -5443,19 +6425,20 @@ const server = http.createServer(async (req, res) => {
           return json(res, 405, { code: 405, msg: '方法不支持' });
         }
         if (p === '/api/platform/tenants' && req.method === 'POST') {
-          requirePlatform();
+          if (!requirePerm(res, ctx, 'tenant.create')) return;
           const r = platformCreateTenant(data);
           store.audit(ctx, '平台', '开通租户', r.tenant.name, r.admin.username, ctx.ip);
           return json(res, 200, { code: 200, msg: '租户已开通', data: r.tenant });
         }
         const tMatch = p.match(/^\/api\/platform\/tenants\/([^/]+)(\/[a-z-]+)?$/);
         if (tMatch) {
-          requirePlatform();
+          if (!requirePerm(res, ctx, 'tenant.read')) return;
           const tid = tMatch[1], sub = tMatch[2] || '';
           const t = store.getTenant(tid);
           if (!t) return json(res, 404, { code: 404, msg: '租户不存在' });
 
           if (!sub && req.method === 'PATCH') {
+            if (!requirePerm(res, ctx, 'tenant.write')) return;
             const patch = {};
             ['name', 'plan', 'status', 'brandId', 'trialEndsAt', 'expireAt', 'note', 'contact'].forEach(k => { if (k in data) patch[k] = data[k]; });
             if (tid === PLATFORM_TENANT && 'status' in patch && patch.status !== '正常') throw new Error('平台租户不可停用');
@@ -5464,11 +6447,13 @@ const server = http.createServer(async (req, res) => {
             return json(res, 200, { code: 200, msg: '已更新', data: out });
           }
           if (!sub && req.method === 'DELETE') {
+            if (!requirePerm(res, ctx, 'tenant.delete')) return;
             store.deleteTenant(tid);
             store.audit(ctx, '平台', '删除租户', t.name, '', ctx.ip);
             return json(res, 200, { code: 200, msg: '已删除' });
           }
           if (sub === '/reset-admin' && req.method === 'POST') {
+            if (!requirePerm(res, ctx, 'tenant.write')) return;
             const pwd = String(data.password || '');
             const target = withTenant(tid, () => {
               const admin = (DB.users || []).find(x => x.role === '企业管理员') || (DB.users || [])[0];
@@ -5490,6 +6475,7 @@ const server = http.createServer(async (req, res) => {
             return json(res, 200, { code: 200, msg: '已重置，账号：' + done + '（该账号下次登录需重新设置密码）' });
           }
           if (sub === '/enter' && req.method === 'POST') {
+            if (!requirePerm(res, ctx, 'tenant.enter')) return;
             const tk = store.createSession({ userId: ctx.userId, tenantId: PLATFORM_TENANT, impersonate: tid, ip: ctx.ip });
             store.audit(ctx, '平台', '进入租户', t.name, '', ctx.ip);
             return json(res, 200, { code: 200, msg: '已切换', data: { token: tk, tenant: t } });
@@ -5497,12 +6483,135 @@ const server = http.createServer(async (req, res) => {
           return json(res, 405, { code: 405, msg: '方法不支持' });
         }
 
-        /* -------- 审计日志（租户看自己，平台看全部） -------- */
+        /* -------- 全站订单核销（线下收款）：与支付回调同一条入账路径，天然幂等 -------- */
+        if (p === '/api/platform/orders/settle' && req.method === 'POST') {
+          if (!requirePerm(res, ctx, 'money.order.settle')) return;
+          const tid = String(data.tenantId || '');
+          const orderNo = String(data.orderNo || '').trim();
+          if (!tid || !orderNo) return json(res, 400, { code: 400, msg: '缺少 tenantId 或 orderNo' });
+          const t = store.getTenant(tid);
+          if (!t) return json(res, 404, { code: 404, msg: '租户不存在' });
+          const ord = withTenant(tid, () => {
+            const o = (DB.orders || []).find((x) => x.orderNo === orderNo || x.id === orderNo);
+            return o ? JSON.parse(JSON.stringify(o)) : null;
+          });
+          if (!ord) return json(res, 404, { code: 404, msg: '订单不存在：' + orderNo });
+          if (ord.status === 'paid') return json(res, 400, { code: 400, msg: '该订单已核销，请勿重复操作' });
+          const settled = settleOrderInTenant(tid, orderNo, String(data.tradeNo || ('OFFLINE_' + uid().toUpperCase())).slice(0, 100), 'offline');
+          store.audit({ tenantId: tid, userId: ctx.userId, username: ctx.username, role: ctx.role },
+            '平台', '线下核销订单', t.name + ' / ' + orderNo,
+            '¥' + ord.amountYuan + ' ' + (data.note || '') + '（操作人：' + ctx.username + '）', ctx.ip);
+          platformDigestCache.at = 0;
+          return json(res, 200, {
+            code: 200,
+            msg: '已核销：' + ord.title + ' ¥' + ord.amountYuan + '，客户额度已到账',
+            data: settled,
+          });
+        }
+
+        /* -------- 平台公告群发（P0）：落全局表，按人群下发，不污染各租户 notices -------- */
+        if (p === '/api/platform/announcements' && req.method === 'GET') {
+          if (!requirePerm(res, ctx, 'ops.announce')) return;
+          return json(res, 200, { code: 200, data: { items: store.listAnnouncements(100) } });
+        }
+        if (p === '/api/platform/announcements' && req.method === 'POST') {
+          if (!requirePerm(res, ctx, 'ops.announce')) return;
+          const title = String(data.title || '').trim();
+          const content = String(data.content || '').trim();
+          if (title.length < 2) return json(res, 400, { code: 400, msg: '请填写公告标题（至少 2 个字）' });
+          if (!content) return json(res, 400, { code: 400, msg: '请填写公告正文' });
+          const audience = ['all', 'trial', 'paid', 'selected'].includes(String(data.audience)) ? String(data.audience) : 'all';
+          const allTenants = store.listTenants().filter((t) => t.id !== PLATFORM_TENANT && t.status === '正常');
+          let targets = '';
+          let delivered = 0;
+          if (audience === 'selected') {
+            // 前端多选框可能把数组直接 POST 上来，两种形态都接
+            const rawTargets = Array.isArray(data.targets) ? data.targets.join(',') : String(data.targets || '');
+            const ids = rawTargets.split(',').map((x) => x.trim()).filter(Boolean);
+            const valid = ids.filter((id) => allTenants.some((t) => t.id === id));
+            if (!valid.length) return json(res, 400, { code: 400, msg: '请选择至少一个接收租户' });
+            targets = valid.join(',');
+            delivered = valid.length;
+          } else {
+            delivered = allTenants.filter((t) => {
+              if (audience === 'trial') return t.plan === '试用';
+              if (audience === 'paid') return isPaidPlan(t.plan);
+              return true;
+            }).length;
+          }
+          const item = store.createAnnouncement({
+            title, content,
+            level: ['普通', '重要', '紧急'].includes(String(data.level)) ? String(data.level) : '普通',
+            audience, targets, delivered, createdBy: ctx.username,
+          });
+          store.audit(ctx, '平台', '群发公告', item.title, '送达 ' + delivered + ' 个租户 / 人群 ' + audience, ctx.ip);
+          return json(res, 200, { code: 200, msg: '公告已发布，送达 ' + delivered + ' 个租户', data: item });
+        }
+        const annMatch = p.match(/^\/api\/platform\/announcements\/([^/]+)$/);
+        if (annMatch && req.method === 'DELETE') {
+          if (!requirePerm(res, ctx, 'ops.announce')) return;
+          const ann = store.getAnnouncement(decodeURIComponent(annMatch[1]));
+          if (!ann) return json(res, 404, { code: 404, msg: '公告不存在' });
+          store.deleteAnnouncement(ann.id);
+          store.audit(ctx, '平台', '撤回公告', ann.title, '原送达 ' + ann.delivered + ' 个租户', ctx.ip);
+          return json(res, 200, { code: 200, msg: '已撤回' });
+        }
+        /* 登录用户（含租户侧）拉取本租户可见的平台公告 */
+        if (p === '/api/announcements' && req.method === 'GET') {
+          const target = store.getTenant(ctx.dataTenant) || store.getTenant(ctx.tenantId);
+          return json(res, 200, { code: 200, data: { items: store.announcementsFor(target || {}) } });
+        }
+
+        /* -------- 审计日志（租户看自己，平台看全部，支持筛选 + 导出） -------- */
         if (p === '/api/audit' && req.method === 'GET') {
-          const limit = u.searchParams.get('limit') || 200;
-          if (ctx.tenantId === PLATFORM_TENANT) return json(res, 200, { code: 200, data: store.listAudit({ limit }) });
-          if (!isAdmin(ctx.role)) return json(res, 403, { code: 403, msg: '仅管理员可查看审计日志' });
-          return json(res, 200, { code: 200, data: store.listAudit({ tenantId: ctx.dataTenant, limit }) });
+          const isPlat = ctx.tenantId === PLATFORM_TENANT;
+          if (isPlat && !requirePerm(res, ctx, 'ops.audit.read')) return;
+          if (!isPlat && !isAdmin(ctx.role)) return json(res, 403, { code: 403, msg: '仅管理员可查看审计日志' });
+          const out = store.queryAudit({
+            // 非平台账号强制限定本租户，忽略前端传来的 tenantId
+            tenantId: isPlat ? (u.searchParams.get('tenantId') || '') : ctx.dataTenant,
+            q: u.searchParams.get('q') || '',
+            module: u.searchParams.get('module') || '',
+            action: u.searchParams.get('action') || '',
+            role: u.searchParams.get('role') || '',
+            username: u.searchParams.get('username') || '',
+            from: u.searchParams.get('from') || '',
+            to: u.searchParams.get('to') || '',
+            limit: u.searchParams.get('limit') || 300,
+            offset: u.searchParams.get('offset') || 0,
+          });
+          // 租户 id → 企业名（平台视角要能直接看出是哪个客户）
+          const names = {};
+          for (const t of store.listTenants()) names[t.id] = t.name;
+          out.items = out.items.map((r) => Object.assign({}, r, { tenantName: names[r.tenantId] || (r.tenantId === PLATFORM_TENANT ? '平台控制台' : (r.tenantId || '-')) }));
+          if (isPlat) out.authz = platformAuthz(ctx);
+          return json(res, 200, { code: 200, data: out });
+        }
+        if (p === '/api/audit/export.csv' && req.method === 'GET') {
+          const isPlat = ctx.tenantId === PLATFORM_TENANT;
+          if (isPlat && !requirePerm(res, ctx, 'ops.audit.export')) return;
+          if (!isPlat && !isAdmin(ctx.role)) return json(res, 403, { code: 403, msg: '仅管理员可导出审计日志' });
+          const out = store.queryAudit({
+            tenantId: isPlat ? (u.searchParams.get('tenantId') || '') : ctx.dataTenant,
+            q: u.searchParams.get('q') || '',
+            module: u.searchParams.get('module') || '',
+            action: u.searchParams.get('action') || '',
+            role: u.searchParams.get('role') || '',
+            username: u.searchParams.get('username') || '',
+            from: u.searchParams.get('from') || '',
+            to: u.searchParams.get('to') || '',
+            limit: 5000,
+          });
+          const names = {};
+          for (const t of store.listTenants()) names[t.id] = t.name;
+          const rows = out.items.map((r) => Object.assign({}, r, { tenantName: names[r.tenantId] || (r.tenantId === PLATFORM_TENANT ? '平台控制台' : (r.tenantId || '-')) }));
+          store.audit(ctx, '审计', '导出审计日志', '共 ' + out.total + ' 条匹配', '导出 ' + rows.length + ' 条', ctx.ip);
+          res.writeHead(200, {
+            'Content-Type': 'text/csv; charset=utf-8',
+            'Content-Disposition': 'attachment; filename="' + encodeURIComponent('审计日志_' + new Date().toISOString().slice(0, 10) + '.csv') + '"',
+            'Cache-Control': 'no-store'
+          });
+          return res.end(insights.auditCSV(rows));
         }
 
         /* -------- 业务动作 -------- */
@@ -5531,6 +6640,12 @@ const server = http.createServer(async (req, res) => {
           return json(res, 404, { code: 404, msg: '该模块已下线（本版本只提供直播语音能力）' });
         }
         if (!coll || !Array.isArray(DB[coll])) return json(res, 404, { code: 404, msg: '资源不存在' });
+        // 平台子管理员（运营/客服/运维）只走平台接口，不允许借通用 CRUD 直接写平台租户数据；
+        // 平台超管仍可按需直接维护平台库。
+        if (ctx.tenantId === PLATFORM_TENANT && ctx.role !== padmin.ROLE_OWNER
+          && ['POST', 'PUT', 'DELETE'].includes(req.method)) {
+          return json(res, 403, { code: 403, msg: '当前平台角色无直接写库权限，请使用平台控制台操作' });
+        }
         if (['POST', 'PUT', 'DELETE'].includes(req.method) && ADMIN_ONLY_COLLS.has(coll) && !isAdmin(ctx.role)) {
           return json(res, 403, { code: 403, msg: '仅管理员可管理账号' });
         }

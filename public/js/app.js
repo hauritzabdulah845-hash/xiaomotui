@@ -215,14 +215,37 @@ const MODULES = [
     cols: [F('type','类型'),F('content','内容'),F('updatedAt','更新时间')],
     fields: [F('type','类型','select',['用户协议','隐私政策']),F('content','内容','textarea',[],true)] },
 
-  { id: 'tenants', name: '租户管理', group: '平台', desc: '开通企业、试用期、套餐与进入查看', custom: 'tenants', platformOnly: true },
+  { id: 'pdash', name: '平台总览', group: '平台', desc: '全站营收、开播、TTS 消耗与到期预警一屏看清', custom: 'pdash', platformOnly: true },
+  { id: 'tenants', name: '租户管理', group: '平台', desc: '开通企业、试用期、套餐、调额度与进入查看', custom: 'tenants', platformOnly: true },
+  { id: 'porders', name: '全站订单', group: '平台', desc: '跨租户订单流水、收款核对与线下核销', custom: 'porders', platformOnly: true },
+  { id: 'pbilling', name: '全站账单', group: '平台', desc: '按租户/按天汇总场次、时长与流水，可导出', custom: 'pbilling', platformOnly: true },
+  { id: 'announce', name: '公告群发', group: '平台', desc: '向全体/试用/付费/指定租户发布站内公告', custom: 'announce', platformOnly: true },
   { id: 'oem', name: 'OEM 品牌与支付', group: '平台', desc: '白标多品牌域名/配额/客户端配置与商业化支付通道设置', custom: 'oem', platformOnly: true },
-  { id: 'audit', name: '审计日志', group: '平台', desc: '谁在什么时候做了什么操作', custom: 'audit', platformOnly: true },
+  { id: 'audit', name: '审计日志', group: '平台', desc: '谁在什么时候做了什么操作，支持筛选与导出', custom: 'audit', platformOnly: true },
+  { id: 'padmins', name: '平台管理员', group: '平台', desc: '子管理员与权限点：运营/客服/运维分权', custom: 'padmins', platformOnly: true },
+  { id: 'psessions', name: '在线会话', group: '平台', desc: '跨租户查看在线账号与 IP，可疑会话可踢下线', custom: 'psessions', platformOnly: true },
+  { id: 'pops', name: '系统运维', group: '平台', desc: '备份/校验、证书体检、存储占用与维护开关', custom: 'pops', platformOnly: true },
+  { id: 'analytics', name: '数据分析', group: '平台', desc: '按月留存、试用转化率与流失预警，可直接触达', custom: 'analytics', platformOnly: true },
 ];
 const GROUPS = ['总览', 'AI直播', '系统', '平台'];
 const byId = (id) => MODULES.find(m => m.id === id);
 /** 平台超管只看平台模块；企业用户看不到平台模块 */
-const visibleModules = () => MODULES.filter(m => (isPlatform() ? !!m.platformOnly : !m.platformOnly));
+/**
+ * 平台账号只看平台模块；企业用户看不到平台模块。
+ * 平台子管理员再按权限点过滤（前端只是隐藏菜单，服务端逐接口鉴权）。
+ */
+const visibleModules = () => MODULES.filter(m => {
+  if (isPlatform()) {
+    if (!m.platformOnly) return false;
+    try {
+      if (typeof PD_MODULE_PERM !== 'undefined' && PD_MODULE_PERM[m.id] && typeof pdCan === 'function') {
+        return pdCan(PD_MODULE_PERM[m.id]);
+      }
+    } catch (e) { /* platform.js 尚未加载完时按「可见」处理，渲染后会被导航校验纠正 */ }
+    return true;
+  }
+  return !m.platformOnly;
+});
 
 /* ---------------- 登录 ---------------- */
 function renderLogin() {
@@ -233,11 +256,22 @@ function renderLogin() {
     const bSlogan = (BRAND && BRAND.slogan) || '智讯网络科技 · 直播语音中控';
     const tr = (BRAND && BRAND.trial) || { days: 14, liveHours: 10, ttsChars: 130000 };
     const brandCode = (BRAND && BRAND.code) || new URLSearchParams(location.search).get('brand') || '';
-    // 平台开关「允许自助注册试用」默认关：关时隐藏免费开通入口（人工模式，账号由平台开通）
-    const regOpen = !(BRAND && BRAND.allowSelfRegister === false);
+    /*
+     * 平台开关「允许自助注册试用」默认关（人工模式，账号由平台开通）。
+     * 以前写 `!(BRAND && BRAND.allowSelfRegister === false)`，只要品牌还没加载
+     * （BRAND=null）或品牌快照里没有该字段，就当成「允许」→ 入口忽隐忽现。
+     * 现在只认明确 true，维护中也隐藏。
+     */
+    const regOpen = !!(BRAND && BRAND.allowSelfRegister === true && BRAND.maintenance !== true);
     if (!regOpen && tab === 'reg') tab = 'login';
+    // 平台运维开关：维护模式与公告条直接展示在登录页，客户第一时间知道
+    const maintBar = (BRAND && BRAND.maintenance)
+      ? '<div class="trial-bar" style="margin-bottom:12px;background:#fffbeb;border-color:#fde68a;color:#92400e">🛠 系统维护中' +
+        (BRAND.maintenanceNote ? ('：' + esc(BRAND.maintenanceNote)) : '') + '</div>' : '';
+    const noticeBar = (BRAND && BRAND.notice)
+      ? '<div class="tip" style="margin-bottom:10px">📢 ' + esc(BRAND.notice) + '</div>' : '';
     $('#loginRoot').innerHTML = '<div class="login-page"><div class="login-card">' +
-      '<h1>' + esc(bName) + '</h1><p>' + esc(bSlogan) + '</p>' +
+      '<h1>' + esc(bName) + '</h1><p>' + esc(bSlogan) + '</p>' + maintBar + noticeBar +
       '<div class="login-tabs"><button data-tab="login" class="' + (tab === 'login' ? 'on' : '') + '">登录</button>' +
       (regOpen ? '<button data-tab="reg" class="' + (tab === 'reg' ? 'on' : '') + '">免费开通</button>' : '') + '</div>' +
       (tab === 'login'
@@ -291,6 +325,7 @@ function renderLogin() {
 /** 登录/注册成功后的统一进入流程 */
 async function enter(d) {
   TOKEN = d.token;
+  if (d && d.brand) applyBrandTheme(d.brand);
   localStorage.setItem('og_token', TOKEN);
   localStorage.removeItem('og_orig');
   MUST_CHANGE = !!d.mustChangePassword;
@@ -302,7 +337,7 @@ async function enter(d) {
   }
   const rawTarget = (location.hash || '').replace(/^#\/?/, '').split('?')[0];
   const target = rawTarget === 'hub' ? 'console' : rawTarget;
-  CURRENT = (target && byId(target)) ? target : (isPlatform() ? 'tenants' : 'dashboard');
+  CURRENT = (target && byId(target)) ? target : (isPlatform() ? (typeof pdFirstAllowed === 'function' ? pdFirstAllowed() : 'pdash') : 'dashboard');
   if (location.hash !== '#/' + CURRENT) location.hash = '/' + CURRENT;
   render();
   $('#loginRoot').innerHTML = ''; $('#appRoot').style.display = '';
@@ -346,7 +381,7 @@ function renderForceChange() {
       MUST_CHANGE = false;
       toast('密码已更新');
       await reload();
-      CURRENT = isPlatform() ? 'tenants' : 'dashboard';
+      CURRENT = isPlatform() ? (typeof pdFirstAllowed === 'function' ? pdFirstAllowed() : 'pdash') : 'dashboard';
       if (location.hash !== '#/' + CURRENT) location.hash = '/' + CURRENT;
       render();
     } catch (e) { toast(e.message); }
@@ -384,7 +419,7 @@ function render() {
   $('#crumb').innerHTML = (tn ? '<span class="tenant-badge">' + esc(tn) + '</span>' : '') +
     esc(m.group) + ' / <b>' + esc(m.name) + '</b>' + (role ? '<span class="role-chip">' + esc(role) + '</span>' : '');
   $('#avatar').textContent = USER ? (USER.name || USER.username || '管').slice(0, 1) : '管';
-  const unread = (DB.notices || []).filter(n => !n.read).length;
+  const unread = (DB.notices || []).filter(n => !n.read).length + annUnread().length;
   $('#noticeDot').style.display = unread ? 'block' : 'none';
   const c = $('#content');
   const banner = (CTX && CTX.user && CTX.user.impersonate)
@@ -408,6 +443,14 @@ function render() {
   else if (m.custom === 'douyin') c.innerHTML = banner + douyinHTML();
   else if (m.custom === 'reply') c.innerHTML = banner + replyHTML();
   else if (m.custom === 'users') c.innerHTML = banner + usersHTML();
+  else if (m.custom === 'pdash') c.innerHTML = banner + platformDashHTML();
+  else if (m.custom === 'porders') c.innerHTML = banner + platformOrdersHTML();
+  else if (m.custom === 'pbilling') c.innerHTML = banner + platformBillingHTML();
+  else if (m.custom === 'announce') c.innerHTML = banner + platformAnnHTML();
+  else if (m.custom === 'padmins') c.innerHTML = banner + platformAdminsHTML();
+  else if (m.custom === 'psessions') c.innerHTML = banner + platformSessionsHTML();
+  else if (m.custom === 'pops') c.innerHTML = banner + platformOpsHTML();
+  else if (m.custom === 'analytics') c.innerHTML = banner + platformAnalyticsHTML();
   else if (m.custom === 'tenants') c.innerHTML = banner + tenantsHTML();
   else if (m.custom === 'oem') c.innerHTML = banner + oemHTML();
   else if (m.custom === 'audit') c.innerHTML = banner + auditHTML();
@@ -427,7 +470,9 @@ async function doLogout() {
   localStorage.removeItem('og_token');
   localStorage.removeItem('og_orig');
   TOKEN = ''; CTX = null; USER = null; DB = {};
+  BRAND = null;                    // 丢掉登录态品牌快照，按公开接口重新取（含最新开关）
   renderLogin();
+  loadPublicBrand().then(() => { if (!TOKEN) renderLogin(); });
   toast('已退出登录');
 }
 $('#logoutBtn').onclick = doLogout;
@@ -2890,9 +2935,35 @@ function bindSystem() {
 }
 
 /* ---------------- 通知 ---------------- */
+/* 平台公告的「已读」记在本地：公告是全局表，一个租户看到的内容与全员无关，
+   没必要为每条公告给每个用户落一份已读记录（几千租户 × 几百公告会撑爆库）。 */
+const ANN_READ_KEY = 'og_ann_read';
+function annReadIds() {
+  try { return JSON.parse(localStorage.getItem(ANN_READ_KEY) || '[]') || []; } catch (e) { return []; }
+}
+function annMarkRead(ids) {
+  try {
+    const merged = Array.from(new Set(annReadIds().concat(ids || []))).slice(-300);
+    localStorage.setItem(ANN_READ_KEY, JSON.stringify(merged));
+  } catch (e) { /* 隐私模式下 localStorage 可能不可用，忽略 */ }
+}
+function annUnread() {
+  const read = annReadIds();
+  return (DB.announcements || []).filter(a => !read.includes(a.id));
+}
 function showNotices() {
-  const list = (DB.notices||[]).map(n => '<div style="padding:10px 0;border-bottom:1px solid var(--line)"><b>' + esc(n.title) + '</b><div class="muted">' + esc(n.content) + '</div></div>').join('') || '<div class="empty">暂无通知</div>';
-  openModal('消息通知', '<div>' + list + '</div>', [{ label:'全部已读', cls:'primary', run: async () => { await api('/api/action/readAllNotices','POST',{}); closeModal(); await reload(); toast('已全部标记已读'); } }, { label:'关闭', run: closeModal }]);
+  const anns = (DB.announcements || []);
+  const annHTML = anns.map(a => '<div style="padding:10px 0;border-bottom:1px solid var(--line)">' +
+    '<span class="badge ' + (a.level === '紧急' ? 'danger' : (a.level === '重要' ? 'warn' : '')) + '">' + esc(a.level || '公告') + '</span> ' +
+    '<b style="margin-left:6px">' + esc(a.title) + '</b>' +
+    '<div class="muted" style="white-space:pre-wrap;margin-top:4px">' + esc(a.content) + '</div>' +
+    '<div class="muted" style="font-size:11px;margin-top:4px">平台公告 · ' + esc(String(a.createdAt || '').replace('T', ' ').slice(0, 16)) + '</div></div>').join('');
+  const list = (DB.notices||[]).map(n => '<div style="padding:10px 0;border-bottom:1px solid var(--line)"><b>' + esc(n.title) + '</b><div class="muted">' + esc(n.content) + '</div></div>').join('');
+  const body = '<div>' + (annHTML ? '<h3 style="margin-top:0">平台公告</h3>' + annHTML : '') +
+    (list ? '<h3 style="margin-top:16px">系统通知</h3>' + list : '') +
+    (!annHTML && !list ? '<div class="empty">暂无通知</div>' : '') + '</div>';
+  annMarkRead(anns.map(a => a.id));
+  openModal('消息通知', body, [{ label:'全部已读', cls:'primary', run: async () => { await api('/api/action/readAllNotices','POST',{}); closeModal(); await reload(); toast('已全部标记已读'); } }, { label:'关闭', run: closeModal }]);
 }
 
 /* ---------------- PC 端：商品素材库 / 碎音频切片库 / 8模式开播任务与策略 / 合成音频工坊 / 场次复盘 ---------------- */
@@ -3595,6 +3666,14 @@ function bindPage(m) {
   if (m.custom === 'douyin') return bindDouyin();
   if (m.custom === 'reply') return bindReply();
   if (m.custom === 'users') return bindUsers();
+  if (m.custom === 'pdash') return bindPlatformDash();
+  if (m.custom === 'porders') return bindPlatformOrders();
+  if (m.custom === 'pbilling') return bindPlatformBilling();
+  if (m.custom === 'announce') return bindPlatformAnn();
+  if (m.custom === 'padmins') return bindPlatformAdmins();
+  if (m.custom === 'psessions') return bindPlatformSessions();
+  if (m.custom === 'pops') return bindPlatformOps();
+  if (m.custom === 'analytics') return bindPlatformAnalytics();
   if (m.custom === 'tenants') return bindTenants();
   if (m.custom === 'oem') return bindOem();
   if (m.custom === 'audit') return bindAudit();
@@ -4007,6 +4086,7 @@ function renderTenants() {
       loadRealNameReviews();
     });
     document.querySelectorAll('[data-enter]').forEach(b => b.onclick = () => enterTenant(b.dataset.enter, b.dataset.name));
+    document.querySelectorAll('[data-grant]').forEach(b => b.onclick = () => openGrantForm(b.dataset.grant, b.dataset.name));
     document.querySelectorAll('[data-toggle]').forEach(b => b.onclick = async () => {
       const status = b.dataset.status === '正常' ? '停用' : '正常';
       if (status === '停用' && !confirm('停用后该企业所有账号将无法登录，确认？')) return;
@@ -4118,6 +4198,7 @@ function tenantsBodyHTML(d) {
       '<td class="ops">' + (t.id === 'platform'
         ? '<span class="muted">平台自身，不可停用</span>'
         : '<button data-enter="' + t.id + '" data-name="' + esc(t.name) + '">进入</button>' +
+          '<button data-grant="' + t.id + '" data-name="' + esc(t.name) + '">调额度</button>' +
           '<button data-renew="' + t.id + '">续期</button>' +
           '<button data-pwd="' + t.id + '" data-name="' + esc(t.name) + '">重置密码</button>' +
           '<button data-toggle="' + t.id + '" data-status="' + t.status + '">' + (t.status === '正常' ? '停用' : '启用') + '</button>' +
@@ -4199,30 +4280,12 @@ async function exitImpersonate() {
   toast('已返回平台控制台');
 }
 
-/* ---------------- 平台控制台：审计日志 ---------------- */
+/* ---------------- 平台控制台：审计日志（筛选/导出实现在 platform.js） ---------------- */
 function auditHTML() {
-  return '<div class="page-head"><h1>审计日志</h1><p>记录谁在什么时候做了什么操作</p></div>' +
-    '<div id="auditBody"><div class="empty">加载中…</div></div>';
+  return platformAuditHTML();
 }
-function bindAudit() { loadAudit(); }
-async function loadAudit() {
-  try {
-    const list = await api('/api/audit?limit=300');
-    const rows = (list || []).map(a => '<tr>' +
-      '<td class="mono">' + esc(String(a.at).replace('T', ' ').slice(0, 19)) + '</td>' +
-      '<td>' + esc(a.username || '-') + '</td>' +
-      '<td>' + esc(a.role || '-') + '</td>' +
-      '<td>' + esc(a.module || '-') + '</td>' +
-      '<td><b>' + esc(a.action || '-') + '</b></td>' +
-      '<td class="mono">' + esc(cut(a.target || '', 40)) + '</td>' +
-      '<td class="muted">' + esc(cut(a.detail || '', 60)) + '</td>' +
-      '<td class="mono">' + esc(cut(a.ip || '-', 18)) + '</td>' +
-      '</tr>').join('');
-    $('#auditBody').innerHTML = '<div class="table-wrap"><table><thead><tr><th>时间</th><th>操作人</th><th>角色</th><th>模块</th><th>操作</th><th>对象</th><th>详情</th><th>IP</th></tr></thead>' +
-      '<tbody>' + (rows || '<tr><td colspan="8" class="empty">暂无记录</td></tr>') + '</tbody></table></div>' +
-      '<div class="tip">日志按时间倒序，最多显示最近 300 条。平台超管可看到全部租户，企业管理员只能看到本企业。</div>';
-  } catch (e) { $('#auditBody').innerHTML = '<div class="empty">加载失败：' + esc(e.message) + '</div>'; }
-}
+function bindAudit() { loadPlatformAudit(); }
+
 let PLATFORM = { tenants: [] };
 let TENANT_EXPIRY_FILTER = 'all'; // 租户到期筛选：all 全部 | soon 7天内到期 | expired 已过期
 
@@ -4250,7 +4313,7 @@ window.addEventListener('hashchange', () => {
     await reload();
     const rawTarget = (location.hash || '').replace(/^#\/?/, '').split('?')[0];
     const target = rawTarget === 'hub' ? 'console' : rawTarget;
-    CURRENT = (target && byId(target)) ? target : (isPlatform() ? 'tenants' : 'dashboard');
+    CURRENT = (target && byId(target)) ? target : (isPlatform() ? (typeof pdFirstAllowed === 'function' ? pdFirstAllowed() : 'pdash') : 'dashboard');
     render();
     $('#loginRoot').innerHTML = ''; $('#appRoot').style.display = '';
   } catch (e) {
@@ -4267,8 +4330,9 @@ document.addEventListener('click', async (ev) => {
   if (ev.shiftKey) { // Shift + 点击直接退出，避免误触
     try { await api('/api/logout', 'POST', {}); } catch (e) {}
     localStorage.removeItem('og_token'); localStorage.removeItem('og_orig');
-    TOKEN = ''; CTX = null; USER = null; DB = {};
+    TOKEN = ''; CTX = null; USER = null; DB = {}; BRAND = null;
     renderLogin();
+    loadPublicBrand().then(() => { if (!TOKEN) renderLogin(); });
     toast('已退出登录');
   } else {
     toast('当前账号：' + (CTX && CTX.user ? CTX.user.username + ' · ' + CTX.user.role : '') + '（Shift+点击头像可退出）');
