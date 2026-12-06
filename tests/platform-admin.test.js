@@ -38,6 +38,9 @@ test('权限表：平台超管恒通过，子角色按默认权限', () => {
   assert.ok(padmin.can('平台客服', 'money.order.read'));
 
   assert.equal(padmin.can('平台运维', 'money.bill.read'), true, '运维要能看账单定位故障');
+  assert.equal(padmin.can('平台运维', 'ops.register.switch'), true, '运维可管自助注册开关');
+  assert.equal(padmin.can('平台运营', 'ops.register.switch'), true, '运营拉新也要能开关');
+  assert.equal(padmin.can('平台客服', 'ops.register.switch'), false, '客服不管入口开关');
   assert.equal(padmin.can('平台运维', 'tenant.delete'), false);
 
   assert.equal(padmin.can('企业管理员', 'overview.view'), false, '企业角色不在平台权限表内');
@@ -223,6 +226,23 @@ test('子管理员登录后：权限上下文、菜单与越权拦截全部生�
   assert.equal(devGrant.j.code, 403, '运维不能调额度');
   const devOps = await req('/api/platform/ops', { token: devToken });
   assert.equal(devOps.j.code, 200, '运维要能看系统运维页');
+  // 自助注册开关：运维日常就要开关入口，不该被迫找超管（与密钥池 settings.keys 解耦）
+  assert.equal((await req('/api/platform/hosted-keys', { token: devToken })).j.code, 403, '运维仍然看不到密钥池');
+  const devReg = await req('/api/platform/register-switch', { token: devToken });
+  assert.equal(devReg.j.code, 200, '运维要能看自助注册开关');
+  // 该测试进程带 ZX_ALLOW_SELF_REGISTER=1（方便建租户），开关默认就是开的
+  assert.equal(devReg.data.allowSelfRegister, true);
+  // 关键：界面上的「关」必须能压过 env 兜底，否则运维关不掉、重启后又开
+  const devRegOff = await req('/api/platform/register-switch', { method: 'POST', token: devToken, body: { allowSelfRegister: false } });
+  assert.equal(devRegOff.j.code, 200, JSON.stringify(devRegOff.j));
+  assert.equal(devRegOff.data.allowSelfRegister, false, '显式关要能覆盖 env 兜底');
+  assert.equal((await req('/api/brand')).data.allowSelfRegister, false, '登录页接口立刻反映');
+  assert.equal((await req('/api/me', { token: devToken })).data.brand.allowSelfRegister, false, '登录态品牌同口径');
+  const blocked = await req('/api/register', { method: 'POST', body: { companyName: '关闭后注册', username: 'devreg1', password: 'Zx9!qW7#mK2$v' } });
+  assert.equal(blocked.status, 403, '关掉后 /api/register 必须拒绝');
+  const devRegOn = await req('/api/platform/register-switch', { method: 'POST', token: devToken, body: { allowSelfRegister: true } });
+  assert.equal(devRegOn.data.allowSelfRegister, true, '再打开');
+  assert.equal((await req('/api/brand')).data.allowSelfRegister, true);
 
   // 客服：能看订单，不能进租户不能调额度
   const csToken = await loginAndRotate('cssvc001', 'Adm!n2026xYz9', 'Adm!n2026xYz6');
@@ -231,6 +251,7 @@ test('子管理员登录后：权限上下文、菜单与越权拦截全部生�
   assert.equal((await req('/api/platform/tenants/' + tenantId + '/enter', { method: 'POST', token: csToken })).j.code, 403);
   assert.equal((await req('/api/platform/hosted-keys', { token: csToken })).j.code, 403, '客服看不到托管密钥');
   assert.equal((await req('/api/platform/ops', { token: csToken })).j.code, 403);
+  assert.equal((await req('/api/platform/register-switch', { token: csToken })).j.code, 403, '客服不出现在运维开关口上');
   // 客服能发公告
   const ann = await req('/api/platform/announcements', { method: 'POST', token: csToken, body: { title: '客服公告', content: '测试', audience: 'all' } });
   assert.equal(ann.j.code, 200, JSON.stringify(ann.j));

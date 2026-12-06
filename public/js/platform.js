@@ -22,7 +22,7 @@ const PD = {
   oemTab: 'brands',
   admins: { data: null },
   sessions: { data: null },
-  ops: { data: null },
+  ops: { data: null, selfReg: null },
   analytics: { data: null, months: 6 },
 };
 
@@ -957,12 +957,30 @@ function platformOpsHTML() {
     (bRows || '<tr><td colspan="6" class="empty">还没有备份文件（可点「立即备份」）</td></tr>') + '</tbody></table></div>' +
     '<div class="panel table-wrap" style="margin-top:16px"><h3 style="margin-top:0">直播会话（最多 50 条）</h3><table><thead><tr><th>任务</th><th>租户</th><th>状态</th><th>播放器</th><th>队列</th></tr></thead><tbody>' +
     (sessRows || '<tr><td colspan="5" class="empty">当前没有直播会话</td></tr>') + '</tbody></table></div>' +
+    '<div class="panel box" style="margin-top:16px"><h3 style="margin-top:0">APP 注册入口</h3>' + selfRegHTML() + '</div>' +
     '<div class="panel box" style="margin-top:16px"><h3 style="margin-top:0">证书与安全</h3><div class="muted" style="font-size:13px;line-height:1.9">' +
       '证书：' + esc((d.cert || {}).brief || '—') + '<br>' +
       '证书路径：<code>' + esc((d.cert || {}).certPath || '') + '</code><br>' +
       '字段加密：' + (d.secret && d.secret.enabled ? ('已启用（' + esc(d.secret.source) + '）') : '未启用') + '<br>' +
       '会话策略：闲置 ' + ((d.sessionPolicy || {}).idleDays || 30) + ' 天失效 / 绝对 ' + ((d.sessionPolicy || {}).maxDays || 180) + ' 天 / 连续失败 ' + ((d.sessionPolicy || {}).accountFailLimit || 8) + ' 次锁 ' + ((d.sessionPolicy || {}).accountLockMinutes || 15) + ' 分钟' +
     '</div></div>';
+}
+
+/** APP 登录页「免费开通」入口开关：关 = 人工模式，账号由平台开通 */
+function selfRegHTML() {
+  const r = PD.ops.selfReg;
+  if (!r) return '<div class="empty" style="padding:10px">加载中…</div>';
+  const canSwitch = typeof pdCan === 'function' ? pdCan('ops.register.switch') : true;
+  const state = r.allowSelfRegister
+    ? '<span class="badge ok">已开启</span> 任何人可在 APP / 网页登录页自助注册试用'
+    : '<span class="badge">已关闭（人工模式）</span> 只显示登录，账号由平台开通';
+  return '<div style="font-size:13px;line-height:1.9">当前：' + state + '</div>' +
+    (r.maintenance ? '<div class="trial-bar" style="margin-top:8px;background:#fffbeb;border-color:#fde68a;color:#92400e">⚠ 系统处于维护模式：即使开关打开，注册入口也会隐藏，注册接口直接拒绝。</div>' : '') +
+    (canSwitch
+      ? '<div style="margin-top:10px"><button class="btn primary" id="selfRegToggle">' +
+        (r.allowSelfRegister ? '关闭自助注册（转为人工开通）' : '开启自助注册（APP 出现免费开通）') + '</button></div>' +
+        '<div class="tip">关闭后：APP/网页登录页不再显示「免费开通」，<code>POST /api/register</code> 直接返回 403；已有的试用租户不受影响。开关变更写审计。</div>'
+      : '<div class="tip">当前账号没有「自助注册开关」权限，只能查看状态。</div>');
 }
 
 function bindPlatformOps() {
@@ -982,6 +1000,17 @@ function bindPlatformOps() {
       catch (e) { toast(e.message); }
     };
   });
+  if ($('#selfRegToggle')) $('#selfRegToggle').onclick = async () => {
+    const btn = $('#selfRegToggle');
+    const next = !(PD.ops.selfReg && PD.ops.selfReg.allowSelfRegister);
+    if (!confirm(next ? '开启自助注册？APP 登录页将出现「免费开通」，任何人都能注册试用租户。' : '关闭自助注册？APP 登录页将只保留登录，新账号必须由平台开通。')) return;
+    btn.disabled = true;
+    try {
+      const r = await api('/api/platform/register-switch', 'POST', { allowSelfRegister: next });
+      toast(r.msg || '已保存');
+      await loadPlatformOps();
+    } catch (e) { toast(e.message); btn.disabled = false; }
+  };
   if ($('#opsSaveMeta')) $('#opsSaveMeta').onclick = async () => {
     try {
       await api('/api/platform/ops/meta', 'POST', {
@@ -998,6 +1027,9 @@ function bindPlatformOps() {
 async function loadPlatformOps() {
   try {
     PD.ops.data = await api('/api/platform/ops');
+    // 开关单独一个接口（权限点 ops.register.switch）：没有权限就只显示运维页
+    try { PD.ops.selfReg = await api('/api/platform/register-switch'); }
+    catch (e) { PD.ops.selfReg = null; }
     render();
   } catch (e) {
     const c = $('#content');

@@ -256,8 +256,13 @@ function renderLogin() {
     const bSlogan = (BRAND && BRAND.slogan) || '智讯网络科技 · 直播语音中控';
     const tr = (BRAND && BRAND.trial) || { days: 14, liveHours: 10, ttsChars: 130000 };
     const brandCode = (BRAND && BRAND.code) || new URLSearchParams(location.search).get('brand') || '';
-    // 平台开关「允许自助注册试用」默认关：关时隐藏免费开通入口（人工模式，账号由平台开通）
-    const regOpen = !(BRAND && BRAND.allowSelfRegister === false);
+    /*
+     * 平台开关「允许自助注册试用」默认关（人工模式，账号由平台开通）。
+     * 以前写 `!(BRAND && BRAND.allowSelfRegister === false)`，只要品牌还没加载
+     * （BRAND=null）或品牌快照里没有该字段，就当成「允许」→ 入口忽隐忽现。
+     * 现在只认明确 true，维护中也隐藏。
+     */
+    const regOpen = !!(BRAND && BRAND.allowSelfRegister === true && BRAND.maintenance !== true);
     if (!regOpen && tab === 'reg') tab = 'login';
     // 平台运维开关：维护模式与公告条直接展示在登录页，客户第一时间知道
     const maintBar = (BRAND && BRAND.maintenance)
@@ -320,6 +325,7 @@ function renderLogin() {
 /** 登录/注册成功后的统一进入流程 */
 async function enter(d) {
   TOKEN = d.token;
+  if (d && d.brand) applyBrandTheme(d.brand);
   localStorage.setItem('og_token', TOKEN);
   localStorage.removeItem('og_orig');
   MUST_CHANGE = !!d.mustChangePassword;
@@ -464,7 +470,9 @@ async function doLogout() {
   localStorage.removeItem('og_token');
   localStorage.removeItem('og_orig');
   TOKEN = ''; CTX = null; USER = null; DB = {};
+  BRAND = null;                    // 丢掉登录态品牌快照，按公开接口重新取（含最新开关）
   renderLogin();
+  loadPublicBrand().then(() => { if (!TOKEN) renderLogin(); });
   toast('已退出登录');
 }
 $('#logoutBtn').onclick = doLogout;
@@ -4322,8 +4330,9 @@ document.addEventListener('click', async (ev) => {
   if (ev.shiftKey) { // Shift + 点击直接退出，避免误触
     try { await api('/api/logout', 'POST', {}); } catch (e) {}
     localStorage.removeItem('og_token'); localStorage.removeItem('og_orig');
-    TOKEN = ''; CTX = null; USER = null; DB = {};
+    TOKEN = ''; CTX = null; USER = null; DB = {}; BRAND = null;
     renderLogin();
+    loadPublicBrand().then(() => { if (!TOKEN) renderLogin(); });
     toast('已退出登录');
   } else {
     toast('当前账号：' + (CTX && CTX.user ? CTX.user.username + ' · ' + CTX.user.role : '') + '（Shift+点击头像可退出）');

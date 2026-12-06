@@ -752,8 +752,16 @@
     const bSlogan = br.slogan || '一人控多场 · AI 助播 · 8 种音频编排 · 实时弹幕场控';
     const tr = br.trial || { days: 14, liveHours: 10, ttsChars: 130000 };
     const brandCode = br.code || new URLSearchParams(location.search).get('brand') || '';
-    // 平台开关「允许自助注册试用」默认关：关时隐藏免费开通入口（人工模式，账号由平台开通）
-    const regOpen = !(br && br.allowSelfRegister === false);
+    /*
+     * 平台开关「允许自助注册试用」默认关（人工模式，账号由平台开通）。
+     * 这里以前写的是 `!(br.allowSelfRegister === false)`：
+     *   · 品牌还没加载回来（STATE.brand=null）、或品牌来自 bootstrap/登录态快照（旧版没有该字段）
+     *     时，undefined !== false → 入口冒出来；
+     *   · 同一个 APP 首屏（品牌未回）有入口，等 /api/brand 回来后又消失，
+     *     用户看到的就是「有时有、有时没有」。
+     * 现在改成白名单：只有明确为 true 才显示，且维护模式下一律隐藏。
+     */
+    const regOpen = br.allowSelfRegister === true && br.maintenance !== true;
     if (!regOpen && authMode === 'reg') authMode = 'login';
     root.innerHTML = `
       <div class="auth-screen">
@@ -771,7 +779,7 @@
         ${authMode === 'login' ? `
           <div class="form-field">
             <label>登录账号</label>
-            <input class="form-input" id="h5User" value="" placeholder="请输入企业账号（新用户点上方「免费开通」）">
+            <input class="form-input" id="h5User" value="" placeholder="${regOpen ? '请输入企业账号（新用户点上方「免费开通」）' : '请输入平台开通的企业账号'}">
           </div>
           <div class="form-field">
             <label>登录密码</label>
@@ -780,7 +788,7 @@
           <button class="m-btn primary block" id="h5LoginBtn" style="margin-top:6px;padding:12px">立即进入 APP</button>
 
           ${regOpen ? `<div class="demo-quick-box">
-            <span>快捷入口（首次使用推荐点右上角「免费开通」，即送试用礼包）：</span>
+            <span>快捷入口（首次使用点上方「免费开通」，即送试用礼包）：</span>
             <div style="display:flex;gap:8px">
               <button class="m-btn sm primary" style="flex:1" id="h5GoRegQuick">30秒免费注册体验</button>
               <button class="m-btn sm" style="flex:1" data-quick="admin">平台超管端 (admin)</button>
@@ -912,7 +920,10 @@
     STATE.ctx = null;
     localStorage.removeItem('og_token');
     localStorage.removeItem('og_orig');
+    // 丢掉登录态品牌快照（它可能带着旧开关），重新拉公开接口再渲染登录页
+    STATE.brand = null;
     renderApp();
+    loadH5Brand();
   }
 
   /* ==========================================================================

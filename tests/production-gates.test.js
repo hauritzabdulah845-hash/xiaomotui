@@ -102,6 +102,33 @@ test('自助注册默认关：register 拒绝、brand 标 false、开关 GET 为
   assert.equal(hk.data.allowSelfRegister, false, '开关默认应为关');
 });
 
+test('注册入口口径一致：未登录/已登录 brand、/api/me、bootstrap、登录体都带同一个开关', async () => {
+  // 回归背景：以前只有「未登录 GET /api/brand」挂 allowSelfRegister，
+  // 已登录 brand / /api/me / bootstrap.__ctx.brand / 登录返回体都是裸 publicBrandView()；
+  // 前端又写 `!(BRAND.allowSelfRegister === false)`，字段缺失即视为「允许」，
+  // 于是同一个 APP 的注册入口有时有、有时没有（取决于品牌快照来自哪个接口）。
+  const anon = await req('/api/brand');
+  assert.equal(anon.data.allowSelfRegister, false);
+  assert.equal(anon.data.maintenance, false);
+
+  const authedBrand = await req('/api/brand', { token: adminToken });
+  assert.equal(authedBrand.data.allowSelfRegister, false, '已登录 brand 必须同口径');
+
+  const me = await req('/api/me', { token: adminToken });
+  assert.equal(me.data.brand.allowSelfRegister, false, '/api/me 的 brand 必须带开关');
+
+  const boot = await req('/api/bootstrap', { token: adminToken });
+  assert.ok(boot.data.__ctx && boot.data.__ctx.brand, 'bootstrap 应含 __ctx.brand');
+  assert.equal(boot.data.__ctx.brand.allowSelfRegister, false, 'bootstrap.__ctx.brand 必须带开关');
+
+  const bootBrand = await req('/api/bootstrap', { token: tenantToken });
+  assert.equal(bootBrand.data.__ctx.brand.allowSelfRegister, false, '租户视角也必须同口径');
+
+  const relogin = await req('/api/login', { method: 'POST', body: { username: 'admin', password: 'Adm!n2026xYz9' } });
+  assert.equal(relogin.j.code, 200);
+  assert.equal(relogin.data.brand.allowSelfRegister, false, '登录返回体应直接带品牌与开关，前端无需再赌一次请求');
+});
+
 test('开自助注册：可注册试用、brand 标 true、记审计；关回去再拒绝', async () => {
   const on = await req('/api/platform/hosted-keys', { method: 'POST', token: adminToken, body: { allowSelfRegister: true } });
   assert.equal(on.j.code, 200, '开开关失败: ' + JSON.stringify(on.j));
@@ -110,9 +137,13 @@ test('开自助注册：可注册试用、brand 标 true、记审计；关回去
   const brand = await req('/api/brand');
   assert.equal(brand.data.allowSelfRegister, true);
 
+  const me = await req('/api/me', { token: adminToken });
+  assert.equal(me.data.brand.allowSelfRegister, true, '开关打开后登录态品牌也要同步为 true');
+
   const reg = await req('/api/register', { method: 'POST', body: { companyName: '闸门自助企业', username: 'gatejoin1', password: 'Zx9!qW7#mK2$v' } });
   assert.equal(reg.j.code, 200, '开启后应可注册: ' + JSON.stringify(reg.j));
   assert.ok(reg.data.token, '注册成功应发 token');
+  assert.equal(reg.data.brand.allowSelfRegister, true, '注册返回体给新租户的品牌也要带开关');
 
   const off = await req('/api/platform/hosted-keys', { method: 'POST', token: adminToken, body: { allowSelfRegister: false } });
   assert.equal(off.data.allowSelfRegister, false);
@@ -121,6 +152,21 @@ test('开自助注册：可注册试用、brand 标 true、记审计；关回去
 
   const audit = await req('/api/audit?limit=200', { token: adminToken });
   assert.match(JSON.stringify(audit.data || []), /自助注册开关/, '开关变更应记审计');
+});
+
+test('前端开关判断是白名单：品牌缺失/字段缺失时不得冒出注册入口', () => {
+  // 静态守住这次的根因：`!(BRAND.allowSelfRegister === false)` 这种「字段缺失即放行」
+  // 的写法，会让注册入口在品牌没回来的一瞬间闪出来，用户看到的就是时有时无。
+  const app = fs.readFileSync(path.join(ROOT, 'public/js/app.js'), 'utf8');
+  const h5 = fs.readFileSync(path.join(ROOT, 'public/js/h5.js'), 'utf8');
+  // 只看非注释行：注释里保留「以前的写法」做说明是允许的
+  const codeOnly = (src) => src.split('\n').filter((l) => !/^\s*(\*|\/\/|\/\*)/.test(l)).join('\n');
+  for (const [name, src] of [['app.js', app], ['h5.js', h5]]) {
+    const code = codeOnly(src);
+    assert.ok(!/allowSelfRegister\s*===\s*false/.test(code), name + ' 不应再用「=== false 才隐藏」的反向判断');
+    assert.match(code, /allowSelfRegister\s*===\s*true/, name + ' 应改成只有明确 true 才显示');
+    assert.match(code, /maintenance/, name + ' 判断里要带维护模式');
+  }
 });
 
 test('模拟付款默认拒绝：mockAllowed=false，租户确认被 403 且订单不入账', async () => {

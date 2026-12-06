@@ -548,13 +548,40 @@ function getPlatformHostedSettings() {
     // 平台开关：允许租户自配 TTS Key（默认关，平台统一扣分口径；env ZX_ALLOW_TENANT_TTS_KEY=1 可兜底打开）
     allowTenantTtsKey: ps.allowTenantTtsKey === true || process.env.ZX_ALLOW_TENANT_TTS_KEY === '1',
     // 平台开关：允许自助注册试用（默认关，人工模式口径；env ZX_ALLOW_SELF_REGISTER=1 可兜底打开）
-    allowSelfRegister: ps.allowSelfRegister === true || process.env.ZX_ALLOW_SELF_REGISTER === '1',
+    // 显式关标记：后台把开关拨到「关」时落一个 allowSelfRegisterExplicit=false，
+    // 用来覆盖 env 兜底 —— 否则运维在界面上关了、重启后 env 又把它打开，
+    // 正是「有的人能关有的人关不掉」的来源。
+    allowSelfRegister: ps.allowSelfRegisterExplicit === false
+      ? false
+      : (ps.allowSelfRegister === true || process.env.ZX_ALLOW_SELF_REGISTER === '1'),
   };
 }
 
 /** 自助注册是否开放（平台开关默认关；关时 /api/register 拒绝，账号只能由平台开通） */
 function selfRegisterOpen() {
   return getPlatformHostedSettings().allowSelfRegister === true;
+}
+
+/**
+ * 品牌视图 + 平台开关（登录页/H5 登录页据此决定是否显示「免费开通」）。
+ *
+ * 坑：以前只有未登录的 GET /api/brand 挂这个字段，而：
+ *   · 已登录的 GET /api/brand（第二段同名路由）、GET /api/me、/api/bootstrap.__ctx.brand、
+ *     登录返回体、注册返回体，全都是裸 publicBrandView() —— 没有该字段；
+ *   · 前端判断写的是 allowSelfRegister === false 才隐藏。
+ * 于是同一个 APP 里，「未登录首屏」和「登录态拿到的品牌」对同一个开关给出两种答案：
+ * 平台明明关了自助注册，退出登录后 /api/brand 补齐字段前的一瞬间、或品牌来自 bootstrap
+ * 时，又冒出「免费开通」入口。统一走这个函数，保证所有出口口径一致。
+ */
+function brandWithPlatformFlags(req, opts) {
+  const br = currentBrand(req, opts);
+  const sys = store.getMeta('system', {}) || {};
+  return Object.assign(brandLib.publicBrandView(br), {
+    allowSelfRegister: selfRegisterOpen(),
+    maintenance: sys.maintenance === true,
+    maintenanceNote: String(sys.maintenanceNote || ''),
+    notice: String(sys.notice || ''),
+  });
 }
 
 /** 解析实际生效的 TTS/克隆配置（永不向租户前端泄露平台原密钥）。
@@ -4318,13 +4345,13 @@ function clientMeta(req) {
   const daysLeft = t && t.trialEndsAt ? Math.ceil((new Date(t.trialEndsAt) - Date.now()) / 86400000) : null;
   const trialExpired = !!(t && t.plan === '试用' && t.trialEndsAt && new Date(t.trialEndsAt) < new Date());
   const me = (DB.users || []).find(x => x.id === ctx.userId);
-  const brand = currentBrand(req, { tenantId: ctx.dataTenant });
+  const brand = brandWithPlatformFlags(req, { tenantId: ctx.dataTenant });
   return {
     tenant: t ? {
       id: t.id, name: t.name, plan: t.plan, status: t.status,
       brandId: t.brandId || '', trialEndsAt: t.trialEndsAt, expireAt: t.expireAt || '', daysLeft, trialExpired
     } : null,
-    brand: brandLib.publicBrandView(brand),
+    brand,
     user: {
       id: ctx.userId, username: ctx.username, name: me ? me.name : ctx.username, role: ctx.role,
       impersonate: ctx.impersonate,
@@ -4506,6 +4533,8 @@ async function doLogin(req, res, data) {
       authz: hit.tenantId === PLATFORM_TENANT
         ? platformAuthz({ tenantId: hit.tenantId, userId: hit.user.id, username: hit.user.username, role: hit.user.role })
         : null,
+      // 品牌随登录一起下发：前端不再依赖「/api/brand 是否已经回来」决定登录页长相
+      brand: brandWithPlatformFlags(req, { tenantId: hit.tenantId }),
       settings: maskSettings(store.loadData(hit.tenantId).settings)
     }
   });
@@ -4565,7 +4594,7 @@ async function doRegister(req, res, data) {
       token,
       user: publicUser(admin),
       tenant: { id: tenant.id, name: tenant.name, plan: tenant.plan, brandId: tenant.brandId || '', trialEndsAt: tenant.trialEndsAt },
-      brand: brandLib.publicBrandView(brand),
+      brand: brandWithPlatformFlags(req, { code: data.brandCode || '', brandId: tenant.brandId || '' }),
       trial: brand.trial,
     }
   });
@@ -4795,15 +4824,10 @@ const server = http.createServer(async (req, res) => {
 
     // 公开白标品牌 & 客户端下载包（登录页/落地页/打包脚本直接拉取，不含敏感密钥）
     if (p === '/api/brand' && req.method === 'GET' && !req.headers.authorization) {
-      const br = currentBrand(req, { code: u.searchParams.get('brand') || '' });
-      // 登录页据此决定是否展示「免费开通」入口（平台开关默认关时隐藏）
-      const sys = store.getMeta('system', {});
-      return json(res, 200, { code: 200, data: Object.assign(brandLib.publicBrandView(br), {
-        allowSelfRegister: selfRegisterOpen() && !sys.maintenance,
-        maintenance: !!sys.maintenance,
-        maintenanceNote: sys.maintenanceNote || '',
-        notice: sys.notice || '',
-      }) });
+      // 登录页据此决定是否展示「免费开通」入口（平台开关关 或 维护中 都隐藏）
+      const data = brandWithPlatformFlags(req, { code: u.searchParams.get('brand') || '' });
+      data.allowSelfRegister = data.allowSelfRegister && !data.maintenance;
+      return json(res, 200, { code: 200, data });
     }
     if (p === '/api/client/downloads' && req.method === 'GET') {
       const br = currentBrand(req, { code: u.searchParams.get('brand') || '' });
@@ -5003,8 +5027,8 @@ const server = http.createServer(async (req, res) => {
         if (p === '/api/logout' && req.method === 'POST') { store.deleteSession(token); return json(res, 200, { code: 200, msg: '已退出' }); }
         if (p === '/api/me') return json(res, 200, { code: 200, data: clientMeta(req) });
         if (p === '/api/brand' && req.method === 'GET') {
-          const br = currentBrand(req, { tenantId: ctx.dataTenant, code: u.searchParams.get('brand') || '' });
-          return json(res, 200, { code: 200, data: brandLib.publicBrandView(br) });
+          // 与未登录分支同一口径：登录态刷新页面时也要拿到 allowSelfRegister
+          return json(res, 200, { code: 200, data: brandWithPlatformFlags(req, { tenantId: ctx.dataTenant, code: u.searchParams.get('brand') || '' }) });
         }
 
         /* -------- 改密（强制改密时唯一放行的写接口） -------- */
@@ -6158,6 +6182,41 @@ const server = http.createServer(async (req, res) => {
             allowTenantTtsKey: getPlatformHostedSettings().allowTenantTtsKey,
             allowSelfRegister: getPlatformHostedSettings().allowSelfRegister,
           } });
+        }
+        /* -------- 自助注册开关（独立接口）--------
+         * 为什么单独拎出来：开关以前只藏在「平台托管密钥池」面板里，那个面板要
+         * settings.keys —— 运营/运维/客服都看不到，于是「谁能让 APP 出现注册入口」
+         * 变成超管专属。开关本身不是密钥，不该和高危密钥绑在一起。 */
+        if (p === '/api/platform/register-switch' && req.method === 'GET') {
+          if (!requirePerm(res, ctx, 'ops.register.switch')) return;
+          const sys = store.getMeta('system', {}) || {};
+          return json(res, 200, { code: 200, data: {
+            allowSelfRegister: selfRegisterOpen(),
+            maintenance: sys.maintenance === true,
+            // 给界面一句人话，避免运营自己猜「为什么入口还是不显示」
+            effective: selfRegisterOpen() && sys.maintenance !== true,
+          } });
+        }
+        if (p === '/api/platform/register-switch' && req.method === 'POST') {
+          if (!requirePerm(res, ctx, 'ops.register.switch')) return;
+          requirePlatform();
+          const want = data.allowSelfRegister === true;
+          const prev = selfRegisterOpen();
+          withTenant(PLATFORM_TENANT, () => {
+            // allowSelfRegisterExplicit 让「关」能压过 env 兜底（ZX_ALLOW_SELF_REGISTER=1）
+            mergeSettings({ allowSelfRegister: want, allowSelfRegisterExplicit: want });
+            saveDB();
+          });
+          if (want !== prev) {
+            store.audit(ctx, '平台', '自助注册开关', want ? '开' : '关',
+              '允许自助注册试用由' + (prev ? '开' : '关') + '改为' + (want ? '开' : '关') + '（关=人工模式，账号由平台开通；APP 登录页入口随之显隐）', ctx.ip);
+          }
+          const sys = store.getMeta('system', {}) || {};
+          return json(res, 200, {
+            code: 200,
+            msg: want ? '已开启自助注册，APP 登录页会出现「免费开通」入口' : '已关闭自助注册，APP 登录页只保留登录',
+            data: { allowSelfRegister: selfRegisterOpen(), maintenance: sys.maintenance === true, effective: selfRegisterOpen() && sys.maintenance !== true },
+          });
         }
         /* -------- 平台白标 OEM 品牌管理（强制平台上下文，防 impersonate 读写错租户） -------- */
         if (p === '/api/platform/brands' && req.method === 'GET') {
