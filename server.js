@@ -39,6 +39,8 @@ const pricing = require('./lib/pricing');
 const insights = require('./lib/platform-insights');
 const padmin = require('./lib/platform-admin');
 const panaly = require('./lib/platform-analytics');
+const assetOrigin = require('./lib/asset-origin');
+const balDetail = require('./lib/balance-detail');
 const backupLib = require('./lib/backup');
 const payLib = require('./lib/payment');
 const clientPackager = require('./lib/client-packager');
@@ -350,7 +352,7 @@ function seed() {
         createdAt: now()
       },
       ...(privatePack ? [{
-        id: uid(), name: '示例 · 私域经营打法《不出门、不开口、可复制》', seatId: '', platform: '抖音',
+        id: uid(), name: '示例 · 私域经营打法《不出门、不开口、可复制》', seatId: '', platform: '抖音', origin: 'preset',
         liveUrl: 'https://live.douyin.com/000000000', roomId: '000000000',
         scriptId: privatePackScriptId, status: '未开播', mode: '全自动',
         liveType: '普通', industry: '私域经营打法',
@@ -1186,10 +1188,16 @@ function blankTenantData(companyName, adminUser, brand) {
     // 系统预置音色目录（带货/普通话/方言/多语种/特色），新租户开箱即有
     voicePresets.ensurePresets(base.voiceClones, uid, now);
     base.liveSeats = [
-      { id: uid(), name: '1号直播机位（试用）', platform: '抖音', accountName: '待绑定直播间', status: '空闲', hours: trialHours, expiry: new Date(Date.now() + ((b.trial && b.trial.days) || 14) * 86400000).toISOString().slice(0, 10), createdAt: now() }
+      {
+        id: uid(), name: '1号直播机位（试用）', platform: '抖音', accountName: '待绑定直播间',
+        // 试用席位开箱即是「已激活」：时长已经在 trialLedgersFor 里发过一次，
+        // 再点「激活」绝不能二次发放（见 activateSeat 的幂等保护）。
+        status: '空闲', origin: 'preset', grantedLedgerId: null, activatedAt: null,
+        hours: trialHours, expiry: new Date(Date.now() + ((b.trial && b.trial.days) || 14) * 86400000).toISOString().slice(0, 10), createdAt: now()
+      }
     ];
     base.products = [
-      { id: uid(), name: '夏季冰丝防晒衣（示例商品）', price: 79, unit: '件', status: '在售', sellingPoints: ['UPF50+全波段防晒', '凉感透气不闷汗', '支持7天无理由退换'], notes: '点击可修改为您的真实商品', createdAt: now() }
+      { id: uid(), name: '夏季冰丝防晒衣（示例商品）', price: 79, unit: '件', status: '在售', origin: 'preset', sellingPoints: ['UPF50+全波段防晒', '凉感透气不闷汗', '支持7天无理由退换'], notes: '点击可修改为您的真实商品', createdAt: now() }
     ];
     base.autoReplies = [
       { id: uid(), type: '关键词', keyword: '多少钱|价格|优惠', reply: '亲，今天直播间专属优惠价，点左下角小黄车看规格和立减券哦~', enabled: '启用', matchType: '包含', priority: 10, minIntervalSeconds: 12, createdAt: now() },
@@ -1203,12 +1211,14 @@ function blankTenantData(companyName, adminUser, brand) {
       const packScriptId = uid();
       base.scripts = [{
         id: packScriptId, scene: '普通直播', product: '私域经营打法',
+        origin: 'preset',
         industry: '私域经营打法', type: '行业模板', source: 'industry-pack',
         content: packBlocks.map((b) => '【' + b.name + '】' + b.text).join('\n\n'),
         riskLevel: 'ok', createdAt: now(),
       }];
       base.liveTasks = [{
         id: uid(), name: '示例 · 私域经营打法《不出门、不开口、可复制》', seatId: '', platform: '抖音',
+        origin: 'preset',   // 系统预置样例：不计入「我的开播任务」，可一键清理
         liveUrl: 'https://live.douyin.com/000000000', roomId: '000000000',
         scriptId: packScriptId, status: '未开播', mode: '全自动',
         liveType: '普通', industry: '私域经营打法',
@@ -2887,6 +2897,7 @@ async function handleAction(action, p, req) {
         const r = mergeRecord(base, patch, schemaOf('liveTasks'));
         task = Object.assign(base, r.record);
         if (!task.name) task.name = '未命名开播任务';
+        task.origin = 'user';        // 客户自建：计入「我的开播任务」
         DB.liveTasks.unshift(task);
       }
       let tl = eng.buildTimeline(task.stream || []);
@@ -3085,6 +3096,7 @@ async function handleAction(action, p, req) {
         status: eng.STATUS.IDLE,
       };
       const cloned = Object.assign(base, clonePatch);
+      cloned.origin = 'user';        // 一键复播出来的也是客户自己的
       hydrateTaskPools(cloned);
       DB.liveTasks.unshift(cloned);
       logTask('AI直播', '一键复播', cloned.name);
@@ -3360,7 +3372,7 @@ async function handleAction(action, p, req) {
       if (!card) throw new Error('位卡不存在');
       if (card.status === '已使用') throw new Error('该位卡已被使用');
       card.status = '已使用'; card.usedAt = now();
-      const seat = { id: uid(), name: '位卡兑换-' + card.code, phone: p.phone || '', status: '已激活', expiry: '', hours: Number(card.quota) || 100, remark: '来自' + card.source, createdAt: now() };
+      const seat = { id: uid(), name: '位卡兑换-' + card.code, phone: p.phone || '', status: '已激活', expiry: '', hours: Number(card.quota) || 100, remark: '来自' + card.source, origin: 'user', settledAt: now(), grantedHours: Number(card.quota) || 100, createdAt: now() };
       DB.liveSeats.unshift(seat);
       DB.ledgers.unshift({ id: uid(), type: '直播时长', direction: '收入', amount: seat.hours, reason: '位卡兑换 ' + card.code, bizType: '兑换', createdAt: now() });
       logTask('直播位卡', '兑换', card.code + ' → ' + seat.hours + ' 小时'); saveDB(); return { item: seat };
@@ -3368,9 +3380,31 @@ async function handleAction(action, p, req) {
     case 'activateSeat': {
       const seat = (DB.liveSeats || []).find(x => x.id === p.id);
       if (!seat) throw new Error('直播位不存在');
-      seat.status = '已激活'; seat.activatedAt = now();
-      DB.ledgers.unshift({ id: uid(), type: '直播时长', direction: '收入', amount: Number(seat.hours) || 0, reason: '直播位激活 ' + seat.name, bizType: '赠送', createdAt: now() });
-      logTask('运营台', '激活直播位', seat.name); saveDB(); return { item: seat };
+      /*
+       * 幂等保护（2026-12-06 修复）：
+       * 之前这里对同一个 id 每调用一次就 unshift 一条「直播位激活 +hours」，
+       * 重复点击 / 请求重放 / 前端状态回滚后再点，都能给账户无限加时长，
+       * 账本被污染（实测连点三次 10h → 40h）。现在：
+       *   · 已激活 → 不再入账，只返回结果（幂等）
+       *   · 是否发过用 settled 标记判断：grantedLedgerId 或 settledAt
+       */
+      const settled = !!(seat.grantedLedgerId || seat.settledAt);
+      if (seat.status === '已激活' && settled) {
+        return { item: seat, activated: false, grantedHours: 0, msg: '该直播位已激活，时长已在上次发放，本次不重复入账' };
+      }
+      const grantHours = Number(seat.hours) || 0;
+      const ledgerId = 'ledger-' + uid();
+      seat.status = '已激活';
+      seat.activatedAt = seat.activatedAt || now();
+      seat.settledAt = now();
+      seat.grantedLedgerId = ledgerId;
+      seat.grantedHours = grantHours;
+      if (grantHours > 0) {
+        DB.ledgers.unshift({ id: ledgerId, type: '直播时长', direction: '收入', amount: grantHours, reason: '直播位激活 ' + seat.name, bizType: '赠送', createdAt: now(), seatId: seat.id });
+      }
+      logTask('运营台', '激活直播位', seat.name + '（+ ' + grantHours + ' 小时，仅此一次）');
+      saveDB();
+      return { item: seat, activated: true, grantedHours: grantHours, msg: '直播位已激活，' + (grantHours > 0 ? ('发放 ' + grantHours + ' 小时（仅此一次）') : '无附加时长') };
     }
 
     /* ---- 财务 / 系统动作 ---- */
@@ -3783,6 +3817,7 @@ async function handleAction(action, p, req) {
         schedule: tpl.schedule ? JSON.parse(JSON.stringify(tpl.schedule)) : {},
         semiAutoReply: !!tpl.semiAutoReply,
         status: '待开播',
+        origin: 'user',              // 套用模板是客户主动行为
         createdAt: now(),
       };
       if (!t.stream.length && t.scriptId) {
@@ -4378,6 +4413,13 @@ function clientMeta(req) {
     isPlatform: ctx.tenantId === PLATFORM_TENANT,
     // 平台账号额外下发权限点与系统开关：前端按 perms 渲染，后端仍然逐接口校验
     authz: ctx.tenantId === PLATFORM_TENANT ? platformAuthz(ctx) : null,
+    // 资产归属统计（预置样例 vs 客户自建），前端首页据此显示「我的」数量
+    assetCounts: {
+      liveTasks: assetOrigin.splitCount('liveTasks', DB.liveTasks || []),
+      products: assetOrigin.splitCount('products', DB.products || []),
+      scripts: assetOrigin.splitCount('scripts', DB.scripts || []),
+      liveSeats: assetOrigin.splitCount('liveSeats', DB.liveSeats || []),
+    },
   };
 }
 
@@ -4598,6 +4640,57 @@ async function doRegister(req, res, data) {
       trial: brand.trial,
     }
   });
+}
+
+/**
+ * 预置样例资产汇总：告诉客户「你有几条是自己的、几条是系统给的」。
+ * 首页的「开播任务 6」就应该显示 mine；preset 单独挂个「含 N 个示例」。
+ */
+function presetAssetsSummary() {
+  const cols = {
+    liveTasks: assetOrigin.splitCount('liveTasks', DB.liveTasks || []),
+    products: assetOrigin.splitCount('products', DB.products || []),
+    scripts: assetOrigin.splitCount('scripts', DB.scripts || []),
+    liveSeats: assetOrigin.splitCount('liveSeats', DB.liveSeats || []),
+  };
+  return {
+    collections: cols,
+    presetTotal: Object.keys(cols).reduce((s, k) => s + cols[k].preset, 0),
+    hint: '预置样例只在「我的」统计之外展示，可一键清理；清理不影响余额与直播记录。',
+  };
+}
+
+/**
+ * 清理预置样例。默认只清 liveTasks / products / scripts，
+ * 直播位（liveSeats）一律不自动删：可能已被绑定或发过时长，动了会破坏对账。
+ */
+function clearPresetAssets(kinds) {
+  const allow = ['liveTasks', 'products', 'scripts'];
+  const detail = [];
+  const kept = [];
+  let removed = 0;
+  for (const k of (Array.isArray(kinds) ? kinds : [])) {
+    if (!allow.includes(k)) {
+      kept.push(k);
+      continue;
+    }
+    const before = (DB[k] || []).length;
+    const ids = new Set(assetOrigin.presetIds(k, DB[k] || []));
+    if (!ids.size) continue;
+    DB[k] = (DB[k] || []).filter((x) => !ids.has(String(x.id || '')));
+    const n = before - DB[k].length;
+    removed += n;
+    detail.push(k + ' 删除 ' + n + ' 条');
+  }
+  // 预置话术被清掉后，引用它的预置任务也要一起走（否则任务空转）
+  if (kinds.includes('scripts')) {
+    const taskIds = new Set(assetOrigin.presetIds('liveTasks', DB.liveTasks || []));
+    if (taskIds.size) {
+      DB.liveTasks = (DB.liveTasks || []).filter((t) => !(taskIds.has(String(t.id || '')) && !(t.stream || []).length));
+    }
+  }
+  saveDB();
+  return { removed, detail, kept: Array.from(new Set(kept)), ok: true };
 }
 
 function requirePlatform() {
@@ -5051,6 +5144,52 @@ const server = http.createServer(async (req, res) => {
           } });
         }
 
+        /* -------- 余额明细（对账下钻）--------
+         * 首页「可用直播时长余额 205.1 小时」必须能点开看构成，否则客户无法自证。
+         * type 不传 = 返回全部 5 类余额摘要；传了 = 该类型的分页明细。
+         */
+        if (p === '/api/ledgers' && req.method === 'GET') {
+          const type = String(u.searchParams.get('type') || '').trim();
+          const ledgers = DB.ledgers || [];
+          const range = {
+            from: String(u.searchParams.get('from') || ''),
+            to: String(u.searchParams.get('to') || ''),
+          };
+          if (!type) {
+            const all = balDetail.balanceDetailAll(ledgers, { from: range.from, to: range.to, recent: 3 });
+            return json(res, 200, { code: 200, data: {
+              balances: insights.balanceMap(ledgers),
+              types: balDetail.TYPES.map((t) => Object.assign({ type: t }, all[t])),
+              range,
+            } });
+          }
+          if (!balDetail.TYPES.includes(type)) {
+            return json(res, 400, { code: 400, msg: '不支持的余额类型：' + type + '（可选：' + balDetail.TYPES.join(' / ') + '）' });
+          }
+          const d = balDetail.balanceDetail(ledgers, type, {
+            from: range.from, to: range.to,
+            limit: u.searchParams.get('limit') || 50,
+            offset: u.searchParams.get('offset') || 0,
+          });
+          return json(res, 200, { code: 200, data: d });
+        }
+
+        /* -------- 预置样例资产：统计 / 一键清理 -------- */
+        if (p === '/api/presets' && req.method === 'GET') {
+          return json(res, 200, { code: 200, data: presetAssetsSummary() });
+        }
+        if (p === '/api/presets/clear' && req.method === 'POST') {
+          if (!isAdmin(ctx.role)) return json(res, 403, { code: 403, msg: '仅管理员可清理预置样例' });
+          const kinds = Array.isArray(data.kinds) && data.kinds.length ? data.kinds : ['liveTasks', 'products', 'scripts'];
+          const out = clearPresetAssets(kinds);
+          store.audit(ctx, '系统', '清理预置样例资产', out.removed + ' 条', out.detail.join('；'), ctx.ip);
+          return json(res, 200, {
+            code: 200,
+            msg: '已清理 ' + out.removed + ' 条预置样例' + (out.kept.length ? ('（保留 ' + out.kept.join('、') + '）') : ''),
+            data: out,
+          });
+        }
+
         /* -------- 对账报表 -------- */
         if (p === '/api/billing/statement' && req.method === 'GET') {
           return json(res, 200, { code: 200, data: statementFor(u.searchParams.get('from'), u.searchParams.get('to')) });
@@ -5092,6 +5231,18 @@ const server = http.createServer(async (req, res) => {
           (safe.socialAccounts || []).forEach(a => { if (a.accessToken) a.accessToken = '******'; if (a.refreshToken) a.refreshToken = '******'; });
           (safe.users || []).forEach(x => { delete x.password; });
           safe.__ctx = clientMeta(req);
+          // 归属统计：前端首页「开播任务」只算自建，预置样例单独标注（口径见 lib/asset-origin.js）
+          safe.__ctx.assetCounts = {
+            liveTasks: assetOrigin.splitCount('liveTasks', safe.liveTasks || []),
+            products: assetOrigin.splitCount('products', safe.products || []),
+            scripts: assetOrigin.splitCount('scripts', safe.scripts || []),
+            liveSeats: assetOrigin.splitCount('liveSeats', safe.liveSeats || []),
+          };
+          // 每条记录带上 origin，前端直接按字段渲染「示例」徽章，不再自己猜名字
+          safe.liveTasks = assetOrigin.tagCollection('liveTasks', safe.liveTasks || []);
+          safe.liveSeats = assetOrigin.tagCollection('liveSeats', safe.liveSeats || []);
+          safe.products = assetOrigin.tagCollection('products', safe.products || []);
+          safe.scripts = assetOrigin.tagCollection('scripts', safe.scripts || []);
           // 平台公告：全局表按人群过滤，不占租户 notices（租户自己的通知仍走 notices）
           try { safe.announcements = store.announcementsFor(store.getTenant(ctx.dataTenant) || {}); }
           catch (e) { safe.announcements = []; }
