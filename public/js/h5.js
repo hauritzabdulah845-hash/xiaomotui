@@ -5615,7 +5615,7 @@
       return '发现新版本 ' + (r.versionName ? ('v' + r.versionName) : ('code ' + (r.versionCode || ''))) + '，点此升级';
     }
     if (UPDATE_STATE.hasWebReload) {
-      return '发现页面新版本，点击刷新生效';
+      return '发现新版本 ' + (r.webVersion ? ('v' + r.webVersion) : '页面') + '，点击刷新生效';
     }
     if (UPDATE_STATE.hasWebNotice) {
       return '功能已更新' + (r.webVersion ? (' v' + r.webVersion) : '') + '，点此查看说明';
@@ -5666,7 +5666,7 @@
     const verLabel = v.webVersion ? ('v' + v.webVersion) : '新版';
     const notes = String(v.webChangelog || '').trim();
     openSheet(
-      needReload ? ('发现页面新版本 · ' + verLabel) : ('功能已更新 · ' + verLabel),
+      needReload ? ('发现新版本 ' + verLabel) : ('功能已更新 · ' + verLabel),
       `
         <div class="card" style="margin:0">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">
@@ -5826,15 +5826,20 @@
         footBtns.push(`<a class="m-btn primary block" href="${esc(apkHref)}" target="_blank" rel="noopener" style="text-decoration:none">下载 Android 版</a>`);
       }
 
+      /* v2.6 P1-2：商户语言 + 带版本号（H5 与 APK 分开说，不混在一起） */
+      const webBody = st.hasWebReload
+        ? '服务端已发布新版页面，点击下方「立即刷新页面」即可体验。'
+        : ((st.hasWebNotice && v.webChangelog) ? v.webChangelog : ('已是最新版本 ' + webVerLabel + '，无需重新下载安装包。'));
+
       openSheet(
-        st.hasApkUpdate ? ('发现新版本 · ' + remoteApkLabel) : (st.hasWebReload ? '发现页面新版本' : '版本检查'),
+        st.hasApkUpdate ? ('发现新版本 ' + remoteApkLabel) : (st.hasWebReload ? ('发现新版本 ' + webVerLabel) : ('已是最新版本 ' + webVerLabel)),
         `
           <div class="card" style="margin:0 0 10px">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px">
               <b>页面功能（H5）· ${esc(webVerLabel)}</b>
               ${webPill}
             </div>
-            <div style="font-size:12.5px;color:var(--ink-2);white-space:pre-wrap;line-height:1.65">${esc(v.webChangelog || (st.hasWebReload ? '服务端已发布新版页面，点击下方「立即刷新页面」即可体验。' : '当前页面已与服务端同步，无需重新下载安装包。'))}</div>
+            <div style="font-size:12.5px;color:var(--ink-2);white-space:pre-wrap;line-height:1.65">${esc(webBody)}</div>
           </div>
           <div class="card" style="margin:0">${apkSection}</div>
         `,
@@ -5855,19 +5860,121 @@
     }
   }
 
-  function openHelpPrivacySheet() {
+  /** v2.6 P1-2：「2026-12-07」→「12月7日修改」（纯函数，便于测试；与 lib/legal-docs.js 同口径） */
+  function formatLegalUpdatedLabel(iso) {
+    const s = String(iso || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return '';
+    const d = new Date(s + 'T00:00:00.000Z');
+    if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== s) return '';
+    const m = s.split('-');
+    return Number(m[1]) + '月' + Number(m[2]) + '日修改';
+  }
+
+  /** v2.6 P1-2：用户协议 / 隐私政策修改日期（服务端 /api/legal，失败时不显示假日期） */
+  async function loadLegalMetaH5() {
+    if (STATE.legalMeta) return STATE.legalMeta;
+    try {
+      const d = await api('/api/legal', 'GET');
+      STATE.legalMeta = d || {};
+    } catch (e) { STATE.legalMeta = {}; }
+    return STATE.legalMeta;
+  }
+
+  function legalDateLabelH5(key) {
+    const meta = STATE.legalMeta || {};
+    const doc = meta[key] || {};
+    if (doc.updatedLabel) return doc.updatedLabel;
+    if (doc.updatedAt) return formatLegalUpdatedLabel(doc.updatedAt);
+    return '';
+  }
+
+  function openUserAgreementSheet() {
     const br = STATE.brand || (STATE.ctx && STATE.ctx.brand) || {};
     openSheet(
-      '帮助与隐私说明',
+      '用户协议',
       `
+        <div style="font-size:12px;color:var(--ink-3);margin-bottom:10px" id="legalUaDate">${esc(legalDateLabelH5('userAgreement') || '修改日期加载中…')}</div>
+        <div class="rules-sec">
+          <h4>一、服务内容</h4>
+          <ul>
+            <li>智讯云播为商户提供直播话术生成、声音克隆、AI 直播播控等服务，具体功能以当前开通的版本为准。</li>
+            <li>服务依赖网络与第三方直播平台，平台规则或网络原因导致的中断，平台会尽力恢复。</li>
+          </ul>
+        </div>
+        <div class="rules-sec">
+          <h4>二、账号与安全</h4>
+          <ul>
+            <li>账号仅供本企业使用，请妥善保管登录密码；使用初始密码登录后须按提示修改。</li>
+            <li>实名证件号、授权令牌等敏感信息在服务端加密存储并脱敏展示。</li>
+          </ul>
+        </div>
+        <div class="rules-sec">
+          <h4>三、合规使用</h4>
+          <ul>
+            <li>话术与直播内容须遵守法律法规与直播平台规范，不得含有违禁词、虚假宣传与导流话术。</li>
+            <li>违规内容一经发现，平台有权下线相关话术或暂停播控服务。</li>
+          </ul>
+        </div>
+        <div class="rules-sec">
+          <h4>四、算力与计费</h4>
+          <ul>
+            <li>算力按实际使用扣减（话术改写、语音合成、开播消耗等），卡密兑换后计入余额。</li>
+            <li>价格以购买 / 兑换页展示为准，兑换成功后不支持退回。</li>
+          </ul>
+        </div>
+        <div class="rules-sec">
+          <h4>五、责任</h4>
+          <ul>
+            <li>商户对自行上传的商品信息、话术内容与直播行为负责，因内容不实引发的纠纷由商户自行承担。</li>
+          </ul>
+        </div>
+        ${br.icpNote ? `<div style="font-size:11.5px;color:var(--ink-3);text-align:center;margin-top:8px">${esc(br.icpNote)}</div>` : ''}
+      `,
+      `<button class="m-btn primary block" id="uaClose">知道了</button>`,
+      () => {
+        $('#uaClose').onclick = closeSheet;
+        loadLegalMetaH5().then(() => {
+          const el = $('#legalUaDate');
+          if (el) el.textContent = legalDateLabelH5('userAgreement') || '修改日期暂未公布';
+        });
+      }
+    );
+  }
+
+  function openPrivacyPolicySheet() {
+    const br = STATE.brand || (STATE.ctx && STATE.ctx.brand) || {};
+    openSheet(
+      '隐私政策',
+      `
+        <div style="font-size:12px;color:var(--ink-3);margin-bottom:10px" id="legalPpDate">${esc(legalDateLabelH5('privacyPolicy') || '修改日期加载中…')}</div>
         <div class="rules-sec">
           <h4>数据与隐私保护</h4>
           <ul>
             <li>实名证件号、授权令牌等敏感字段在服务端加密存储并脱敏展示。</li>
             <li>人声样本仅用于当前企业账号下的音色复刻与合成预览，不跨企业共享。</li>
             <li>您可随时在「音色库」删除已克隆音色，远端音色将同步清理。</li>
+            <li>话术生成记录保留 90 天，超期由服务端自动清理；您也可随时在话术历史页清空记录。</li>
+            <li>您的业务数据不出售、不共享给无关第三方；法律法规另有要求时除外。</li>
           </ul>
         </div>
+        ${br.icpNote ? `<div style="font-size:11.5px;color:var(--ink-3);text-align:center;margin-top:8px">${esc(br.icpNote)}</div>` : ''}
+      `,
+      `<button class="m-btn primary block" id="ppClose">知道了</button>`,
+      () => {
+        $('#ppClose').onclick = closeSheet;
+        loadLegalMetaH5().then(() => {
+          const el = $('#legalPpDate');
+          if (el) el.textContent = legalDateLabelH5('privacyPolicy') || '修改日期暂未公布';
+        });
+      }
+    );
+  }
+
+  function openHelpSheet() {
+    const br = STATE.brand || (STATE.ctx && STATE.ctx.brand) || {};
+    openSheet(
+      '使用帮助',
+      `
         <div class="rules-sec">
           <h4>快速排查</h4>
           <ul>
@@ -5902,13 +6009,50 @@
         </div>
 
         <div class="card" style="margin:0 0 12px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+            <div>
+              <div style="font-size:14px;font-weight:700" id="setVerMain">当前版本 加载中…</div>
+              <div style="font-size:12px;color:var(--ink-3);margin-top:2px" id="setVerSub">正在读取版本信息…</div>
+            </div>
+            <button class="m-btn sm" id="setVerCheckBtn">${IC.refresh} 检查更新</button>
+          </div>
+        </div>
+
+        <div class="card" style="margin:0 0 12px">
           <div class="card-title" style="margin-bottom:10px">账号与安全</div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
             <button class="m-btn sm" id="minePwdBtn">${IC.lock} 修改登录密码</button>
             <button class="m-btn sm" id="mineSwitchAccBtn">${IC.swap} 切换账号</button>
             <button class="m-btn sm" id="mineVerBtn" style="position:relative">${IC.refresh} 检查更新<i class="upd-dot-corner" id="mineVerDot" style="display:${UPDATE_STATE.hasAnyBadge ? 'inline-block' : 'none'}"></i></button>
-            <button class="m-btn sm" id="minePrivacyBtn">${IC.shield} 帮助与隐私</button>
           </div>
+        </div>
+
+        <div class="card" style="margin:0 0 12px">
+          <div class="card-title" style="margin-bottom:10px">协议、隐私与帮助</div>
+          <button class="mine-menu-row" id="mineAgreementBtn" style="width:100%">
+            <span class="mine-menu-ico amber">${IC.fileText}</span>
+            <span class="mine-menu-text">
+              <b>用户协议</b>
+              <small id="mineAgreementDate">修改日期加载中…</small>
+            </span>
+            <span class="mine-menu-arrow">›</span>
+          </button>
+          <button class="mine-menu-row" id="minePrivacyBtn" style="width:100%">
+            <span class="mine-menu-ico mint">${IC.shield}</span>
+            <span class="mine-menu-text">
+              <b>隐私政策</b>
+              <small id="minePrivacyDate">修改日期加载中…</small>
+            </span>
+            <span class="mine-menu-arrow">›</span>
+          </button>
+          <button class="mine-menu-row" id="mineHelpBtn" style="width:100%">
+            <span class="mine-menu-ico violet">${IC.list}</span>
+            <span class="mine-menu-text">
+              <b>使用帮助</b>
+              <small>无声音 / 无弹幕快速排查</small>
+            </span>
+            <span class="mine-menu-arrow">›</span>
+          </button>
         </div>
 
         <div class="card" style="margin:0 0 12px">
@@ -5941,7 +6085,34 @@
         $('#minePwdBtn').onclick = openChangePwdSheet;
         $('#mineSwitchAccBtn').onclick = openAccountSwitchSheet;
         $('#mineVerBtn').onclick = checkAppUpdateH5;
-        $('#minePrivacyBtn').onclick = openHelpPrivacySheet;
+        $('#setVerCheckBtn').onclick = checkAppUpdateH5;
+        $('#mineAgreementBtn').onclick = openUserAgreementSheet;
+        $('#minePrivacyBtn').onclick = openPrivacyPolicySheet;
+        $('#mineHelpBtn').onclick = openHelpSheet;
+        /* v2.6 P1-2：设置页版本行（服务端真实版本，H5 与 APK 分开显示）与协议修改日期 */
+        (async () => {
+          try {
+            const v = await api('/api/app/version', 'GET');
+            const main = $('#setVerMain');
+            const sub = $('#setVerSub');
+            if (!main || !sub) return;
+            const web = String((v && v.webVersion) || '').trim();
+            main.textContent = web ? ('当前版本 v' + web) : '当前版本';
+            const apk = (v && v.enabled && Number(v.versionCode) > 0)
+              ? ('Android 客户端 v' + String(v.versionName || '').trim() + ' (code ' + Number(v.versionCode) + ')')
+              : 'Android 客户端：暂未发布安装包';
+            sub.textContent = (web ? ('页面版本（H5）v' + web) : '页面版本（H5）') + ' · ' + apk;
+          } catch (e) {
+            const sub = $('#setVerSub');
+            if (sub) sub.textContent = '版本信息读取失败，请点「检查更新」重试';
+          }
+        })();
+        loadLegalMetaH5().then(() => {
+          const ua = $('#mineAgreementDate');
+          if (ua) ua.textContent = legalDateLabelH5('userAgreement') || '修改日期暂未公布';
+          const pp = $('#minePrivacyDate');
+          if (pp) pp.textContent = legalDateLabelH5('privacyPolicy') || '修改日期暂未公布';
+        });
         $('#mineClientsBtn').onclick = openClientsSheet;
         $('#mineCapsBtn').onclick = openPlatformCapsSheet;
         $('#minePreflightBtn').onclick = openPreflightTemplateSheet;
