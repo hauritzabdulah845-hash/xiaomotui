@@ -4022,11 +4022,15 @@
           <div class="vc-lib-group">
             ${clonedVoices.map((v) => {
               const remainRetrain = Math.max(0, 15 - (Number(v.trainCount) || 0));
+              // v2.6 P0-2：演示模式（未提交云端、无 providerVoiceId）不标「已就绪」，
+              // 只标「本地建档」，避免看起来像已完成真复刻；真复刻完成才标已就绪。
               const badge = v.status === '训练失败'
                 ? '<span class="pill danger">训练失败</span>'
                 : (v.status === '训练中'
                   ? `<span class="pill warn">复刻中${v.pollCount ? ' · ' + v.pollCount + '次' : ''}</span>`
-                  : '<span class="pill ok">已就绪</span>');
+                  : (v.mode === 'demo'
+                    ? '<span class="pill muted">本地建档</span>'
+                    : '<span class="pill ok">已就绪</span>'));
               return `
                 <div class="vc-lib-row ${VOICE_PLAYER.voiceId === v.id ? 'selected' : ''}" data-vid="${esc(v.id)}" style="flex-direction:column;align-items:stretch;gap:8px">
                   <div style="display:flex;align-items:center;gap:12px">
