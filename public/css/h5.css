@@ -28,7 +28,7 @@
   --warn: #f59e0b;
   --grad-brand: linear-gradient(135deg, #0f766e 0%, #12805c 50%, #15803d 100%);
   --grad-accent: linear-gradient(135deg, #6d28d9 0%, #9333ea 100%);
-  --grad-live: linear-gradient(135deg, #f43f5e 0%, #ec4899 55%, #8b5cf6 100%);
+  --grad-live: linear-gradient(135deg, #dc2626 0%, #be123c 100%);
   --grad-card: linear-gradient(160deg, rgba(20, 184, 166, 0.16) 0%, rgba(10, 31, 26, 0.92) 55%, rgba(34, 197, 94, 0.08) 100%);
   --grad-gold: linear-gradient(135deg, rgba(245, 158, 11, 0.22) 0%, rgba(14, 42, 35, 0.92) 100%);
   --radius-xl: 20px;
@@ -2888,7 +2888,7 @@ html[data-theme="light"] {
   --warn: #d97706;
   --green: #059669;
   --red: #dc2626;
-  --grad-brand: linear-gradient(135deg, #4b78f8 0%, #5b87ff 100%);
+  --grad-brand: linear-gradient(135deg, #3b5fd9 0%, #2f54c8 100%);
   --grad-accent: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%);
   --grad-card: linear-gradient(160deg, #ffffff 0%, #f5f8ff 100%);
   --grad-gold: linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%);
@@ -3095,7 +3095,7 @@ html[data-theme="light"] .seg-btn {
   color: var(--ink-2);
 }
 html[data-theme="light"] .seg-btn.active {
-  background: var(--brand);
+  background: #2f5fe0;
   color: #fff;
 }
 html[data-theme="light"] .sheet-mask {
@@ -3239,6 +3239,76 @@ html[data-theme="light"] .app-viewport {
   height: 7px;
   border-radius: 50%;
   background: #ef4444;
+}
+
+/* ==========================================================================
+   直播中控锁死深色卡片（方案 B，v2.6 对比度修复）
+   直播中控按深色设计；浅色主题下不再用浅底洗掉深色盒：.stage-monitor
+   及其子盒、弹幕流、播报模式卡片、话术段落卡在两主题下都保持深底浅字。
+   此块必须放在浅色覆盖块之后；其中 html[data-theme="light"] 前缀规则用于
+   压过浅色块里 .feed-item.reply b / .pill 的覆盖。深色主题下这些值与
+   :root 变量一致，渲染不变。贴链接入口（已有 !important 浅色覆盖）不动。
+   ========================================================================== */
+
+/* 监视器本体：实色深底（取代原来 var(--bg-1)，浅色下是白色） */
+.stage-monitor {
+  background:
+    radial-gradient(240px circle at 85% 15%, rgba(20, 184, 166, 0.22), transparent 70%),
+    radial-gradient(200px circle at 15% 90%, rgba(45, 212, 191, 0.16), transparent 70%),
+    #0a1f1a;
+}
+.stage-monitor.is-live {
+  background:
+    radial-gradient(260px circle at 85% 12%, rgba(244, 63, 94, 0.20), transparent 70%),
+    radial-gradient(220px circle at 15% 90%, rgba(20, 184, 166, 0.20), transparent 70%),
+    #0a1f1a;
+}
+
+/* 监视器内用主题变量的字：锁死深色主题值（浅色下 --ink-2/--ink-3 是深灰字） */
+.stage-monitor .voice-chip { color: #a9dccb; }
+.stage-monitor .prompter-meta,
+.stage-monitor .prompter-text.idle { color: #84bfa9; }
+
+/* 监视器顶部普通胶囊（播报模式名）：锁回深色青绿胶囊；状态胶囊 .live/.warn/.muted/.ok/.danger 自带底色，不动 */
+html[data-theme="light"] .stage-monitor .pill:not(.live):not(.warn):not(.muted):not(.ok):not(.danger) {
+  background: rgba(20, 184, 166, 0.16);
+  color: #5eead4;
+  border-color: rgba(20, 184, 166, 0.26);
+}
+
+/* 弹幕流：实色深底 + 浅字（原来半透明深底叠浅色卡面会被洗成中灰） */
+.feed-item {
+  background: #0a1f1a;
+  border-color: rgba(94, 234, 212, 0.08);
+  color: #a9dccb;
+}
+.feed-item b { color: #6ee7b7; }
+.feed-item.reply {
+  background: #0a1f1a;
+  border-color: rgba(16, 185, 129, 0.45);
+}
+.feed-item.reply b { color: #6ee7b7; }
+.feed-item.bullet {
+  background: #0a1f1a;
+  border-color: rgba(20, 184, 166, 0.45);
+}
+html[data-theme="light"] .feed-item.reply b { color: #6ee7b7; }
+
+/* 播报模式卡片（任务编辑抽屉）：锁死深色卡，标题白字、说明浅青灰字 */
+.mode-option {
+  background: #0a1f1a;
+  border-color: rgba(94, 234, 212, 0.13);
+}
+.mode-option.selected {
+  background: rgba(20, 184, 166, 0.16);
+  border-color: #14b8a6;
+}
+.mode-option b { color: #fff; }
+.mode-option span { color: #84bfa9; }
+html[data-theme="light"] .mode-option .pill {
+  background: rgba(20, 184, 166, 0.16);
+  color: #5eead4;
+  border-color: rgba(20, 184, 166, 0.26);
 }
 
 
