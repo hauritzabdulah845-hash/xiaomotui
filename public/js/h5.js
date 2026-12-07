@@ -3107,6 +3107,7 @@
         <button class="m-btn sm" id="btnRewrite" style="padding:10px">${IC.pencil} 口播文案改写</button>
         <button class="m-btn sm" id="btnAuditText" style="padding:10px">${IC.shield} 违禁词合规自检</button>
         <button class="m-btn sm" id="btnPrivateTpl" style="padding:10px">${IC.package} 载入私域8段样板</button>
+        <button class="m-btn sm" id="btnScriptHistory" style="padding:10px">🕘 话术历史记录</button>
       </div>
 
       ${list.length ? list.map((s) => {
@@ -3138,6 +3139,7 @@
     `;
 
     $('#btnGenPro').onclick = openAiScriptSheet;
+    $('#btnScriptHistory').onclick = openScriptHistoryPage;
     renderH5IndustryPacks();
     if ($('#btnVarWiz')) $('#btnVarWiz').onclick = openVariableWizardSheet;
     $('#btnRewrite').onclick = openRewriteSheet;
@@ -3175,6 +3177,119 @@
         } catch (e) { toast(e.message); }
       };
     });
+  }
+
+  /** v2.6 P1-1：话术历史页头行「共 N 条 · 生成记录保留 90 天」（纯函数，便于测试） */
+  function scriptHistorySummaryText(total, retentionDays) {
+    return '共 ' + Math.max(0, Number(total) || 0) + ' 条 · 生成记录保留 ' + (Number(retentionDays) || 90) + ' 天';
+  }
+
+  /** v2.6 P1-1：话术历史记录独立页（总数 / 90 天保留期 / 卡片点开看商品信息与完整话术 / 清空 / 空状态） */
+  function openScriptHistoryPage() {
+    openSheet(
+      '话术历史记录',
+      '<div id="shHistBody" style="font-size:13px;color:var(--ink-3)">加载中…</div>',
+      `<button class="m-btn block" id="shHistClose">关闭</button><button class="m-btn danger block" id="shHistClear">清空记录</button>`,
+      () => {
+        $('#shHistClose').onclick = closeSheet;
+        const load = async () => {
+          const body = $('#shHistBody');
+          if (!body) return;
+          try {
+            const d = await api('/api/scripts/history', 'GET');
+            const items = Array.isArray(d.items) ? d.items : [];
+            const total = Number(d.total != null ? d.total : items.length);
+            const retention = Number(d.retentionDays || 90);
+            body.innerHTML = `
+              <div class="seat-info-box" style="margin:0 0 10px">
+                <div style="font-weight:700;color:var(--ink)">${esc(scriptHistorySummaryText(total, retention))}</div>
+                <div style="font-size:12px;color:var(--ink-3);margin-top:4px">点击卡片可查看商品信息与完整话术 · 以服务端时间为准（服务端时间 ${esc(fmtTime(d.serverNow))}），超过 ${retention} 天的记录自动清理${d.pruned ? ' · 本次已清理过期 ' + Number(d.pruned) + ' 条' : ''}</div>
+              </div>
+              ${items.length ? items.map((s) => `
+                <div class="list-card" data-hist-script="${esc(s.id)}" style="cursor:pointer">
+                  <div class="list-card-top">
+                    <div>
+                      <div class="list-card-title">${esc(s.product || s.scene || '未命名话术')}</div>
+                      <div style="display:flex;gap:5px;margin-top:4px">
+                        <span class="pill">${esc(s.scene || '带货直播')}</span>
+                        <span class="pill muted">${String(s.content || '').length} 字</span>
+                      </div>
+                    </div>
+                    <span style="color:var(--ink-3)">›</span>
+                  </div>
+                  <div class="list-card-desc" style="margin-top:6px">${esc(cut(s.content || '', 80))}</div>
+                  <div class="list-card-foot">
+                    <span>${fmtTime(s.createdAt)}</span>
+                    <span style="color:var(--ink-3)">点击查看完整话术 ›</span>
+                  </div>
+                </div>
+              `).join('') : '<div class="empty-state">暂无话术生成记录<br><span style="font-size:12px">去「AI 多版本写稿」生成第一篇话术后，这里会显示完整记录</span></div>'}
+            `;
+            body.querySelectorAll('[data-hist-script]').forEach((b) => {
+              b.onclick = () => {
+                const s = items.find((x) => x.id === b.dataset.histScript);
+                if (s) openScriptHistoryDetail(s);
+              };
+            });
+          } catch (e) {
+            body.innerHTML = '<div style="color:var(--danger)">加载失败：' + esc(e && e.message ? e.message : e) + '</div>';
+          }
+        };
+        $('#shHistClear').onclick = async () => {
+          if (!(await confirmSheet('确定清空全部话术历史记录吗？清空后无法恢复。', '清空'))) return;
+          try {
+            const r = await api('/api/scripts/history', 'DELETE');
+            toast('已清空话术历史记录（' + (r.cleared != null ? r.cleared : 0) + ' 条）');
+            await load();
+            await reloadDB();
+          } catch (e) { toast(e.message); }
+        };
+        load();
+      }
+    );
+  }
+
+  /** v2.6 P1-1：话术历史卡片详情（商品信息 + 完整话术，可一键建任务） */
+  function openScriptHistoryDetail(s) {
+    const lvlTxt = s.riskLevel === 'hard' ? '含红线词' : (s.riskLevel === 'soft' ? '软提示' : '合规通过');
+    openSheet(
+      '话术详情 · ' + (s.product || s.scene || '未命名话术'),
+      `
+        <div class="card" style="margin:0 0 10px">
+          <div class="card-title" style="margin-bottom:8px">商品信息</div>
+          <div style="font-size:13px;line-height:1.9;color:var(--ink-2)">
+            <div>主推产品：<b style="color:var(--ink)">${esc(s.product || '未填')}</b></div>
+            <div>直播类型：${esc(s.scene || '带货直播')}</div>
+            <div>生成时间：${esc(fmtTime(s.createdAt))}</div>
+            <div>话术字数：${String(s.content || '').length} 字 · 合规：${lvlTxt}</div>
+            ${s.source ? `<div>来源：${esc(s.source)}</div>` : ''}
+          </div>
+        </div>
+        <div class="form-field">
+          <label>完整话术</label>
+          <div class="mono-pre" style="white-space:pre-wrap">${esc(s.content || '')}</div>
+        </div>
+      `,
+      `<button class="m-btn block" id="shdClose">关闭</button><button class="m-btn primary block" id="shdUse">一键建任务</button>`,
+      () => {
+        $('#shdClose').onclick = closeSheet;
+        $('#shdUse').onclick = async () => {
+          try {
+            const r = await api('/api/action/saveLiveTask', 'POST', {
+              name: (s.product || s.scene || '新直播') + ' · 自动场',
+              platform: '抖音',
+              scriptId: s.id,
+              audio: { mode: '5', hostRatio: 30 },
+            });
+            if (r && r.item) STATE.activeTaskId = r.item.id;
+            closeSheet();
+            toast('已用该话术建好开播任务！');
+            await reloadDB();
+            switchTab('live');
+          } catch (e) { toast(e.message); }
+        };
+      }
+    );
   }
 
   /** 图片文件 → 压缩后的 JPEG data URL（最长边 1024） */
@@ -3459,7 +3574,7 @@
       openSheet('AI 话术生成', bodyHTML, footHTML, (body) => {
         if (draft.step === 0) {
           $('#spCancel').onclick = closeSheet;
-          $('#spHistoryBtn').onclick = () => { closeSheet(); switchTab('studio', 'scripts'); };
+          $('#spHistoryBtn').onclick = () => { closeSheet(); openScriptHistoryPage(); };
           $$('[data-pick-scene]', body).forEach((b) => {
             b.onclick = () => {
               draft.title = ($('#spTitle') && $('#spTitle').value.trim()) || '';

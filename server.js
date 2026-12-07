@@ -41,6 +41,7 @@ const padmin = require('./lib/platform-admin');
 const panaly = require('./lib/platform-analytics');
 const assetOrigin = require('./lib/asset-origin');
 const balDetail = require('./lib/balance-detail');
+const scriptHistory = require('./lib/script-history');
 const backupLib = require('./lib/backup');
 const payLib = require('./lib/payment');
 const clientPackager = require('./lib/client-packager');
@@ -6906,6 +6907,30 @@ const server = http.createServer(async (req, res) => {
           const out = await handleAction(name, data, req);
           store.audit(ctx, '动作', name, String(data.id || data.title || data.word || ''), JSON.stringify(data).slice(0, 300), ctx.ip);
           return json(res, 200, { code: 200, data: out });
+        }
+
+        /* -------- v2.6 P1-1 话术历史记录：独立页数据 + 清空 --------
+         * 保留期 90 天，以服务端时间（Date.now()）为准；过期记录在读取时
+         * 由服务端直接清理，前端只按返回的 total / retentionDays / serverNow
+         * 展示，不自己算保留期。清空删全部话术库记录（与话术库同一集合）。 */
+        if (p === '/api/scripts/history' && req.method === 'GET') {
+          const h = scriptHistory.filterScriptHistory(DB.scripts || [], Date.now());
+          if (h.expiredIds.length) {
+            const drop = new Set(h.expiredIds);
+            DB.scripts = (DB.scripts || []).filter((s) => !drop.has(s.id));
+            saveDB();
+          }
+          return json(res, 200, {
+            code: 200,
+            data: { total: h.total, retentionDays: h.retentionDays, serverNow: h.serverNow, pruned: h.expiredCount, items: h.items },
+          });
+        }
+        if (p === '/api/scripts/history' && req.method === 'DELETE') {
+          const cleared = (DB.scripts || []).length;
+          DB.scripts = [];
+          saveDB();
+          store.audit(ctx, '话术库', '清空话术历史', '', '清空 ' + cleared + ' 条', ctx.ip);
+          return json(res, 200, { code: 200, msg: '已清空话术历史记录', data: { cleared } });
         }
 
         /* -------- 通用 CRUD（自动限定在当前租户内） -------- */
