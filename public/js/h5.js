@@ -3404,9 +3404,42 @@
     );
   }
 
+  /**
+   * v2.6 P2-3：生成页内审核复核区 —— “审核存库”不再单独成步，生成成功后直接在
+   * 第 2 步展示：逐版本真实合规自检结果（服务端 generateScriptPro 返回的 risk，
+   * auditText 在入库前已执行，riskLevel 随记录落库）+ 已存入话术库确认 + 版本预览。
+   * level 非 ok 时明确提示，不再像旧第 4 步那样无条件写“已通过敏感词自检”。
+   * 只依赖 esc 与 IC，便于测试抽取。
+   */
+  function wizardAuditReviewHTML(r, meta) {
+    const res = r || {};
+    const vers = Array.isArray(res.versions) ? res.versions : [];
+    const risks = Array.isArray(res.risk) ? res.risk : [];
+    const rank = (x) => (x && x.level === 'hard' ? 2 : (x && x.level === 'soft' ? 1 : 0));
+    const worst = risks.reduce((a, b) => (rank(b) > rank(a) ? b : a), risks[0] || { level: 'ok', summary: '未发现风险表述' });
+    const levelLabel = worst.level === 'hard' ? '发现硬红线表述' : (worst.level === 'soft' ? '含提醒类表述' : '已通过敏感词自检');
+    const cardCls = worst.level === 'hard' ? 'hint-card warn' : 'hint-card ok';
+    const m = meta || {};
+    return `
+      <div class="${cardCls}" style="margin-top:6px">
+        <div class="hint-card-title">${IC.check} 已生成 ${vers.length || 1} 套分段口播稿并存入话术库</div>
+        ${m.scene || m.product ? `<div class="hint-card-body">• 直播类型：${esc(m.scene || '')}${m.product ? ' · 主推商品：' + esc(m.product) : ''}${m.price ? '（' + esc(m.price) + '）' : ''}</div>` : ''}
+        <div class="hint-card-body">来源：${res.source === 'ai' ? 'AI 大模型引擎' : '行业结构化引擎'} · 合规自检：${esc(levelLabel)}</div>
+        ${risks.length ? `<div class="hint-card-body" style="margin-top:4px">${risks.map((rk, i) => `<div>版本 ${i + 1}：${esc(rk.summary || '')}</div>`).join('')}</div>` : ''}
+      </div>
+      ${vers.slice(0, 2).map((v, idx) => `
+        <div class="list-card" style="margin-top:8px">
+          <div class="list-card-title">${esc(v.title || ('版本 ' + (idx + 1)))}</div>
+          <div style="font-size:12px;color:var(--ink-2);line-height:1.6;margin-top:4px;max-height:110px;overflow:hidden">${esc(String(v.content || '').slice(0, 220))}${String(v.content || '').length > 220 ? '…' : ''}</div>
+        </div>
+      `).join('')}
+      ${worst.level === 'hard' ? `<div class="hint-card warn" style="margin-top:8px"><div class="hint-card-body">含硬红线表述，建议在合规工作台改写后再使用；话术已先存入话术库，入库记录标注了风险等级。</div></div>` : ''}
+    `;
+  }
+
   function openAiScriptSheet() {
     const draft = {
-      step: 0, // 0: 选场景类型 | 1: 填商品信息 | 2: AI 生成 | 3: 审核存库
+      step: 0, // 0: 选场景类型 | 1: 填商品信息 | 2: AI 生成·审核存库（P2-3：审核并进生成页，不单独成步）
       title: '',
       scene: '带货直播',
       platform: '抖音',
@@ -3431,7 +3464,7 @@
 
     function renderWizardStep() {
       const products = STATE.db.products || [];
-      let bodyHTML = `${stepBarHTML(['选场景类型', '填商品信息', 'AI 生成', '审核存库'], draft.step)}`;
+      let bodyHTML = `${stepBarHTML(['选场景类型', '填商品信息', 'AI 生成·审核存库'], draft.step)}`;
       let footHTML = '';
 
       if (draft.step === 0) {
@@ -3542,6 +3575,11 @@
         footHTML = `<button class="m-btn block" id="spBack0">上一步</button><button class="m-btn primary block" id="spNext2">下一步</button>`;
       } else if (draft.step === 2) {
         const styleName = { passion: '激情促单型', expert: '专业干货拆解', chatty: '闺蜜/朋友种草', store: '门店实景/产地直发' }[draft.style] || draft.style;
+        if (draft.result) {
+          // P2-3：审核并进生成页 —— 生成成功后直接在页内展示审核复核区，不再单独成步
+          bodyHTML += wizardAuditReviewHTML(draft.result, { scene: draft.scene, product: draft.product, price: draft.price });
+          footHTML = `<button class="m-btn block" id="spDoneClose">返回首页</button><button class="m-btn primary block" id="spGoScripts">查看全部话术</button>`;
+        } else {
         bodyHTML += `
           <div class="seat-info-box" style="margin-top:6px">
             <div style="font-weight:700;color:var(--ink);margin-bottom:6px">确认本次生成配置</div>
@@ -3556,22 +3594,7 @@
         footHTML = `<button class="m-btn block" id="spBack1">上一步</button>`
           + (draft.files.length ? `<button class="m-btn block" id="spImgOk">📷 按图生成</button>` : '')
           + `<button class="m-btn primary block" id="spOk">生成并合规自检</button>`;
-      } else {
-        const res = draft.result || {};
-        const vers = Array.isArray(res.versions) ? res.versions : [];
-        bodyHTML += `
-          <div class="hint-card ok" style="margin-top:6px">
-            <div class="hint-card-title">${IC.check} 已生成 ${vers.length || 1} 套分段口播稿并存入话术库</div>
-            <div class="hint-card-body">来源：${res.source === 'ai' ? 'AI 大模型引擎' : '行业结构化引擎'} · 已通过敏感词自检</div>
-          </div>
-          ${vers.slice(0, 2).map((v, idx) => `
-            <div class="list-card" style="margin-top:8px">
-              <div class="list-card-title">${esc(v.title || ('版本 ' + (idx + 1)))}</div>
-              <div style="font-size:12px;color:var(--ink-2);line-height:1.6;margin-top:4px;max-height:110px;overflow:hidden">${esc(String(v.content || '').slice(0, 220))}${String(v.content || '').length > 220 ? '…' : ''}</div>
-            </div>
-          `).join('')}
-        `;
-        footHTML = `<button class="m-btn block" id="spDoneClose">返回首页</button><button class="m-btn primary block" id="spGoScripts">查看全部话术</button>`;
+        }
       }
 
       openSheet('AI 话术生成', bodyHTML, footHTML, (body) => {
@@ -3629,11 +3652,16 @@
           $('#spNext2').onclick = () => {
             syncStep1();
             if (!draft.product) return toast('请先填写主推产品或直播主题');
+            draft.result = null;
             draft.step = 2;
             renderWizardStep();
           };
         } else if (draft.step === 2) {
-          $('#spBack1').onclick = () => { draft.step = 1; renderWizardStep(); };
+          if (draft.result) {
+            $('#spDoneClose').onclick = closeSheet;
+            $('#spGoScripts').onclick = () => { closeSheet(); switchTab('studio', 'scripts'); };
+          } else {
+          $('#spBack1').onclick = () => { draft.result = null; draft.step = 1; renderWizardStep(); };
           if ($('#spImgOk')) {
             $('#spImgOk').onclick = async () => {
               const btn = $('#spImgOk');
@@ -3676,7 +3704,6 @@
                 count: draft.count,
               });
               draft.result = r;
-              draft.step = 3;
               await reloadDB();
               renderWizardStep();
             } catch (e) {
@@ -3684,9 +3711,7 @@
               btn.disabled = false; btn.textContent = '生成并合规自检';
             }
           };
-        } else {
-          $('#spDoneClose').onclick = closeSheet;
-          $('#spGoScripts').onclick = () => { closeSheet(); switchTab('studio', 'scripts'); };
+          }
         }
       });
     }
