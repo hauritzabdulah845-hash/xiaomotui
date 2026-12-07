@@ -74,7 +74,7 @@ test('H5 话术改写：效果展示取自私域打法真实片段且与模板�
 
 test('H5 步骤条与任务类型人话说明', () => {
   const h5 = fs.readFileSync(path.join(ROOT, 'public/js/h5.js'), 'utf8');
-  assert.match(h5, /stepBarHTML\(\['选场景类型', '填商品信息', 'AI 生成', '审核存库'\]/);
+  assert.match(h5, /stepBarHTML\(\['选场景类型', '填商品信息', 'AI 生成·审核存库'\]/); // P2-3：4 步并为 3 步，审核进生成页
   assert.match(h5, /stepBarHTML\(\['贴原文', '变量化改写', '预览效果', '存入话术库'\]/);
   assert.match(h5, /卖商品走小黄车\/橱窗，话术围绕价格机制与下单转化/);
   assert.match(h5, /卖到店券\/套餐，话术围绕核销规则、门店地址与营业时间/);
