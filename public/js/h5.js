@@ -6433,7 +6433,7 @@
                   return '<tr style="border-bottom:1px solid var(--line)">' +
                     '<td style="padding:6px 2px;white-space:nowrap;color:var(--ink-2)">' + esc(at) + '</td>' +
                     '<td>' + esc(x.direction || '') + '</td>' +
-                    '<td style="font-weight:700;white-space:nowrap;color:' + (signed >= 0 ? 'var(--ok)' : 'var(--danger)') + '">' + (signed >= 0 ? '+' : '') + esc(signed) + '</td>' +
+                    '<td style="font-weight:700;white-space:nowrap;color:' + (signed >= 0 ? 'var(--ok)' : 'var(--danger)') + '">' + (signed >= 0 ? '+' : '') + esc(signed) + (redeemBalanceText(x.balanceBefore, x.balanceAfter) ? '<div style="font-size:11px;font-weight:400;color:var(--ink-3)">余额 ' + esc(redeemBalanceText(x.balanceBefore, x.balanceAfter)) + '</div>' : '') + '</td>' +
                     '<td style="max-width:160px;overflow:hidden;text-overflow:ellipsis;color:var(--ink)">' + esc(x.reason || '') + '</td>' +
                   '</tr>';
                 }).join('') +
@@ -6451,6 +6451,12 @@
         }
       }
     );
+  }
+
+  /** v2.6 P1-4：兑换记录余额变化文案「0→50」；老记录无前后余额时返回空串（纯函数，便于测试） */
+  function redeemBalanceText(before, after) {
+    if (before == null || after == null || before === '' || after === '') return '';
+    return String(before) + '→' + String(after);
   }
 
     function openRedeemSheet() {
@@ -6479,12 +6485,60 @@
             </button>
           `).join('')}
         ` : '<div class="empty-state" style="padding:10px">暂无未使用卡密，管理员可在「我的 → 批量生卡」生成</div>'}
+        <div style="margin-top:14px;border-top:1px solid var(--line);padding-top:10px">
+          <div style="font-size:13px;font-weight:700;margin-bottom:8px">兑换记录</div>
+          <div id="rdHistBody" style="font-size:12.5px;color:var(--ink-3)">加载中…</div>
+        </div>
       `,
       `<button class="m-btn block" id="rdCancel">取消</button><button class="m-btn primary block" id="rdOk">立即核销兑换</button>`,
       (body) => {
         $$('[data-fill-c]', body).forEach((b) => {
           b.onclick = () => { $('#shCardCode').value = b.dataset.fillC; };
         });
+        /* v2.6 P1-4：卡密兑换记录（时间 / +到账 / 兑换前后余额），分页 +「没有更多了」 */
+        let histOffset = 0;
+        const histLimit = 20;
+        const loadHist = async (append) => {
+          const wrap = $('#rdHistBody');
+          if (!wrap) return;
+          try {
+            const d = await api('/api/cards/redeem-records?limit=' + histLimit + '&offset=' + (append ? histOffset : 0), 'GET');
+            const items = Array.isArray(d.items) ? d.items : [];
+            if (!append) { histOffset = 0; wrap.innerHTML = ''; }
+            if (!items.length && !append) {
+              wrap.innerHTML = '<div class="empty-state">暂无兑换记录<br><span style="font-size:12px">兑换卡密后，这里会显示时间、到账与兑换前后余额</span></div>';
+              return;
+            }
+            histOffset += items.length;
+            wrap.insertAdjacentHTML('beforeend', items.map((r) => {
+              const balTxt = redeemBalanceText(r.balanceBefore, r.balanceAfter);
+              return '<div style="display:flex;justify-content:space-between;gap:8px;padding:8px 2px;border-bottom:1px solid var(--line)">' +
+                '<div style="min-width:0">' +
+                  '<div style="color:var(--ink)">卡密兑换 ' + esc(r.cardCode || '') + (r.seatName ? ' · ' + esc(r.seatName) : '') + '</div>' +
+                  '<div style="font-size:11px;color:var(--ink-3);margin-top:2px">' + esc(fmtTime(r.at)) + ' · ' + esc(r.product || '') + '</div>' +
+                '</div>' +
+                '<div style="text-align:right;white-space:nowrap">' +
+                  '<b style="color:var(--ok)">+' + esc(r.amount) + ' ' + esc(r.unit || '') + '</b>' +
+                  (balTxt ? '<div style="font-size:11px;color:var(--ink-3);margin-top:2px">余额 ' + esc(balTxt) + '</div>' : '<div style="font-size:11px;color:var(--ink-3);margin-top:2px">余额 —</div>') +
+                '</div>' +
+              '</div>';
+            }).join(''));
+            const more = wrap.querySelector('#rdHistMore');
+            if (more) more.remove();
+            const noMore = wrap.querySelector('#rdHistEnd');
+            if (noMore) noMore.remove();
+            if (d.hasMore) {
+              wrap.insertAdjacentHTML('beforeend', '<button class="m-btn sm block" id="rdHistMore" style="margin-top:8px">加载更多</button>');
+              const btn = wrap.querySelector('#rdHistMore');
+              if (btn) btn.onclick = () => loadHist(true);
+            } else if (histOffset > 0) {
+              wrap.insertAdjacentHTML('beforeend', '<div id="rdHistEnd" style="margin-top:8px;font-size:12px;color:var(--ink-3);text-align:center">没有更多了</div>');
+            }
+          } catch (e) {
+            if (!append) wrap.innerHTML = '<div style="color:var(--danger)">加载失败：' + esc(e && e.message ? e.message : e) + '</div>';
+          }
+        };
+        loadHist(false);
         $('#rdCancel').onclick = closeSheet;
         $('#rdOk').onclick = async () => {
           try {
