@@ -29,6 +29,9 @@ object ShellConfig {
     /** 壳版本，会通过 ShellBridge.getVersion() 暴露给 H5；以构建配置为准，与 versionName 保持一致 */
     val SHELL_VERSION: String get() = BuildConfig.VERSION_NAME
 
+    /** 壳内部版本号（递增整数），会通过 ShellBridge.getVersionCode() 暴露给 H5 用于精确比对升级 */
+    val SHELL_VERSION_CODE: Int get() = BuildConfig.VERSION_CODE
+
     /** Debug 包打开 WebView 调试（chrome://inspect 可连） */
     const val DEBUG_WEBVIEW = true
 

@@ -120,7 +120,10 @@ const MODULES = [
   { id: 'live', name: '直播位', group: 'AI直播', coll: 'liveSeats', desc: '直播位管理、续费激活、卡密绑位与直播时长',
     cols: [F('name','直播位'),F('phone','绑定手机'),F('status','状态'),F('expiry','有效期'),F('hours','时长(小时)'),F('remark','备注')],
     fields: [F('name','直播位名称'),F('phone','绑定手机'),F('status','状态','select',['已激活','未激活','已停用']),F('expiry','有效期','date'),F('hours','直播时长','number'),F('remark','备注','text',[],true)],
-    actions: [{ label:'在线购买套餐', customFn:'openPackageCheckout' }],
+    actions: [
+      { label:'算力直购永久直播位', customFn:'openPurchaseLiveSeatModal' },
+      { label:'在线购买套餐', customFn:'openPackageCheckout' }
+    ],
     rowActions: [{ label:'激活', action:'activateSeat', params:{ id:'id' } }] },
 
   { id: 'scripts', name: '智能话术', group: 'AI直播', coll: 'scripts', custom: 'scripts', desc: '10大行业深度话术生成、积木句库插入、防重泛化(`|||`)、合规洗白与逐段TTS试听',
@@ -3712,6 +3715,7 @@ function bindPage(m) {
   });
   document.querySelectorAll('[data-act]').forEach(b => b.onclick = () => {
     const act = m.actions[Number(b.dataset.act)];
+    if (act && act.customFn === 'openPurchaseLiveSeatModal') return openPurchaseLiveSeatModal();
     if (act && act.customFn === 'openPackageCheckout') return openPackageCheckout();
     if (act && act.customFn === 'goBilling') return navigate('billing');
     openAction(m, act);
@@ -3780,6 +3784,84 @@ function openAction(m, a) {
   ]);
 }
 function fHas(o,k){ return Object.prototype.hasOwnProperty.call(o,k); }
+
+/* ---------------- 算力直购永久直播位弹窗 ---------------- */
+function openPurchaseLiveSeatModal() {
+  const price = Number((CTX && CTX.seatPrice) || 500);
+  const bal = Number((CTX && CTX.balances && CTX.balances['算力']) || 0);
+  const seats = Array.isArray(DB && DB.liveSeats) ? DB.liveSeats : [];
+  let maxIdx = 0;
+  seats.forEach(s => {
+    const m = String((s && s.name) || '').match(/^直播位\s*(\d+)$/);
+    if (m) maxIdx = Math.max(maxIdx, Number(m[1]) || 0);
+  });
+  const startIdx = Math.max(maxIdx, seats.length);
+  const body =
+    '<div class="tip" style="margin-bottom:12px;line-height:1.7">' +
+      '一次性消耗 <b>' + price + ' 算力/个</b>，自动顺延命名并<b>永久激活</b>（有效期「永久」）。<br>' +
+      '当前算力余额：<b>' + bal + '</b>' +
+    '</div>' +
+    '<div class="form-grid">' +
+      '<div class="field"><label>购买数量（1–10 个）</label><input id="plsCount" type="number" min="1" max="10" step="1" value="1"></div>' +
+      '<div class="field"><label>绑定手机（选填）</label><input id="plsPhone" type="text" maxlength="30" placeholder="可后续再绑定"></div>' +
+      '<div class="field full"><label>备注（选填）</label><input id="plsRemark" type="text" maxlength="200" placeholder="算力直购 · 一次性永久激活"></div>' +
+    '</div>' +
+    '<div id="plsPreview" style="margin-top:12px;padding:10px 12px;border-radius:8px;background:#f8fafc;border:1px solid var(--line);font-size:13px;line-height:1.6"></div>';
+
+  let busy = false;
+  openModal('算力直购永久直播位', body, [
+    { label: '取消', run: closeModal },
+    { label: '确认扣除并激活', cls: 'primary', run: async (ev) => {
+      if (busy) return;
+      const raw = Number($('#plsCount').value);
+      if (!Number.isFinite(raw) || raw < 1 || raw > 10 || Math.floor(raw) !== raw) {
+        return toast('请输入 1–10 之间的整数数量');
+      }
+      const cost = raw * price;
+      if (bal < cost) {
+        return maybeQuotaGuide('算力余额不足（当前 ' + bal + '，本次需要 ' + cost + ' 算力）');
+      }
+      const btn = ev && ev.currentTarget;
+      busy = true;
+      if (btn) { btn.disabled = true; btn.textContent = '扣费激活中…'; }
+      try {
+        const payload = { count: raw };
+        const phone = ($('#plsPhone').value || '').trim();
+        const remark = ($('#plsRemark').value || '').trim();
+        if (phone) payload.phone = phone;
+        if (remark) payload.remark = remark;
+        const r = await api('/api/action/purchaseLiveSeat', 'POST', payload);
+        closeModal();
+        toast((r && r.msg) || ('已新增并永久激活 ' + raw + ' 个直播位'));
+        await reload();
+      } catch (e) {
+        busy = false;
+        if (btn) { btn.disabled = false; btn.textContent = '确认扣除并激活'; }
+        toast(e.message || '购买失败');
+      }
+    } },
+  ]);
+
+  const syncPreview = () => {
+    const raw = Number($('#plsCount').value);
+    const n = Number.isFinite(raw) && raw >= 1 ? Math.min(10, Math.floor(raw)) : 1;
+    const cost = n * price;
+    const names = [];
+    for (let i = 1; i <= n; i++) names.push('直播位' + (startIdx + i));
+    const namesText = names.length <= 3 ? names.join('、') : (names[0] + ' ~ ' + names[names.length - 1] + '（共 ' + names.length + ' 个）');
+    const enough = bal >= cost;
+    const el = $('#plsPreview');
+    if (!el) return;
+    el.innerHTML =
+      '将自动生成：<b>' + esc(namesText) + '</b><br>' +
+      '本次合计消耗：<b style="color:' + (enough ? 'var(--brand,#2f6bff)' : '#b91c1c') + '">' + cost + ' 算力</b>' +
+      (enough
+        ? (' <span class="muted">（购后预计剩余 ' + (bal - cost) + ' 算力）</span>')
+        : (' <span style="color:#b91c1c">（算力不足，还差 ' + (cost - bal) + ' 算力）</span>'));
+  };
+  $('#plsCount').oninput = syncPreview;
+  syncPreview();
+}
 
 /* ---------------- 商业化套餐购买弹窗 ---------------- */
 async function openPackageCheckout() {
@@ -3921,8 +4003,10 @@ async function loadOem() {
       '<div class="field full"><label>APK 下载地址（留空用默认 ' + esc(avRes.defaultApkPath || '/download/zhixun-livecloud.apk') + '，把 APK 放到服务器 public/download/ 下）</label><input id="avApkUrl" value="' + esc(avRes.appApkUrl || '') + '" placeholder="留空用默认路径，或填 https 完整地址"></div>' +
       '<div class="field"><label>最低支持版本（versionCode，低于此版本强制升级，0=不限）</label><input id="avMinSupported" type="number" min="0" value="' + esc(avRes.minSupportedVersionCode || 0) + '"></div>' +
       '<div class="field"><label>强制升级</label><select id="avForceUpdate"><option value="0"' + (avRes.forceUpdate === true ? '' : ' selected') + '>关闭（用户可点「稍后」）</option><option value="1"' + (avRes.forceUpdate === true ? ' selected' : '') + '>开启（弹窗不可取消）</option></select></div>' +
-      '<div class="field full"><label>更新说明（多行，展示在升级弹窗与下载页）</label><textarea id="avChangelog" rows="4">' + esc(avRes.changelog || '') + '</textarea></div>' +
-      '</div><div style="margin-top:14px"><button class="btn primary" id="saveAppVersion">保存 APP 版本配置</button></div>' +
+      '<div class="field full"><label>APK 更新说明（多行，展示在原生升级弹窗与下载页）</label><textarea id="avChangelog" rows="3">' + esc(avRes.changelog || '') + '</textarea></div>' +
+      '<div class="field"><label>H5 功能热更新版本号（选填，无需重新打 APK）</label><input id="avWebVersion" value="' + esc(avRes.webVersion || '') + '" placeholder="如 2.5.0（留空默认用服务端版本）"></div>' +
+      '<div class="field full"><label>H5 功能更新说明（选填；填写后已装 APP 与网页用户打开/回前台各弹一次更新日志，清空则静默更新）</label><textarea id="avWebChangelog" rows="3" placeholder="例：1. 首页与我的页极简改版&#10;2. 支持算力直购永久直播位">' + esc(avRes.webChangelog || '') + '</textarea></div>' +
+      '</div><div style="margin-top:14px"><button class="btn primary" id="saveAppVersion">保存 APP / H5 版本配置</button></div>' +
       '<div class="tip">发新版三步：① 构建 APK 并放到服务器 public/download/（默认文件名 zhixun-livecloud.apk）② 在此填版本号保存 ③ 已装旧版的用户下次启动自动收到升级提示，新用户打开下载页 ' + esc(avRes.downloadPageUrl || '/download') + ' 安装。</div></div>' +
       '<div class="panel box"><h3>商业化支付通道配置（平台统一收单）</h3>' +
       '<div class="form-grid">' +
@@ -3979,6 +4063,8 @@ async function loadOem() {
           appMinSupportedVersionCode: Number($('#avMinSupported').value || 0),
           appForceUpdate: $('#avForceUpdate').value === '1',
           appChangelog: $('#avChangelog').value,
+          appWebVersion: ($('#avWebVersion') ? $('#avWebVersion').value : '').trim(),
+          appWebChangelog: $('#avWebChangelog') ? $('#avWebChangelog').value : '',
         });
         toast('APP 版本配置已保存');
         await loadOem();
@@ -4014,6 +4100,7 @@ function openBrandModal(existing) {
     F('primaryColor', '主色调 Hex（如 #2f6bff）'),
     F('heroImageUrl', 'H5 首页主视觉图 URL（选填，留空用默认图）', 'text', [], true),
     F('supportContact', '客服联系方式'),
+    F('supportQrUrl', '客户专员二维码图片 URL（选填，留空按联系方式自动生码）', 'text', [], true),
     F('trialDays', '新用户试用天数', 'number'),
     F('trialHours', '新用户赠送直播时长(小时)', 'number'),
     F('trialChars', '新用户赠送合成字数', 'number'),
@@ -4025,6 +4112,7 @@ function openBrandModal(existing) {
     domain: b.domain || '', primaryColor: b.primaryColor || '#2f6bff',
     heroImageUrl: b.heroImageUrl || '',
     supportContact: b.supportContact || '',
+    supportQrUrl: b.supportQrUrl || '',
     trialDays: tr.days != null ? tr.days : 3,
     trialHours: tr.liveHours != null ? tr.liveHours : 2,
     trialChars: tr.ttsChars != null ? tr.ttsChars : 130000,
@@ -4034,7 +4122,8 @@ function openBrandModal(existing) {
   }, async v => {
     const payload = {
       code: v.code, name: v.name, slogan: v.slogan, domain: v.domain,
-      primaryColor: v.primaryColor, heroImageUrl: v.heroImageUrl, supportContact: v.supportContact,
+      primaryColor: v.primaryColor, heroImageUrl: v.heroImageUrl,
+      supportContact: v.supportContact, supportQrUrl: v.supportQrUrl,
       trial: { days: v.trialDays, liveHours: v.trialHours, ttsChars: v.trialChars, compute: 500, points: 100 },
       downloadLinks: { androidApkUrl: v.androidApkUrl, iosTestflightUrl: v.iosTestflightUrl, windowsClientUrl: v.windowsClientUrl },
     };
