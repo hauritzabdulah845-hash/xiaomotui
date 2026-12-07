@@ -289,3 +289,91 @@ test('publish：服务端未配置令牌时接口禁用（503）', async () => {
     fs.rmSync(dir2, { recursive: true, force: true });
   }
 });
+
+/* ---------------- H5 热更新 + Android 壳精准比对/旧包清理回归 ---------------- */
+
+test('lib/app-version：H5 热更新字段独立于 APK enabled，并支持 defaultWebVersion / webBuild', () => {
+  const v0 = av.publicAppVersion({ appWebChangelog: '1. 首页改版' }, 'https://x.com', { defaultWebVersion: '2.4.3', webBuild: 'abcdef1234' });
+  assert.equal(v0.enabled, false, '未发布 APK 时 enabled 仍应为 false');
+  assert.equal(v0.apkUrl, '');
+  assert.equal(v0.webVersion, '2.4.3');
+  assert.equal(v0.webChangelog, '1. 首页改版');
+  assert.equal(v0.webBuild, 'abcdef1234');
+
+  const p = av.validateAppVersionPatch(av.mapPublishBody({ versionCode: 12, webVersion: '2.5.0', webChangelog: '新增热更提示' }));
+  assert.equal(p.ok, true);
+  assert.equal(p.patch.appWebVersion, '2.5.0');
+  assert.equal(p.patch.appWebChangelog, '新增热更提示');
+});
+
+test('集成：/api/app/version 返回 webBuild 指纹，后台保存 H5 热更公告自动写 webUpdatedAt', async () => {
+  const r0 = await req('/api/app/version');
+  assert.equal(r0.j.code, 200);
+  assert.match(String(r0.data.webBuild || ''), /^[0-9a-f]{10}$/, 'webBuild 应为 10 位十六进制指纹');
+  assert.ok(r0.data.webVersion, '未自定义时应回退产品版本号');
+
+  const save = await req('/api/platform/app-version', {
+    method: 'POST',
+    token: adminToken,
+    body: { appWebVersion: '2.5.0', appWebChangelog: '1. 首页与我的页极简改版\n2. 支持算力直购永久直播位' },
+  });
+  assert.equal(save.j.code, 200, JSON.stringify(save.j));
+  assert.equal(save.data.webVersion, '2.5.0');
+  assert.ok(save.data.webChangelog.includes('极简改版'));
+  assert.ok(save.data.webUpdatedAt, '变更 H5 更新说明应自动写入 webUpdatedAt');
+
+  const pub = await req('/api/app/version');
+  assert.equal(pub.data.webVersion, '2.5.0');
+  assert.equal(pub.data.webUpdatedAt, save.data.webUpdatedAt);
+  // 原有 APK 版本不应被冲掉
+  assert.equal(pub.data.versionCode, 105);
+
+  const ciPub = await req('/api/app/publish', {
+    method: 'POST',
+    headers: { 'X-Publish-Token': 'test-publish-token-0123456789abcdef' },
+    body: { versionCode: 106, versionName: '2.5.0', webVersion: '2.5.1', webChangelog: 'CI 同步热更文案' },
+  });
+  assert.equal(ciPub.j.code, 200);
+  assert.equal(ciPub.data.webVersion, '2.5.1');
+  assert.equal(ciPub.data.webChangelog, 'CI 同步热更文案');
+});
+
+test('静态：Android AppUpdater 按 versionCode 命名清理旧包 + ShellBridge 桥接 + H5 红点与热更弹窗', () => {
+  const updater = fs.readFileSync(path.join(ROOT, 'mobile/android/app/src/main/java/com/zhixun/livecloud/AppUpdater.kt'), 'utf8');
+  assert.ok(updater.includes('-v${versionCode}.apk'), 'APK 缓存文件应带 versionCode 防止复用旧包');
+  assert.ok(updater.includes('fun cleanupOldApks('), '应清理历史残留安装包');
+  assert.ok(updater.includes('fun checkForUpdate(activity: Activity, manual: Boolean = false)'), '应支持 manual 手动重查');
+  assert.ok(updater.includes('fun startUpgradeFromBridge('), '应支持 H5 桥接直接下载安装');
+  assert.ok(updater.includes('fun onResume(activity: Activity)'), '权限设置返回后应支持自动续装');
+  assert.ok(!updater.includes('showUpdateDialog(act, "", ""'), '重试弹窗不应清空版本号与更新说明');
+
+  const bridge = fs.readFileSync(path.join(ROOT, 'mobile/android/app/src/main/java/com/zhixun/livecloud/ShellBridge.kt'), 'utf8');
+  assert.ok(bridge.includes('fun getVersionCode(): Int'), 'ShellBridge 应暴露 getVersionCode()');
+  assert.ok(bridge.includes('"checkUpdate"') && bridge.includes('"startUpdate"'), 'ShellBridge 应处理 checkUpdate 与 startUpdate');
+
+  const shellCfg = fs.readFileSync(path.join(ROOT, 'mobile/android/app/src/main/java/com/zhixun/livecloud/ShellConfig.kt'), 'utf8');
+  assert.ok(shellCfg.includes('val SHELL_VERSION_CODE: Int'));
+
+  const mainAct = fs.readFileSync(path.join(ROOT, 'mobile/android/app/src/main/java/com/zhixun/livecloud/MainActivity.kt'), 'utf8');
+  assert.ok(mainAct.includes('AppUpdater.onResume(this)'));
+
+  const packager = require(path.join(ROOT, 'lib/client-packager.js'));
+  const kt = packager.renderAndroidShellConfig({ baseUrl: 'https://live.example.com', brand: { name: '测试', code: 'demo' } });
+  assert.ok(kt.includes('SHELL_VERSION_CODE'), '自动生成的 ShellConfig.kt 必须包含 SHELL_VERSION_CODE');
+
+  const shellJs = fs.readFileSync(path.join(ROOT, 'public/js/app-shell.js'), 'utf8');
+  for (const sym of ['shellVersionCode', 'canNativeUpdate', 'checkUpdate', 'startUpdate', 'onResume']) {
+    assert.ok(shellJs.includes(sym), 'app-shell.js 缺少 ' + sym);
+  }
+
+  const appJs = fs.readFileSync(path.join(ROOT, 'public/js/app.js'), 'utf8');
+  assert.ok(appJs.includes('id="avWebVersion"') && appJs.includes('id="avWebChangelog"'), 'PC OEM 面板应含 H5 热更版本号与更新说明');
+
+  const appHtml = fs.readFileSync(path.join(ROOT, 'public/app.html'), 'utf8');
+  assert.ok(appHtml.includes('id="tabMineUpdDot"'), '底部「我的」Tab 应含小红点占位');
+
+  const h5Js = fs.readFileSync(path.join(ROOT, 'public/js/h5.js'), 'utf8');
+  for (const sym of ['evaluateUpdateState', 'syncUpdateBadges', 'pollAppVersionH5', 'openWebUpdatePromptSheet', 'openForceApkSheet', 'triggerApkDownloadH5']) {
+    assert.ok(h5Js.includes(sym), 'h5.js 缺少 ' + sym);
+  }
+});

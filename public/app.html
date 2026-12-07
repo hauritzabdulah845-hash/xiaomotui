@@ -1,11 +1,11 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="theme-color" content="#071613">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="theme-color" content="#f4f6fa">
   <title>智讯云播 APP · AI 直播语音中控 (H5)</title>
   <link rel="stylesheet" href="/css/h5.css">
   <link rel="manifest" href="/manifest.webmanifest">
@@ -38,10 +38,14 @@
           <button class="deck-pill" data-device="android">Android 旗舰</button>
           <button class="deck-pill" data-device="full">纯 H5 无边框</button>
         </div>
+        <div class="deck-pills" style="margin-top:8px">
+          <button class="deck-pill active" data-theme-pick="light">浅色清爽</button>
+          <button class="deck-pill" data-theme-pick="dark">深色科技</button>
+        </div>
       </div>
 
       <div class="deck-card">
-        <div class="deck-sec-title"><span>核心模块一键导览</span><span>4 大 Tab</span></div>
+        <div class="deck-sec-title"><span>核心模块一键导览</span><span>3 大 Tab</span></div>
         <div class="deck-grid">
           <button class="deck-btn" data-jump="home"><b>工作台</b></button>
           <button class="deck-btn" data-jump="live"><b>直播中控台</b></button>
@@ -101,23 +105,20 @@
         <!-- 已登录主视图 -->
         <main class="app-viewport" id="viewport" style="display:none"></main>
 
-        <!-- 底部毛玻璃 TabBar -->
+        <!-- 底部悬浮胶囊 3 TabBar（首页 / AI直播 / 我的） -->
         <nav class="tabbar" id="tabbar" style="display:none">
-          <div class="tabbar-inner">
+          <div class="tabbar-inner tabbar-3">
             <button class="tab-btn active" data-tab="home">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6h-5v6H4a1 1 0 0 1-1-1v-9.5z" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              <span>工作台</span>
+              <span>首页</span>
             </button>
             <button class="tab-btn" data-tab="live">
               <i class="tab-live-dot" id="tabLiveDot" style="display:none"></i>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              <span>直播中控</span>
-            </button>
-            <button class="tab-btn" data-tab="studio">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 3l1.9 4.6L18.5 9l-4.6 1.9L12 15.5l-1.9-4.6L5.5 9l4.6-1.4L12 3z" stroke-linejoin="round"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15zM5 16l.7 1.6L7.3 18.3l-1.6.7L5 20.6l-.7-1.6-1.6-.7 1.6-.7L5 16z" stroke-linejoin="round"/></svg>
-              <span>话术音色</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="6" width="13" height="12" rx="3"/><path d="M16 10l5-3v10l-5-3z" stroke-linejoin="round"/></svg>
+              <span>AI直播</span>
             </button>
             <button class="tab-btn" data-tab="mine">
+              <i class="tab-upd-dot" id="tabMineUpdDot" style="display:none" aria-label="有新版本"></i>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="8" r="4"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0" stroke-linecap="round"/></svg>
               <span>我的</span>
             </button>
@@ -141,6 +142,7 @@
     </div>
   </div>
 
+  <script src="/js/qr-lite.js"></script>
   <script src="/js/app-shell.js"></script>
   <script src="/js/ducking.js"></script>
   <script src="/js/h5.js"></script>

@@ -247,6 +247,7 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         web.onResume()
         web.resumeTimers()
+        AppUpdater.onResume(this)
         // 回到前台时通知 H5 重新申请常亮（浏览器会在后台回收 wakelock）
         web.evaluateJavascript("window.ZX_SHELL_CALLBACK && window.ZX_SHELL_CALLBACK('{\"type\":\"resume\"}')", null)
     }

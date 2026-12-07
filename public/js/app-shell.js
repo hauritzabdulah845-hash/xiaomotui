@@ -25,6 +25,7 @@
     pwa: false,
     inShell: false,
     shellVersion: '',
+    shellVersionCode: 0,
   };
 
   let wakeLock = null;
@@ -47,6 +48,13 @@
         ENV.shellVersion = String(global.ZhixunShell.getVersion() || '');
       } else if (global.ZhixunShell && global.ZhixunShell.version) {
         ENV.shellVersion = String(global.ZhixunShell.version);
+      }
+      if (global.ZhixunShell && typeof global.ZhixunShell.getVersionCode === 'function') {
+        const vc = Number(global.ZhixunShell.getVersionCode());
+        ENV.shellVersionCode = Number.isFinite(vc) && vc > 0 ? Math.trunc(vc) : 0;
+      } else if (global.ZhixunShell && global.ZhixunShell.versionCode != null) {
+        const vc = Number(global.ZhixunShell.versionCode);
+        ENV.shellVersionCode = Number.isFinite(vc) && vc > 0 ? Math.trunc(vc) : 0;
       }
     } catch (e) { /* 壳未就绪 */ }
     return ENV;
@@ -166,8 +174,35 @@
   }
 
   let actionHandler = null;
+  let resumeHandler = null;
   function toggleFloating(on, text) {
     return post('floatingBall', { on: !!on, text: String(text || '').slice(0, 60) });
+  }
+
+  /** 是否为支持原生桥接升级的新 Android 壳（带 getVersionCode 接口，旧壳静默忽略 startUpdate 需降级浏览器下载） */
+  function canNativeUpdate() {
+    return !!(ENV.android && global.ZhixunShell && typeof global.ZhixunShell.getVersionCode === 'function');
+  }
+
+  /** 触发 Android 壳原生检查更新弹窗；不支持时返回 false */
+  function checkUpdate() {
+    if (!canNativeUpdate()) return false;
+    return post('checkUpdate', {});
+  }
+
+  /** 交由 Android 壳 DownloadManager 后台下载并调起安装；不支持时返回 false（前端降级为外链下载） */
+  function startUpdate(info) {
+    if (!canNativeUpdate()) return false;
+    const o = info || {};
+    const url = String(o.apkUrl || '').trim();
+    if (!/^https?:\/\//i.test(url)) return false;
+    return post('startUpdate', {
+      versionCode: Math.max(0, Math.trunc(Number(o.versionCode) || 0)),
+      versionName: String(o.versionName || '').trim(),
+      changelog: String(o.changelog || '').trim(),
+      apkUrl: url,
+      forceUpdate: o.forceUpdate === true,
+    });
   }
 
   /* ---------------- 对外 API ---------------- */
@@ -182,7 +217,11 @@
     stopKeepAlive,
     reportLive,
     toggleFloating,
+    canNativeUpdate,
+    checkUpdate,
+    startUpdate,
     onAction(fn) { actionHandler = typeof fn === 'function' ? fn : null; },
+    onResume(fn) { resumeHandler = typeof fn === 'function' ? fn : null; },
     /** 进入直播中：常亮 + 后台保活一起打开 */
     enterLive(payload) {
       const a = acquireWakeLock();
@@ -217,7 +256,11 @@
         const handled = typeof global.__ZX_ON_BACK__ === 'function' ? !!global.__ZX_ON_BACK__() : false;
         return handled ? 'true' : 'false';
       }
-      if (o.type === 'resume' && wantAwake) { acquireWakeLock(); return 'true'; }
+      if (o.type === 'resume') {
+        if (wantAwake) acquireWakeLock();
+        if (typeof resumeHandler === 'function') { try { resumeHandler(); } catch (e) { /* ignore */ } }
+        return 'true';
+      }
       if (o.type === 'floatAction' && typeof actionHandler === 'function') {
         actionHandler(o.action || '', o);
         return 'true';

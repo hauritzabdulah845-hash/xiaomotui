@@ -76,6 +76,25 @@ class ShellBridge(
                     }
                 }
 
+                // 手动检查原生壳更新
+                "checkUpdate" -> {
+                    if (context is MainActivity) {
+                        AppUpdater.checkForUpdate(context, manual = true)
+                    }
+                }
+
+                // H5 点击「立即升级」后交由原生 DownloadManager 下载并调起安装
+                "startUpdate" -> {
+                    if (context is MainActivity) {
+                        val vc = o.optInt("versionCode", 0)
+                        val vn = o.optString("versionName")
+                        val cl = o.optString("changelog")
+                        val url = o.optString("apkUrl")
+                        val force = o.optBoolean("forceUpdate", false)
+                        AppUpdater.startUpgradeFromBridge(context, vc, url, vn, cl, force)
+                    }
+                }
+
                 // 前后台标记：目前只打印，后续可用于埋点
                 "visibility" -> {
                     val st = o.optString("state")
@@ -87,9 +106,13 @@ class ShellBridge(
         }
     }
 
-    /** 前端读壳版本用 */
+    /** 前端读壳版本名用 */
     @JavascriptInterface
     fun getVersion(): String = ShellConfig.SHELL_VERSION
+
+    /** 前端读壳内部版本号（递增整数），用于精确比对是否需要升级 APK */
+    @JavascriptInterface
+    fun getVersionCode(): Int = ShellConfig.SHELL_VERSION_CODE
 
     /** 前端要个 Toast（免得自己实现一套） */
     @JavascriptInterface

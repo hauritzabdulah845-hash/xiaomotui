@@ -56,6 +56,15 @@
     message: ic('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>'),
     search: ic('<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>'),
     folder: ic('<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>'),
+    video: ic('<rect x="2" y="6" width="14" height="12" rx="3"/><path d="M16 10l6-3v10l-6-3z"/>'),
+    swap: ic('<polyline points="17 2 21 6 17 10"/><line x1="3" y1="6" x2="21" y2="6"/><polyline points="7 22 3 18 7 14"/><line x1="21" y1="18" x2="3" y2="18"/>'),
+    userPlus: ic('<path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/>'),
+    qr: ic('<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14h1v4h-4v-1M20 20h1v1h-1z"/>'),
+    store: ic('<path d="M3 9l1.5-5h15L21 9"/><path d="M3 9a2.5 2.5 0 0 0 5 0 2.5 2.5 0 0 0 5 0 2.5 2.5 0 0 0 5 0 2.5 2.5 0 0 0 3 0"/><path d="M5 11v9h14v-9"/>'),
+    user: ic('<circle cx="12" cy="8" r="4"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/>'),
+    chevLeft: ic('<polyline points="15 18 9 12 15 6"/>'),
+    sun: ic('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>'),
+    moon: ic('<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>'),
     pause: ic('<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>'),
   };
 
@@ -77,15 +86,22 @@
   const modeInfo = (val) => AUDIO_MODES.find((m) => m.value === String(val ?? '1')) || AUDIO_MODES[1];
 
   /* ---------------- 全局应用状态 ---------------- */
+  const savedTheme = (() => {
+    try { return localStorage.getItem('h5_theme') === 'dark' ? 'dark' : 'light'; } catch (e) { return 'light'; }
+  })();
   const STATE = {
     token: localStorage.getItem('og_token') || '',
     db: {},
     ctx: null,
     brand: null,
     mustChange: false,
-    tab: 'home',          // home | live | studio | mine
-    studioSub: 'scripts', // scripts | voices | keywords | greetings
+    theme: savedTheme,    // light（默认浅色清爽） | dark（深色科技）
+    tab: 'home',          // home | live | studio | mine（底栏 3 Tab，studio 为二级创作工坊）
+    studioSub: 'scripts', // scripts | voices | keywords | greetings | products | fragments
+    voiceView: 'clone',   // clone（克隆/替换双 Tab） | library（吸顶倍速试听音色库）
+    voiceCloneTab: 'new', // new | replace
     voiceFilter: { language: '全部', dialect: '全部', source: 'all' },
+    activeSeatId: '',
     activeTaskId: '',
     soundEnabled: true,
     feed: [],             // 直播中控实时互动/播报流
@@ -93,11 +109,57 @@
     platformTenants: [],
   };
 
+  /* APP 壳 & H5 热更新检测状态 */
+  const UPDATE_STATE = {
+    loaded: false,
+    remote: null,
+    bootWebBuild: '',
+    promptedReloadBuild: '',
+    promptedNoticeKey: '',
+    hasApkUpdate: false,
+    forceApkUpdate: false,
+    hasWebReload: false,
+    hasWebNotice: false,
+    hasAnyBadge: false,
+    inAndroidShell: false,
+    localCode: 0,
+    localVerName: '',
+    lastCheckedAt: 0,
+  };
+
+  /* 音色库吸顶试听播放器状态（跨重绘复用 Audio 实例，支持倍速 + 进度条拖拽） */
+  const VOICE_PLAYER = {
+    audio: new Audio(),
+    voiceId: '',
+    voiceName: '',
+    speed: 1.0,
+    playing: false,
+    loading: false,
+    mode: 'idle', // idle | audio | speech
+    duration: 0,
+    currentTime: 0,
+    timer: null,
+    speechTimer: null,
+  };
+
+  function applyH5Theme(mode) {
+    const next = mode === 'dark' ? 'dark' : 'light';
+    STATE.theme = next;
+    document.documentElement.setAttribute('data-theme', next);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', next === 'dark' ? '#071613' : '#f3f6fb');
+    const barMeta = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
+    if (barMeta) barMeta.setAttribute('content', next === 'dark' ? 'black-translucent' : 'default');
+    try { localStorage.setItem('h5_theme', next); } catch (e) { /* ignore */ }
+    $$('[data-theme-pick]').forEach((b) => b.classList.toggle('active', b.dataset.themePick === next));
+  }
+  applyH5Theme(savedTheme);
+
   function applyH5Brand(b) {
     if (!b) return;
     STATE.brand = b;
     if (b.name) document.title = b.name + ' · AI 直播语音 APP';
-    if (b.primaryColor && /^#[0-9a-fA-F]{3,8}$/.test(b.primaryColor)) {
+    if (b.primaryColor && /^#[0-9a-fA-F]{3,8}$/.test(b.primaryColor) && b.primaryColor.toLowerCase() !== '#2f6bff') {
       document.documentElement.style.setProperty('--brand', b.primaryColor);
     }
   }
@@ -178,9 +240,13 @@
     }[e && e.name] || ('无法访问麦克风：' + ((e && e.message) || '未知错误') + (fallbackAction ? '。可改用「' + fallbackAction + '」' : ''));
   }
 
-  function openSheet(title, bodyHTML, footHTML, onMount) {
+  let sheetLocked = false;
+  function openSheet(title, bodyHTML, footHTML, onMount, opts) {
+    sheetLocked = !!(opts && opts.locked);
     $('#sheetTitle').textContent = title || '详情';
     $('#sheetBody').innerHTML = bodyHTML || '';
+    const closeEl = $('#sheetCloseBtn');
+    if (closeEl) closeEl.style.visibility = sheetLocked ? 'hidden' : 'visible';
     const foot = $('#sheetFoot');
     if (footHTML) {
       foot.style.display = 'flex';
@@ -193,7 +259,11 @@
     if (typeof onMount === 'function') onMount($('#sheetBody'), foot);
   }
 
-  function closeSheet() {
+  function closeSheet(force) {
+    if (sheetLocked && !force) return;
+    sheetLocked = false;
+    const closeEl = $('#sheetCloseBtn');
+    if (closeEl) closeEl.style.visibility = 'visible';
     $('#sheetMask').classList.add('hidden');
     $('#sheetBody').innerHTML = '';
     $('#sheetFoot').innerHTML = '';
@@ -227,9 +297,9 @@
     return false;
   };
 
-  $('#sheetCloseBtn').onclick = closeSheet;
+  $('#sheetCloseBtn').onclick = () => closeSheet(false);
   $('#sheetMask').onclick = (e) => {
-    if (e.target.id === 'sheetMask') closeSheet();
+    if (e.target.id === 'sheetMask') closeSheet(false);
   };
 
   async function api(url, method, data) {
@@ -307,6 +377,11 @@
       try { syncVoiceWatch(); } catch (e) { /* 轮询可视化失败不影响主流程 */ }
       if (!silent) renderApp();
       handleDyAuthReturn();
+      if (!UPDATE_STATE.loaded && STATE.token && !STATE.mustChange) {
+        setTimeout(() => { pollAppVersionH5({ autoPrompt: true }); }, 600);
+      } else {
+        syncUpdateBadges();
+      }
     } catch (e) {
       if (!silent) toast(e.message);
     }
@@ -445,8 +520,7 @@
     }
   }
 
-  document.getElementById('heroDetailBtn') && (document.getElementById('heroDetailBtn').onclick = () => openBalanceDetail('直播时长'));
-  $$('[data-ledger-type]').forEach((el) => { el.addEventListener('click', () => openBalanceDetail(el.dataset.ledgerType)); el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openBalanceDetail(el.dataset.ledgerType); } }); });
+  /* 余额明细点击绑定已移入 renderHomeTab / openWalletOverviewSheet（随视图渲染动态挂载） */
 
     /* ==========================================================================
      云播控 WebSocket 引擎（复用服务端 /ws/live 14类下行 + 8类上行协议）
@@ -738,8 +812,9 @@
     viewport.style.display = 'block';
     tabbar.style.display = 'block';
 
+    const navKey = STATE.tab === 'studio' ? 'home' : STATE.tab;
     $$('.tab-btn', tabbar).forEach((b) => {
-      b.classList.toggle('active', b.dataset.tab === STATE.tab);
+      b.classList.toggle('active', b.dataset.tab === navKey);
     });
 
     if (STATE.tab === 'home') renderHomeTab();
@@ -749,6 +824,9 @@
   }
 
   function switchTab(tab, sub) {
+    if (tab !== 'studio' || (sub && sub !== 'voices')) {
+      stopVoicePlayer();
+    }
     STATE.tab = tab;
     if (sub) STATE.studioSub = sub;
     $('#viewport').scrollTop = 0;
@@ -1100,242 +1178,455 @@
     `, `<button class="m-btn primary block" id="rulesOk">知道了</button>`, () => { $('#rulesOk').onclick = closeSheet; });
   }
 
+  function cnGreeting() {
+    const h = new Date().getHours();
+    if (h < 6) return '凌晨好，欢迎回来';
+    if (h < 11) return '早上好，欢迎回来';
+    if (h < 13) return '中午好，欢迎回来';
+    if (h < 18) return '下午好，欢迎回来';
+    return '晚上好，欢迎回来';
+  }
+
+  function cnTodayLabel() {
+    const d = new Date();
+    const w = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][d.getDay()];
+    return `${d.getMonth() + 1}月${d.getDate()}日 ${w}`;
+  }
+
+  function maskAccount(s) {
+    const str = String(s || '').trim();
+    if (/^1\d{10}$/.test(str)) return str.slice(0, 3) + '****' + str.slice(-4);
+    return str || '—';
+  }
+
+  function seatPriceH5() {
+    return Number((STATE.ctx && STATE.ctx.seatPrice) || 500);
+  }
+
+  function nextSeatLabel() {
+    const seats = STATE.db.liveSeats || [];
+    let maxIdx = 0;
+    for (const s of seats) {
+      const m = String((s && s.name) || '').match(/^直播位\s*(\d+)$/);
+      if (m) maxIdx = Math.max(maxIdx, Number(m[1]) || 0);
+    }
+    return '直播位' + (Math.max(maxIdx, seats.length) + 1);
+  }
+
+  function activeSeat() {
+    const seats = STATE.db.liveSeats || [];
+    if (!seats.length) return null;
+    const hit = STATE.activeSeatId && seats.find((s) => s.id === STATE.activeSeatId);
+    if (hit) return hit;
+    const activated = seats.find((s) => s.status === '已激活') || seats[0];
+    STATE.activeSeatId = activated.id;
+    return activated;
+  }
+
+  function tasksForSeat(seat) {
+    const tasks = STATE.db.liveTasks || [];
+    const seats = STATE.db.liveSeats || [];
+    if (!seat) return tasks;
+    const firstId = seats[0] ? seats[0].id : '';
+    return tasks.filter((t) => {
+      if (t.seatId) return t.seatId === seat.id || t.seatId === seat.name;
+      // 历史未绑定 seatId 的任务归入默认激活席位展示，不丢失任务
+      return seat.id === (seats.find((s) => s.status === '已激活')?.id || firstId);
+    });
+  }
+
+  function openWalletOverviewSheet() {
+    const bal = (STATE.ctx && STATE.ctx.balances) || {};
+    openSheet(
+      '账户资产与明细',
+      `
+        <div class="metrics-row" style="grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:14px">
+          <div class="metric-box" data-ledger-pick="算力" role="button" tabindex="0" style="cursor:pointer;padding:12px">
+            <span>算力余额 ›</span>
+            <b style="color:#c25e00">${Number(bal['算力'] || 0)}</b>
+            <small>克隆/直购/写稿</small>
+          </div>
+          <div class="metric-box" data-ledger-pick="直播时长" role="button" tabindex="0" style="cursor:pointer;padding:12px">
+            <span>可用直播时长 ›</span>
+            <b>${Number(bal['直播时长'] || 0).toFixed(1)}<small> h</small></b>
+            <small>开播按分钟扣减</small>
+          </div>
+          <div class="metric-box" data-ledger-pick="合成字数" role="button" tabindex="0" style="cursor:pointer;padding:12px">
+            <span>合成字数 ›</span>
+            <b>${Number(bal['合成字数'] || 0)}</b>
+            <small>语音合成额度</small>
+          </div>
+          <div class="metric-box" data-ledger-pick="余额" role="button" tabindex="0" style="cursor:pointer;padding:12px">
+            <span>账户余额 ›</span>
+            <b>¥${Number(bal['余额'] || 0)}</b>
+            <small>点击查看流水</small>
+          </div>
+        </div>
+        <div style="font-size:12px;color:var(--ink-3);line-height:1.6">提示：点任意资产卡片可查看最近流水明细；后台完整 4 钱包账本与对账口径保持同步。</div>
+      `,
+      `<button class="m-btn block" id="woRedeem">${IC.ticket} 卡密兑换</button><button class="m-btn primary block" id="woRecharge">${IC.zap} 在线充值</button>`,
+      (body) => {
+        $$('[data-ledger-pick]', body).forEach((el) => {
+          el.onclick = () => openBalanceDetail(el.dataset.ledgerPick);
+        });
+        $('#woRedeem').onclick = openRedeemSheet;
+        $('#woRecharge').onclick = openRechargeSheet;
+      }
+    );
+  }
+
+  function openSwitchSeatSheet() {
+    const seats = STATE.db.liveSeats || [];
+    const cur = activeSeat();
+    openSheet(
+      '切换直播位',
+      seats.length ? seats.map((s) => {
+        const isCur = cur && cur.id === s.id;
+        const cnt = tasksForSeat(s).length;
+        const ok = s.status === '已激活';
+        const isPresetFree = s.status === '空闲' && (s.origin || '') === 'preset';
+        return `
+          <div class="seat-row-card ${isCur ? 'active' : ''}" data-pick-seat="${esc(s.id)}" role="button" tabindex="0" style="cursor:pointer">
+            <div>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                <b style="font-size:15px;color:var(--ink)">${esc(s.name)}</b>
+                <span class="pill ${ok || isPresetFree ? 'ok' : 'warn'}">${esc(isPresetFree ? '试用已开通' : (s.status || '待激活'))}</span>
+                ${isCur ? '<span class="pill">当前</span>' : ''}
+              </div>
+              <div style="font-size:12px;color:var(--ink-3);margin-top:4px">${cnt} 个任务 · 配额 ${Number(s.hours || 0).toFixed(1)} 小时${s.permanent ? ' · 永久激活' : ''}</div>
+            </div>
+            <span class="mine-menu-arrow">›</span>
+          </div>
+        `;
+      }).join('') : '<div class="empty-state">暂无直播位，请先添加直播位</div>',
+      `<button class="m-btn block" id="swSeatCancel">取消</button><button class="m-btn primary block" id="swSeatManage">管理直播位</button>`,
+      (body) => {
+        $('#swSeatCancel').onclick = closeSheet;
+        $('#swSeatManage').onclick = openSeatManageSheet;
+        $$('[data-pick-seat]', body).forEach((el) => {
+          el.onclick = () => {
+            STATE.activeSeatId = el.dataset.pickSeat;
+            const seat = (STATE.db.liveSeats || []).find((x) => x.id === STATE.activeSeatId);
+            const list = tasksForSeat(seat);
+            if (list.length && (!STATE.activeTaskId || !list.some((x) => x.id === STATE.activeTaskId))) {
+              stopWsClient();
+              STATE.activeTaskId = list[0].id;
+            }
+            closeSheet();
+            if (STATE.tab === 'live') renderLiveTab();
+            toast('已切换至 ' + (seat ? seat.name : '直播位'));
+          };
+        });
+      }
+    );
+  }
+
+  function openBuySeatConfirmSheet() {
+    const price = seatPriceH5();
+    const bal = Number(((STATE.ctx && STATE.ctx.balances) || {})['算力'] || 0);
+    const nextName = nextSeatLabel();
+    const enough = bal >= price;
+    openSheet(
+      '添加直播位',
+      `
+        <div style="font-size:13.5px;color:var(--ink-2);line-height:1.65">
+          新增直播位消耗 <b style="color:#c25e00">${price} 算力</b>，一次性永久激活；未激活前不可开播。
+        </div>
+        <div class="seat-info-box">
+          将按顺序自动创建下一个直播位，名称由系统生成（如「<b>${esc(nextName)}</b>」），无需手动填写。
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;font-size:12.5px;color:var(--ink-3);padding:2px 2px 4px">
+          <span>当前算力余额</span>
+          <b style="color:${enough ? '#059669' : '#dc2626'}">${bal} 算力${enough ? '（充足）' : '（还差 ' + (price - bal) + '）'}</b>
+        </div>
+        ${!enough ? `<div style="margin-top:8px;display:flex;gap:8px"><button class="m-btn sm block" id="bsGoRedeem">卡密兑换</button><button class="m-btn sm primary block" id="bsGoRecharge">在线购买套餐</button></div>` : ''}
+      `,
+      `<button class="m-btn block" id="bsCancel">取消</button><button class="m-btn primary block" id="bsConfirm" ${enough ? '' : 'disabled'}>确认添加</button>`,
+      () => {
+        $('#bsCancel').onclick = openSeatManageSheet;
+        if ($('#bsGoRedeem')) $('#bsGoRedeem').onclick = openRedeemSheet;
+        if ($('#bsGoRecharge')) $('#bsGoRecharge').onclick = openRechargeSheet;
+        $('#bsConfirm').onclick = async () => {
+          const btn = $('#bsConfirm');
+          btn.disabled = true; btn.textContent = '开通中…';
+          try {
+            const r = await api('/api/action/purchaseLiveSeat', 'POST', { count: 1 });
+            if (r && r.item) STATE.activeSeatId = r.item.id;
+            toast((r && r.msg) || '已新增并永久激活直播位');
+            await reloadDB();
+            openSeatManageSheet();
+          } catch (e) {
+            toast(e.message);
+            btn.disabled = false; btn.textContent = '确认添加';
+          }
+        };
+      }
+    );
+  }
+
+  function openSeatManageSheet() {
+    const seats = STATE.db.liveSeats || [];
+    const price = seatPriceH5();
+    openSheet(
+      '直播位管理',
+      `
+        <div style="display:flex;justify-content:flex-end;margin-bottom:10px">
+          <button class="card-more" id="smSeatCardBtn">${IC.card} 位卡兑换</button>
+        </div>
+        ${seats.length ? seats.map((s) => {
+          const ok = s.status === '已激活';
+          const isPresetFree = s.status === '空闲' && (s.origin || '') === 'preset';
+          return `
+            <div class="seat-row-card">
+              <div>
+                <div style="display:flex;align-items:center;gap:7px">
+                  <b style="font-size:15.5px;color:var(--ink)">${esc(s.name)}</b>
+                  <span class="pill ${ok || isPresetFree ? 'ok' : 'warn'}">${esc(isPresetFree ? '试用已开通' : (s.status || '待激活'))}</span>
+                </div>
+                <div style="font-size:12.5px;color:var(--ink-3);margin-top:5px">
+                  席位配额：<b>${Number(s.hours || 0)}</b> 小时 · ${esc(s.permanent ? '永久有效' : (s.expiry || '长期'))}
+                </div>
+              </div>
+              ${!ok ? `<button class="m-btn sm ok-btn" data-act-seat="${esc(s.id)}">立即激活</button>` : '<span style="font-size:12px;color:#059669;font-weight:600">✓ 已激活</span>'}
+            </div>
+          `;
+        }).join('') : '<div class="empty-state">暂无直播位</div>'}
+        <button class="dashed-add-btn" id="smAddSeatBtn" style="margin-top:6px">+ 添加直播位</button>
+        <div class="seat-price-note">新增直播位消耗 ${price} 算力，一次性永久激活</div>
+      `,
+      `<button class="m-btn block" id="smClose">完成</button>`,
+      (body) => {
+        $('#smClose').onclick = closeSheet;
+        $('#smSeatCardBtn').onclick = openSeatCardsSheet;
+        $('#smAddSeatBtn').onclick = openBuySeatConfirmSheet;
+        $$('[data-act-seat]', body).forEach((b) => {
+          b.onclick = async () => {
+            try {
+              const r = await api('/api/action/activateSeat', 'POST', { id: b.dataset.actSeat });
+              toast((r && r.msg) || '直播位已激活');
+              await reloadDB();
+              openSeatManageSheet();
+            } catch (e) { toast(e.message); }
+          };
+        });
+      }
+    );
+  }
+
+  /** 首页折叠的二级工具抽屉：保留全部专业入口，首屏只露最核心 3 动作 */
+  function openMoreToolsSheet() {
+    openSheet(
+      '全部直播工具',
+      `
+        <div class="core-cards" style="margin:0 0 12px;padding:0">
+          <button class="core-card wide" data-core="paste-link">
+            <span class="cc-icon cc-purple">${IC.link}</span>
+            <span><b>贴直播间链接 · 接弹幕</b><small>贴抖音 / B站 / 快手链接，弹幕自动进来触发回复</small></span>
+          </button>
+          <button class="core-card" data-core="rewrite">
+            <span class="cc-icon cc-green">${IC.pencil}</span>
+            <span><b>话术改写加变量</b><small>一句变多句，轮播不重复</small></span>
+          </button>
+          <button class="core-card" data-core="live-hub">
+            <span class="cc-icon cc-live">${IC.radio}</span>
+            <span><b>云播控台</b><small>提词、插播、弹幕互动</small></span>
+          </button>
+        </div>
+        <div class="kingkong-grid" style="margin:0;padding:0">
+          <button class="kk-item" data-kk="new-task">
+            <span class="kk-icon kk-c1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" stroke-linecap="round"/></svg></span>
+            <span>新建开播</span>
+          </button>
+          <button class="kk-item" data-kk="products">
+            <span class="kk-icon kk-c2">${IC.package}</span>
+            <span>商品素材</span>
+          </button>
+          <button class="kk-item" data-kk="fragments">
+            <span class="kk-icon kk-c3">${IC.music}</span>
+            <span>碎音频</span>
+          </button>
+          <button class="kk-item" data-kk="audit-script">
+            <span class="kk-icon kk-c4"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg></span>
+            <span>合规自检</span>
+          </button>
+          <button class="kk-item" data-kk="keywords">
+            <span class="kk-icon kk-c5"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span>
+            <span>弹幕规则</span>
+          </button>
+          <button class="kk-item" data-kk="greetings">
+            <span class="kk-icon kk-c1">${IC.megaphone}</span>
+            <span>互动欢迎语</span>
+          </button>
+          <button class="kk-item" data-kk="live-rules">
+            <span class="kk-icon kk-c6"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg></span>
+            <span>直播规范</span>
+          </button>
+          <button class="kk-item" data-kk="redeem">
+            <span class="kk-icon kk-c8"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg></span>
+            <span>卡密兑换</span>
+          </button>
+          <button class="kk-item" data-kk="caps">
+            <span class="kk-icon kk-c7"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg></span>
+            <span>平台能力</span>
+          </button>
+        </div>
+        ${setupCardHTML() ? `<div style="margin-top:12px">${setupCardHTML()}</div>` : ''}
+      `,
+      `<button class="m-btn block" id="mtClose">关闭</button>`,
+      (body) => {
+        $('#mtClose').onclick = closeSheet;
+        $$('[data-core]', body).forEach((b) => {
+          b.onclick = () => {
+            const k = b.dataset.core;
+            closeSheet();
+            if (k === 'paste-link') openPasteLinkFlow();
+            else if (k === 'rewrite') { switchTab('studio', 'scripts'); openVariableWizardSheet(); }
+            else if (k === 'live-hub') switchTab('live');
+          };
+        });
+        $$('[data-kk]', body).forEach((b) => {
+          b.onclick = () => {
+            const k = b.dataset.kk;
+            closeSheet();
+            if (k === 'new-task') openTaskEditorSheet(null);
+            else if (k === 'products') switchTab('studio', 'products');
+            else if (k === 'fragments') switchTab('studio', 'fragments');
+            else if (k === 'greetings') switchTab('studio', 'greetings');
+            else if (k === 'audit-script') openAuditScriptSheet();
+            else if (k === 'keywords') switchTab('studio', 'keywords');
+            else if (k === 'live-rules') openLiveRulesSheet();
+            else if (k === 'redeem') openRedeemSheet();
+            else if (k === 'caps') openPlatformCapsSheet();
+          };
+        });
+        $$('[data-setup]', body).forEach((b) => {
+          b.onclick = () => {
+            closeSheet();
+            if (b.dataset.setup === 'pc') toast('请在 PC 管理端「系统与管理」中查看');
+            else switchTab(b.dataset.setup);
+          };
+        });
+        const sh = $('#setupHideBtn');
+        if (sh) sh.onclick = () => { try { localStorage.setItem('h5_setup_hide', '1'); } catch (e) {} closeSheet(); };
+      }
+    );
+  }
+
   function renderHomeTab() {
     const vp = $('#viewport');
     const ctx = STATE.ctx || {};
     const bal = ctx.balances || {};
     const tenant = ctx.tenant || {};
+    const user = ctx.user || {};
     const tasks = STATE.db.liveTasks || [];
     const seats = STATE.db.liveSeats || [];
     const notices = STATE.db.notices || [];
     const unread = notices.some((n) => !n.read);
     const activeSeats = seats.filter((s) => s.status === '已激活').length;
-    const isImpersonating = !!(ctx.user && ctx.user.impersonate);
-    /*
-     * 资产归属：预置样例（系统给的示例任务/商品）不计入「我的」。
-     * 统计口径来自服务端 __ctx.assetCounts（lib/asset-origin.js），前端不自己猜名字。
-     */
-    const counts = ctx.assetCounts || {};
-    const tCount = counts.liveTasks || { total: tasks.length, preset: 0, mine: tasks.length };
-    const seatCount = counts.liveSeats || { total: seats.length, preset: 0, mine: seats.length };
-    const myTasks = tasks.filter((t) => (t.origin || 'user') !== 'preset');
-    const myActiveSeats = seats.filter((s) => (s.origin || 'user') !== 'preset' && s.status === '已激活').length;
+    const liveCount = tasks.filter((t) => t.status === '直播中').length;
+    const isImpersonating = !!(user && user.impersonate);
+    const userInitial = (user.name || user.username || tenant.name || '智').slice(0, 1);
 
     vp.innerHTML = `
-      <div class="app-header">
+      <div class="greet-head">
         <div>
-          <div class="app-header-title">
-            <span>${esc((STATE.db.settings && STATE.db.settings.platformName) || tenant.name || '智讯云播')}</span>
-            <span class="pill ${ctx.isPlatform ? 'warn' : 'ok'}">${ctx.isPlatform ? '平台超管' : esc(tenant.plan || '标准版')}</span>
-          </div>
-          <div class="app-header-sub">账号：${esc((ctx.user && ctx.user.name) || '管理员')} · 一人控多场 AI 语音场控</div>
+          <div class="greet-title">${cnGreeting()} 👋</div>
+          <div class="greet-sub">${cnTodayLabel()} · ${esc((STATE.db.settings && STATE.db.settings.platformName) || tenant.name || '智讯云播')}</div>
         </div>
-        <button class="icon-btn" id="btnNotices" title="系统通知">
-          ${unread ? '<i class="dot-unread"></i>' : ''}
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0" stroke-linecap="round"/></svg>
-        </button>
+        <div class="greet-actions">
+          <button class="circle-icon-btn" id="btnNotices" title="系统通知" aria-label="系统通知">
+            ${unread ? '<i class="dot-unread"></i>' : ''}
+            ${IC.bell}
+          </button>
+          <button class="avatar-circle" id="btnHomeAvatar" title="个人中心">${esc(userInitial)}</button>
+        </div>
       </div>
 
       ${isImpersonating ? `
-        <div class="card" style="background:rgba(245,158,11,0.14);border-color:rgba(245,158,11,0.35);display:flex;align-items:center;justify-content:space-between;padding:10px 12px">
-          <span style="font-size:12px;color:#fde68a">当前正在代运维租户：<b>${esc(tenant.name)}</b></span>
+        <div class="card" style="margin:0 14px 10px;background:rgba(245,158,11,0.14);border-color:rgba(245,158,11,0.35);display:flex;align-items:center;justify-content:space-between;padding:10px 12px">
+          <span style="font-size:12px;color:#b45309">当前代运维租户：<b>${esc(tenant.name)}</b></span>
           <button class="m-btn sm" id="btnExitImp">返回超管台</button>
         </div>
       ` : ''}
 
-      ${ctx.isPlatform ? buildPlatformBannerHTML() : ''}
+      ${ctx.isPlatform ? `<div style="margin:0 2px">${buildPlatformBannerHTML()}</div>` : ''}
 
-      ${setupCardHTML()}
+      <!-- 极简 3 栏核心资产卡（点任意项下钻明细/管理，4 钱包完整口径收进二级抽屉） -->
+      <div class="stat-trio">
+        <div class="stat-trio-item" data-ledger-type="算力" role="button" tabindex="0">
+          <span class="stat-trio-label">算力余额</span>
+          <div class="stat-trio-val amber">${Number(bal['算力'] || 0)}</div>
+          <span class="stat-trio-link">明细 ›</span>
+        </div>
+        <div class="stat-trio-item" id="heroDetailBtn" role="button" tabindex="0">
+          <span class="stat-trio-label">直播时长</span>
+          <div class="stat-trio-val">${Number(bal['直播时长'] || 0).toFixed(1)}<small>h</small></div>
+          <span class="stat-trio-link">明细 ›</span>
+        </div>
+        <div class="stat-trio-item" id="homeSeatStatBtn" role="button" tabindex="0">
+          <span class="stat-trio-label">激活直播位</span>
+          <div class="stat-trio-val">${activeSeats}<small>个</small></div>
+          <span class="stat-trio-link">管理 ›</span>
+        </div>
+      </div>
 
-      <!-- 首页 hero：人物图 + 卖点（对标小魔推首屏，图经 OEM 品牌 heroImageUrl 可替换） -->
-      <div class="hero-banner">
+      <!-- 主 CTA 大卡：AI 直播工作台（保留 .hero-banner 与 OEM heroImageUrl 水印融合） -->
+      <div class="hero-banner slim-hero">
         <img class="hero-banner-img" src="${esc(heroImageUrl())}" alt="">
-        <div class="hero-banner-body">
-          <span class="hero-banner-kicker">AI 语音直播</span>
-          <div class="hero-banner-title">一部手机<br>开启 AI 实景直播</div>
-          <ul class="hero-banner-points">
-            <li>AI 按商家资料自动讲解答疑</li>
-            <li>话术一键生成 · 合规自检</li>
-            <li>贴链接接弹幕 · 观众问了自动答</li>
-          </ul>
-          <button class="hero-banner-cta" id="heroGoLiveBtn">去开播 →</button>
+        <svg class="slim-hero-cam" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="6" y="16" width="34" height="32" rx="8"/>
+          <path d="M40 27l16-9v28l-16-9z"/>
+        </svg>
+        <div class="slim-hero-body">
+          ${liveCount > 0 ? `<div class="slim-hero-live-tag">● ${liveCount} 场直播中</div>` : ''}
+          <div class="slim-hero-title">AI 直播工作台</div>
+          <div class="slim-hero-sub">切换直播位 · 配置任务 · 一键开播<br>切后台可用悬浮球实时监控</div>
+          <button class="slim-hero-cta" id="heroGoLiveBtn">${liveCount > 0 ? '进入直播间 ›' : '去开播 ›'}</button>
         </div>
       </div>
 
-      <!-- 5 个核心入口（第一屏只放最常用的，其余收进下方更多功能） -->
-      <div class="core-cards">
-        <button class="core-card wide" data-core="paste-link">
-          <span class="cc-icon cc-purple">${IC.link}</span>
-          <span><b>贴直播间链接 · 接弹幕</b><small>贴抖音 / B站 / 快手链接，弹幕自动进来触发回复</small></span>
+      <!-- 创作工具（仅 2 张高频大卡，一屏装完零压迫感） -->
+      <div class="sec-bar">
+        <div class="sec-bar-left">
+          <span class="sec-bar-title">创作工具</span>
+          <span class="sec-bar-sub">话术与音色</span>
+        </div>
+        <button class="sec-bar-link" id="homeVoiceLibLink">音色库 ›</button>
+      </div>
+      <div class="tool-duo">
+        <button class="tool-duo-card" data-core="ai-script">
+          <span class="tool-duo-ico blue">${IC.fileText}</span>
+          <b>AI话术生成</b>
+          <small>选类型一键出稿</small>
         </button>
-        <button class="core-card" data-core="ai-script">
-          <span class="cc-icon cc-cyan">${IC.sparkles}</span>
-          <span><b>AI 话术生成</b><small>填商品信息，生成多版本口播稿</small></span>
-        </button>
-        <button class="core-card" data-core="rewrite">
-          <span class="cc-icon cc-green">${IC.pencil}</span>
-          <span><b>话术改写加变量</b><small>一句变多句，轮播不重复</small></span>
-        </button>
-        <button class="core-card" data-core="voice-clone">
-          <span class="cc-icon cc-amber">${IC.mic}</span>
-          <span><b>声音克隆</b><small>录一段样本，克隆自己的声音</small></span>
-        </button>
-        <button class="core-card" data-core="live-hub">
-          <span class="cc-icon cc-live">${IC.radio}</span>
-          <span><b>云播控台</b><small>提词、插播、弹幕互动大屏</small></span>
+        <button class="tool-duo-card" data-core="voice-clone">
+          <span class="tool-duo-ico mint">${IC.mic}</span>
+          <b>声音克隆</b>
+          <small>复刻专属音色</small>
         </button>
       </div>
 
-      <!-- 核心资产卡 -->
-      <div class="hero-card">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-          <div style="min-width:0">
-            <span style="font-size:12px;color:var(--ink-2)">可用直播时长余额</span>
-            <div class="hero-balance-num">
-              ${Number(bal['直播时长'] || 0).toFixed(1)} <small style="font-size:13px;font-weight:500;color:var(--ink-2)">小时</small>
-            </div>
-          </div>
-          <div style="display:flex;gap:7px;flex-shrink:0">
-            <button class="m-btn sm" id="heroDetailBtn">${IC.chart} 明细</button>
-            <button class="m-btn sm" id="heroRedeemBtn">${IC.ticket} 兑卡密</button>
-          </div>
-        </div>
-        <div class="metrics-row">
-          <div class="metric-box" data-ledger-type="算力" role="button" tabindex="0" style="cursor:pointer">
-            <span>AI 算力 <i style="font-style:normal;color:var(--ink-3)">›</i></span>
-            <b>${Number(bal['算力'] || 0)}</b>
-            <small>写稿/改写可用</small>
-          </div>
-          <div class="metric-box">
-            <span>激活直播位</span>
-            <b>${activeSeats}<small style="font-size:12px;color:var(--ink-3)"> / ${seats.length}</small></b>
-            <small>多平台并发</small>
-          </div>
-          <div class="metric-box">
-            <span>我的开播任务</span>
-            <b>${tCount.mine}</b>
-            <small>${tasks.filter((t) => t.status === '直播中').length} 场直播中</small>
-          </div>
-        </div>
-      </div>
-
-      <!-- 更多功能（二级入口，保持可达） -->
-      <div class="kingkong-grid">
-        <button class="kk-item" data-kk="new-task">
-          <span class="kk-icon kk-c1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" stroke-linecap="round"/></svg></span>
-          <span>新建开播</span>
-        </button>
-        <button class="kk-item" data-kk="audit-script">
-          <span class="kk-icon kk-c4"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg></span>
-          <span>合规自检</span>
-        </button>
-        <button class="kk-item" data-kk="keywords">
-          <span class="kk-icon kk-c5"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span>
-          <span>弹幕规则</span>
-        </button>
-        <button class="kk-item" data-kk="live-rules">
-          <span class="kk-icon kk-c6"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg></span>
-          <span>直播规范</span>
-        </button>
-        <button class="kk-item" data-kk="redeem">
-          <span class="kk-icon kk-c8"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg></span>
-          <span>卡密兑换</span>
-        </button>
-        <button class="kk-item" data-kk="caps">
-          <span class="kk-icon kk-c7"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg></span>
-          <span>平台能力</span>
-        </button>
-      </div>
-
-      <!-- 开播任务列表快览 -->
-      <div class="card">
-        <div class="card-head">
-          <span class="card-title">${IC.mic} 我的开播任务</span>
-          <button class="card-more" id="homeNewTaskLink">+ 新建任务</button>
-        </div>
-        ${tasks.length ? [...myTasks, ...tasks.filter((t) => (t.origin || 'user') === 'preset')].map((t) => {
-          const m = modeInfo(t.audio && t.audio.mode);
-          const isLive = t.status === '直播中';
-          return `
-            <div class="list-card" style="margin-bottom:8px">
-              <div class="list-card-top">
-                <div>
-                  <div class="list-card-title">${esc(t.name)}</div>
-                  <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:5px">
-                    ${(t.origin || 'user') === 'preset' ? '<span class="pill warn">示例</span>' : ''}
-                    <span class="pill muted">${esc(t.platform || '抖音')}</span>
-                    <span class="pill">${esc(m.name)}</span>
-                    <span class="pill muted">${esc(t.dialect || '普通话')} · ${(t.stream || []).length}段</span>
-                  </div>
-                </div>
-                <span class="pill ${isLive ? 'live' : 'muted'}">${esc(t.status || '未开播')}</span>
-              </div>
-              <div class="list-card-foot">
-                <span>报时：${t.tellTime && t.tellTime.enabled ? '已开启' : '关闭'} · 插话：${t.insert && t.insert.enabled ? '已开启' : '关闭'}</span>
-                <button class="m-btn sm ${isLive ? 'live-btn' : 'primary'}" data-enter-task="${esc(t.id)}">${isLive ? '进入直播间' : '进入场控'}</button>
-              </div>
-            </div>
-          `;
-        }).join('') : '<div class="empty-state">暂无开播任务，点击右上角新建一场直播吧</div>'}
-      </div>
-
-      <!-- 直播位状态与一键激活 -->
-      <div class="card">
-        <div class="card-head">
-          <span class="card-title">${IC.radio} 直播位管理</span>
-          <button class="card-more" id="homeSeatCardBtn">位卡激活</button>
-        </div>
-        ${seats.length ? seats.map((s) => `
-          <div class="list-card" style="margin-bottom:8px">
-            <div class="list-card-top">
-              <div>
-                <div class="list-card-title">${esc(s.name)}</div>
-                <div style="font-size:12.5px;color:var(--ink-3);margin-top:2px">绑定手机：${esc(s.phone || '未绑定')} · 有效期：${esc(s.expiry || '长期')}</div>
-              </div>
-              <span class="pill ${s.status === '已激活' ? 'ok' : (s.status === '空闲' && (s.origin || '') === 'preset' ? 'ok' : 'warn')}">${esc(s.status === '空闲' && (s.origin || '') === 'preset' ? '试用已开通' : s.status)}</span>
-            </div>
-            <div class="list-card-foot">
-              <span>席位配额：<b>${Number(s.hours || 0)}</b> 小时</span>
-              ${s.status !== '已激活' ? `<button class="m-btn sm ok-btn" data-act-seat="${esc(s.id)}">立即激活</button>` : '<span style="color:var(--ok)">✓ 运行正常</span>'}
-            </div>
-          </div>
-        `).join('') : '<div class="empty-state">暂无直播位</div>'}
+      <div class="home-foot-bar">
+        <div class="home-foot-hint">与桌面端数据实时互通 · 支持快速配置与开播</div>
+        <button class="home-more-pill" id="btnMoreTools">展开全部工具（弹幕 / 改写 / 商品 / 合规） ›</button>
       </div>
     `;
 
     $('#btnNotices').onclick = openNoticesSheet;
-    $('#heroRedeemBtn').onclick = openRedeemSheet;
+    $('#btnHomeAvatar').onclick = () => switchTab('mine');
     $('#heroGoLiveBtn').onclick = () => switchTab('live');
-    $$('[data-setup]', vp).forEach((b) => {
-      b.onclick = () => {
-        if (b.dataset.setup === 'pc') toast('请在 PC 管理端「系统与管理 → 语音合成与音色复刻」里配置');
-        else switchTab(b.dataset.setup);
-      };
+    $('#heroDetailBtn').onclick = openWalletOverviewSheet;
+    $('#homeSeatStatBtn').onclick = openSeatManageSheet;
+    $('#homeVoiceLibLink').onclick = () => { STATE.voiceView = 'library'; switchTab('studio', 'voices'); };
+    $('#btnMoreTools').onclick = openMoreToolsSheet;
+
+    $$('[data-ledger-type]', vp).forEach((el) => {
+      el.onclick = () => openBalanceDetail(el.dataset.ledgerType);
+      el.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openBalanceDetail(el.dataset.ledgerType); } };
     });
-    const sh = $('#setupHideBtn');
-    if (sh) sh.onclick = () => { try { localStorage.setItem('h5_setup_hide', '1'); } catch (e) {} renderHomeTab(); };
-    $('#homeNewTaskLink').onclick = () => openTaskEditorSheet(null);
-    $('#homeSeatCardBtn').onclick = openSeatCardsSheet;
 
     const btnExitImp = $('#btnExitImp');
     if (btnExitImp) btnExitImp.onclick = exitImpersonate;
-
-    $$('[data-enter-task]', vp).forEach((b) => {
-      b.onclick = () => {
-        STATE.activeTaskId = b.dataset.enterTask;
-        switchTab('live');
-      };
-    });
-
-    $$('[data-act-seat]', vp).forEach((b) => {
-      b.onclick = async () => {
-        try {
-          await api('/api/action/activateSeat', 'POST', { id: b.dataset.actSeat });
-          toast('直播位已激活，时长已计入账户');
-          await reloadDB();
-        } catch (e) { toast(e.message); }
-      };
-    });
 
     $$('[data-enter-tenant]', vp).forEach((b) => {
       b.onclick = () => enterTenantAsAdmin(b.dataset.enterTenant, b.dataset.tname);
@@ -1346,26 +1637,8 @@
     $$('[data-core]', vp).forEach((b) => {
       b.onclick = () => {
         const k = b.dataset.core;
-        if (k === 'paste-link') openPasteLinkFlow();
-        else if (k === 'ai-script') { switchTab('studio', 'scripts'); openAiScriptSheet(); }
-        else if (k === 'rewrite') { switchTab('studio', 'scripts'); openVariableWizardSheet(); }
-        else if (k === 'voice-clone') switchTab('studio', 'voices');
-        else if (k === 'live-hub') switchTab('live');
-      };
-    });
-
-    $$('[data-kk]', vp).forEach((b) => {
-      b.onclick = () => {
-        const k = b.dataset.kk;
-        if (k === 'new-task') openTaskEditorSheet(null);
-        else if (k === 'live-hub') switchTab('live');
-        else if (k === 'ai-script') { switchTab('studio', 'scripts'); openAiScriptSheet(); }
-        else if (k === 'audit-script') openAuditScriptSheet();
-        else if (k === 'voice-clone') switchTab('studio', 'voices');
-        else if (k === 'keywords') switchTab('studio', 'keywords');
-        else if (k === 'live-rules') openLiveRulesSheet();
-        else if (k === 'redeem') openRedeemSheet();
-        else if (k === 'caps') openPlatformCapsSheet();
+        if (k === 'ai-script') openAiScriptSheet();
+        else if (k === 'voice-clone') { STATE.voiceView = 'clone'; switchTab('studio', 'voices'); }
       };
     });
   }
@@ -1375,13 +1648,13 @@
     return `
       <div class="card" style="border-color:rgba(245,158,11,0.35);background:var(--grad-gold)">
         <div class="card-head">
-          <span class="card-title">${IC.building} 平台超管 · 企业租户一键进入 (${list.length})</span>
-          <button class="card-more" id="btnNewTenantSheet" style="color:#fcd34d">+ 开通企业</button>
+          <span class="card-title">${IC.building} 平台超管 · 企业租户 (${list.length})</span>
+          <button class="card-more" id="btnNewTenantSheet" style="color:var(--warn)">+ 开通企业</button>
         </div>
         ${list.map((t) => `
-          <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 0;border-top:1px solid rgba(255,255,255,0.08)">
+          <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 0;border-top:1px solid var(--line)">
             <div>
-              <div style="font-size:13px;font-weight:600;color:#fff">${esc(t.name)}</div>
+              <div style="font-size:13px;font-weight:700;color:var(--ink)">${esc(t.name)}</div>
               <div style="font-size:12px;color:var(--ink-2)">套餐：${esc(t.plan)} · 状态：${esc(t.status)}</div>
             </div>
             <button class="m-btn sm primary" data-enter-tenant="${esc(t.id)}" data-tname="${esc(t.name)}">进入租户端</button>
@@ -1420,7 +1693,10 @@
   function renderLiveTab() {
     const vp = $('#viewport');
     const tasks = STATE.db.liveTasks || [];
+    const seat = activeSeat();
+    const seatTasks = seat ? tasksForSeat(seat) : tasks;
     const t = activeTask();
+    const isLive = !!(t && t.status === '直播中');
 
     // 若当前任务处于「直播中」且 WS 尚未连接，自动接入云播控
     if (t && t.status === '直播中' && !LIVE_WS.connected && LIVE_WS.stopped) {
@@ -1428,31 +1704,52 @@
     }
 
     vp.innerHTML = `
-      <div class="app-header">
-        <div>
-          <div class="app-header-title">直播语音中控台</div>
-          <div class="app-header-sub">WebSocket 云端大脑调度 · 低水位缓冲 · 段末等待对齐</div>
+      <div class="app-header" style="padding:12px 14px 8px">
+        <div class="app-header-title" style="font-size:20px;font-weight:800">AI 直播</div>
+        <div style="display:flex;align-items:center;gap:6px">
+          <button class="seat-switch-btn" id="btnSwitchSeat">${IC.swap} 切换直播位</button>
+          <button class="circle-icon-btn" id="btnToggleSound" title="语音出声开关" aria-label="语音出声开关">
+            ${STATE.soundEnabled ? IC.volume : IC.volumeX}
+          </button>
         </div>
-        <button class="icon-btn" id="btnToggleSound" title="本地语音朗读开关">
-          ${STATE.soundEnabled ? IC.volume : IC.volumeX}
-        </button>
       </div>
 
-      <div class="task-picker-bar">
-        <select class="task-select" id="liveTaskSelect">
-          ${tasks.length
-            ? tasks.map((x) => `<option value="${esc(x.id)}" ${t && x.id === t.id ? 'selected' : ''}>${esc(x.name)}（${esc(x.platform)} · ${esc(x.status)}）</option>`).join('')
-            : '<option value="">暂无开播任务</option>'}
-        </select>
-        ${t ? `<button class="m-btn sm" id="btnEditTaskCfg">${IC.gear} 配置</button>` : ''}
-        <button class="m-btn sm primary" id="btnCreateTask">+ 新建</button>
+      <!-- 直播位顶层容器：一机位下挂多任务，减少选择焦虑 -->
+      <div class="seat-shell">
+        <div class="seat-shell-head">
+          <div>
+            <div class="seat-shell-title">
+              <span>${esc(seat ? seat.name : '默认直播位')}</span>
+              <span class="pill ${isLive ? 'live' : 'muted'}">${isLive ? '直播中' : '未开播'}</span>
+            </div>
+            <div class="seat-shell-meta">
+              ${seat ? (`状态：${esc(seat.status || '已激活')} · 配额 ${Number(seat.hours || 0)} 小时${seat.permanent ? ' · 永久' : ''}`) : '点右上角管理或新增直播位'}
+            </div>
+          </div>
+          <button class="card-more" id="btnLiveSeatManage">管理 ›</button>
+        </div>
+        <div class="seat-shell-body">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;font-size:12.5px;color:var(--ink-2)">
+            <span>${IC.list} 该直播位下的任务 · <b>${seatTasks.length}</b> 个</span>
+            ${tasks.length !== seatTasks.length ? `<span style="font-size:11.5px;color:var(--ink-3)">全部 ${tasks.length} 个</span>` : ''}
+          </div>
+          <div class="task-picker-bar" style="margin:0;padding:0">
+            <select class="task-select" id="liveTaskSelect">
+              ${tasks.length
+                ? tasks.map((x) => `<option value="${esc(x.id)}" ${t && x.id === t.id ? 'selected' : ''}>${esc(x.name)}（${esc(x.platform)} · ${esc(x.status)}）</option>`).join('')
+                : '<option value="">暂无任务，点下方新增</option>'}
+            </select>
+            ${t ? `<button class="m-btn sm" id="btnEditTaskCfg">${IC.gear} 配置</button>` : ''}
+            <button class="m-btn sm primary" id="btnCreateTask">+ 新增</button>
+          </div>
+        </div>
       </div>
 
       <!-- 贴直播间链接接弹幕：开播链路必经一步，常驻显眼入口（无任务时点按自动建任务） -->
-      <div id="pasteLinkEntry" role="button" style="display:flex;align-items:center;gap:10px;margin:10px 12px 0;padding:12px 14px;border-radius:14px;background:linear-gradient(135deg,rgba(109,40,217,0.35),rgba(20, 184, 166,0.18));border:1px solid rgba(167,139,250,0.45);cursor:pointer;min-height:44px">
+      <div id="pasteLinkEntry" role="button" style="display:flex;align-items:center;gap:10px;margin:0 12px 6px;padding:11px 14px;border-radius:14px;background:linear-gradient(135deg,rgba(109,40,217,0.35),rgba(20, 184, 166,0.18));border:1px solid rgba(167,139,250,0.45);cursor:pointer;min-height:44px">
         <div style="flex:1;min-width:0">
-          <div style="font-size:15px;font-weight:700;color:#fff">${IC.link} 贴直播间链接 · 接弹幕</div>
-          <div id="pasteLinkSub" style="font-size:12.5px;color:var(--ink-2);margin-top:2px;line-height:1.5">贴抖音 / B站 / 快手直播间链接或分享口令，观众弹幕自动进来触发回复</div>
+          <div style="font-size:14.5px;font-weight:700;color:#fff">${IC.link} 贴直播间链接 · 接弹幕</div>
+          <div id="pasteLinkSub" style="font-size:12px;color:var(--ink-2);margin-top:2px;line-height:1.45">贴抖音 / B站 / 快手直播间链接或分享口令，弹幕自动进来触发回复</div>
         </div>
         <span class="pill muted" id="pasteLinkState" style="flex-shrink:0">未连接</span>
       </div>
@@ -1462,12 +1759,14 @@
       </div>
     `;
 
+    $('#btnSwitchSeat').onclick = openSwitchSeatSheet;
+    $('#btnLiveSeatManage').onclick = openSeatManageSheet;
     $('#btnToggleSound').onclick = () => {
       STATE.soundEnabled = !STATE.soundEnabled;
       if (!STATE.soundEnabled && 'speechSynthesis' in window) {
         try { speechSynthesis.cancel(); } catch (e) { /* ignore */ }
       }
-      toast(STATE.soundEnabled ? '已开启浏览器语音出声' : '已切换静音字幕模式');
+      toast(STATE.soundEnabled ? '已开启语音出声' : '已切换静音字幕模式');
       renderLiveTab();
     };
 
@@ -2525,26 +2824,68 @@
   function renderStudioTab() {
     const vp = $('#viewport');
     const sub = STATE.studioSub;
+    const isVoiceClonePage = sub === 'voices' && STATE.voiceView !== 'library';
+    const isVoiceLibPage = sub === 'voices' && STATE.voiceView === 'library';
+    const titleMap = {
+      scripts: 'AI 话术库',
+      voices: isVoiceLibPage ? '音色库' : 'AI 声音克隆',
+      fragments: '碎音频素材',
+      keywords: '弹幕关键词',
+      greetings: '互动欢迎语',
+      products: '商品素材库',
+    };
+    const rightAction = sub === 'voices'
+      ? (isVoiceLibPage
+        ? '<button class="subpage-action" id="studioRightBtn">去克隆</button>'
+        : '<button class="subpage-action" id="studioRightBtn">音色库</button>')
+      : (sub === 'scripts'
+        ? '<button class="subpage-action" id="studioRightBtn">+ AI生成</button>'
+        : '<span></span>');
 
     vp.innerHTML = `
-      <div class="app-header">
+      <div class="subpage-bar">
         <div>
-          <div class="app-header-title">AI 话术与音色工坊</div>
-          <div class="app-header-sub">多版本结构化写稿 · 合规红线检测 · 克隆音色 · 弹幕引擎</div>
+          <button class="circle-icon-btn" id="studioBackBtn" title="返回" aria-label="返回">${IC.chevLeft}</button>
         </div>
+        <div class="subpage-title">${esc(titleMap[sub] || '创作工坊')}</div>
+        <div style="display:flex;justify-content:flex-end">${rightAction}</div>
       </div>
 
-      <div class="segmented">
-        <button class="seg-btn ${sub === 'scripts' ? 'active' : ''}" data-ssub="scripts">智能话术</button>
-        <button class="seg-btn ${sub === 'voices' ? 'active' : ''}" data-ssub="voices">声音克隆</button>
+      ${sub === 'voices' ? '' : `
+      <div class="segmented" style="margin:2px 12px 10px">
+        <button class="seg-btn ${sub === 'scripts' ? 'active' : ''}" data-ssub="scripts">话术</button>
+        <button class="seg-btn ${sub === 'products' ? 'active' : ''}" data-ssub="products">商品</button>
         <button class="seg-btn ${sub === 'fragments' ? 'active' : ''}" data-ssub="fragments">碎音频</button>
         <button class="seg-btn ${sub === 'keywords' ? 'active' : ''}" data-ssub="keywords">关键词</button>
         <button class="seg-btn ${sub === 'greetings' ? 'active' : ''}" data-ssub="greetings">互动语</button>
-        <button class="seg-btn ${sub === 'products' ? 'active' : ''}" data-ssub="products">商品素材</button>
-      </div>
+        <button class="seg-btn" data-ssub="voices">音色</button>
+      </div>`}
 
-      <div id="studioSubBody"></div>
+      <div id="studioSubBody" style="${sub === 'voices' ? 'padding:4px 14px 12px' : ''}"></div>
     `;
+
+    $('#studioBackBtn').onclick = () => {
+      if (isVoiceLibPage) {
+        STATE.voiceView = 'clone';
+        renderStudioTab();
+      } else {
+        stopVoicePlayer();
+        switchTab('home');
+      }
+    };
+
+    const rBtn = $('#studioRightBtn');
+    if (rBtn) {
+      rBtn.onclick = () => {
+        if (sub === 'voices') {
+          stopVoicePlayer();
+          STATE.voiceView = isVoiceLibPage ? 'clone' : 'library';
+          renderStudioTab();
+        } else if (sub === 'scripts') {
+          openAiScriptSheet();
+        }
+      };
+    }
 
     $$('[data-ssub]', vp).forEach((b) => {
       b.onclick = () => { STATE.studioSub = b.dataset.ssub; renderStudioTab(); };
@@ -2838,137 +3179,293 @@
   }
 
   function openAiScriptSheet() {
-    openSheet(
-      'AI 结构化多版本话术生成',
-      `
-        ${stepBarHTML(['选场景类型', '填商品信息', 'AI 生成', '审核存库'], 1)}
-        <div class="form-row2">
-          <div class="form-field">
-            <label>直播场景</label>
-            <select class="form-select" id="spScene">
-              <option>带货直播</option><option>团购直播</option><option>普通直播</option><option>私域引流</option>
-            </select>
+    const draft = {
+      step: 0, // 0: 选场景类型 | 1: 填商品信息 | 2: AI 生成 | 3: 审核存库
+      title: '',
+      scene: '带货直播',
+      platform: '抖音',
+      industry: '通用电商',
+      style: 'passion',
+      productId: '',
+      product: '双人核销火锅团购套餐',
+      selling: '鲜切吊龙不限量, 锅底全含, 不用预约随时退',
+      price: '128元双人餐',
+      count: 3,
+      showAdv: false,
+      files: [],
+      result: null,
+    };
+
+    const sceneHints = {
+      '带货直播': '适合小黄车/橱窗卖货，围绕卖点、价格机制与下单转化出稿',
+      '团购直播': '适合本地生活到店券，围绕套餐内容、核销规则与门店位置出稿',
+      '普通直播': '适合互动聊天/知识分享，围绕留人节奏与公屏互动出稿',
+      '私域引流': '适合合规引导了解品牌与关注，避免硬广敏感词',
+    };
+
+    function renderWizardStep() {
+      const products = STATE.db.products || [];
+      let bodyHTML = `${stepBarHTML(['选场景类型', '填商品信息', 'AI 生成', '审核存库'], draft.step)}`;
+      let footHTML = '';
+
+      if (draft.step === 0) {
+        bodyHTML += `
+          <div style="display:flex;justify-content:flex-end;margin:-2px 0 8px">
+            <button class="card-more" id="spHistoryBtn">历史记录 ›</button>
           </div>
           <div class="form-field">
-            <label>目标平台</label>
-            <select class="form-select" id="spPlat">
-              <option>抖音</option><option>视频号</option><option>快手</option><option>小红书</option><option>美团</option>
-            </select>
-          </div>
-        </div>
-        <div class="form-row2">
-          <div class="form-field">
-            <label>所属行业</label>
-            <select class="form-select" id="spIndustry">
-              <option>通用电商</option><option>餐饮美食</option><option>美业丽人</option><option>服饰穿搭</option>
-              <option>食品生鲜</option><option>3C数码家电</option><option>酒旅景区</option><option>家居日百</option>
-              <option>教育培训</option><option>汽车车品</option>
-            </select>
+            <label>话术标题 <span style="font-weight:400;color:var(--ink-3)">（便于在记录中查找）</span></label>
+            <input class="form-input" id="spTitle" value="${esc(draft.title)}" placeholder="如：玫瑰花苗带货话术">
           </div>
           <div class="form-field">
-            <label>主播口吻</label>
-            <select class="form-select" id="spStyle">
-              <option value="passion">激情促单型</option>
-              <option value="expert">专业干货拆解</option>
-              <option value="chatty">闺蜜/朋友种草</option>
-              <option value="store">门店实景/产地直发</option>
-            </select>
+            <label>直播类型 <span style="font-weight:400;color:var(--ink-3)">（不同类型生成策略不同）</span></label>
+            <div class="scene-card-grid">
+              <button type="button" class="scene-card ${draft.scene === '带货直播' ? 'active' : ''}" data-pick-scene="带货直播">
+                <span class="scene-card-ico blue">${IC.bag}</span>
+                <b>带货直播</b>
+                <small>商品讲解转化</small>
+              </button>
+              <button type="button" class="scene-card ${draft.scene === '团购直播' ? 'active' : ''}" data-pick-scene="团购直播">
+                <span class="scene-card-ico mint">${IC.store}</span>
+                <b>团购直播</b>
+                <small>套餐核销引导</small>
+              </button>
+              <button type="button" class="scene-card ${draft.scene === '普通直播' ? 'active' : ''}" data-pick-scene="普通直播">
+                <span class="scene-card-ico violet">${IC.user}</span>
+                <b>普通直播</b>
+                <small>互动聊天陪伴</small>
+              </button>
+            </div>
+            <div style="margin-top:8px;display:flex;align-items:center;justify-content:space-between;gap:8px">
+              <span id="spSceneHint" style="font-size:12px;color:var(--ink-3);line-height:1.5">${esc(sceneHints[draft.scene] || '')}</span>
+              <button type="button" class="pill ${draft.scene === '私域引流' ? '' : 'muted'}" data-pick-scene="私域引流" style="cursor:pointer;flex-shrink:0">私域引流</button>
+            </div>
           </div>
-        </div>
-        ${(STATE.db.products || []).length ? `
-        <div class="form-field">
-          <label>从商品素材库导入（推荐）</label>
-          <select class="form-select" id="spProdSel">
-            <option value="">— 不使用素材，手动填写 —</option>
-            ${(STATE.db.products || []).map((pr) => `<option value="${esc(pr.id)}">${esc(pr.name)}（¥${Number(pr.price || 0)}）</option>`).join('')}
-          </select>
-        </div>` : ''}
-        <div class="form-field">
-          <label>主推产品 / 直播主题 *</label>
-          <input class="form-input" id="spProd" value="双人核销火锅团购套餐" placeholder="如：便携式破壁豆浆机">
-        </div>
-        <div class="form-field">
-          <label>核心卖点（逗号分隔）</label>
-          <input class="form-input" id="spSell" value="鲜切吊龙不限量, 锅底全含, 不用预约随时退">
-        </div>
-        <div class="form-row2">
+        `;
+        footHTML = `<button class="m-btn block" id="spCancel">取消</button><button class="m-btn primary block" id="spNext1">下一步</button>`;
+      } else if (draft.step === 1) {
+        bodyHTML += `
+          ${products.length ? `
+          <div class="form-field">
+            <label>从商品素材库导入（推荐）</label>
+            <select class="form-select" id="spProdSel">
+              <option value="">— 不使用素材，手动填写 —</option>
+              ${products.map((pr) => `<option value="${esc(pr.id)}" ${draft.productId === pr.id ? 'selected' : ''}>${esc(pr.name)}（¥${Number(pr.price || 0)}）</option>`).join('')}
+            </select>
+          </div>` : ''}
+          <div class="form-field">
+            <label>主推产品 / 直播主题 *</label>
+            <input class="form-input" id="spProd" value="${esc(draft.product)}" placeholder="如：便携式破壁豆浆机">
+          </div>
+          <div class="form-field">
+            <label>核心卖点（逗号分隔）</label>
+            <input class="form-input" id="spSell" value="${esc(draft.selling)}" placeholder="如：鲜切不限量, 免预约随时退">
+          </div>
           <div class="form-field">
             <label>直播间福利价</label>
-            <input class="form-input" id="spPrice" value="128元双人餐">
+            <input class="form-input" id="spPrice" value="${esc(draft.price)}" placeholder="如：128元双人餐">
           </div>
-          <div class="form-field">
-            <label>一次生成版本数</label>
-            <select class="form-select" id="spCount">
-              <option value="3">3 个防重版本</option><option value="2">2 个版本</option><option value="1">1 个标准版</option>
-            </select>
+
+          <button type="button" class="adv-toggle" id="spAdvToggle">
+            <span>高级选项（平台：${esc(draft.platform)} · ${draft.count} 个版本${draft.files.length ? ' · ' + draft.files.length + '张图' : ''}）</span>
+            <span>${draft.showAdv ? '收起 ▴' : '展开 ▾'}</span>
+          </button>
+          <div id="spAdvBox" style="display:${draft.showAdv ? 'block' : 'none'}">
+            <div class="form-row2">
+              <div class="form-field">
+                <label>目标平台</label>
+                <select class="form-select" id="spPlat">
+                  ${['抖音', '视频号', '快手', '小红书', '美团'].map((x) => `<option ${draft.platform === x ? 'selected' : ''}>${x}</option>`).join('')}
+                </select>
+              </div>
+              <div class="form-field">
+                <label>所属行业</label>
+                <select class="form-select" id="spIndustry">
+                  ${['通用电商', '餐饮美食', '美业丽人', '服饰穿搭', '食品生鲜', '3C数码家电', '酒旅景区', '家居日百', '教育培训', '汽车车品'].map((x) => `<option ${draft.industry === x ? 'selected' : ''}>${x}</option>`).join('')}
+                </select>
+              </div>
+            </div>
+            <div class="form-row2">
+              <div class="form-field">
+                <label>主播口吻</label>
+                <select class="form-select" id="spStyle">
+                  <option value="passion" ${draft.style === 'passion' ? 'selected' : ''}>激情促单型</option>
+                  <option value="expert" ${draft.style === 'expert' ? 'selected' : ''}>专业干货拆解</option>
+                  <option value="chatty" ${draft.style === 'chatty' ? 'selected' : ''}>闺蜜/朋友种草</option>
+                  <option value="store" ${draft.style === 'store' ? 'selected' : ''}>门店实景/产地直发</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label>一次生成版本数</label>
+                <select class="form-select" id="spCount">
+                  <option value="3" ${draft.count === 3 ? 'selected' : ''}>3 个防重版本</option>
+                  <option value="2" ${draft.count === 2 ? 'selected' : ''}>2 个版本</option>
+                  <option value="1" ${draft.count === 1 ? 'selected' : ''}>1 个标准版</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-field">
+              <label>商品图片（按图生成可选，最多 6 张）</label>
+              <input class="form-input" type="file" id="spImgs" accept="image/*" multiple>
+              <div id="spImgPrev" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+                ${draft.files.map((f) => `<img src="${URL.createObjectURL(f)}" style="width:46px;height:46px;object-fit:cover;border-radius:8px">`).join('')}
+              </div>
+            </div>
           </div>
-        </div>
-        <div class="form-field">
-          <label>商品图片（按图生成用，最多 6 张）</label>
-          <input class="form-input" type="file" id="spImgs" accept="image/*" multiple>
-          <div id="spImgPrev" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"></div>
-        </div>
-      `,
-      `<button class="m-btn block" id="spCancel">取消</button><button class="m-btn block" id="spImgOk">📷 按图生成</button><button class="m-btn primary block" id="spOk">生成并合规自检</button>`,
-      () => {
-        $('#spCancel').onclick = closeSheet;
-        const sel = $('#spProdSel');
-        if (sel) {
-          sel.onchange = () => {
-            const pr = (STATE.db.products || []).find((x) => x.id === sel.value);
-            if (!pr) return;
-            $('#spProd').value = pr.name;
-            $('#spSell').value = (pr.sellingPoints || []).join(', ');
-            $('#spPrice').value = Number(pr.price || 0) + '元';
-          };
-        }
-        if ($('#spImgs')) $('#spImgs').onchange = () => {
-          const box = $('#spImgPrev');
-          if (box) box.innerHTML = [...$('#spImgs').files].slice(0, 6).map((f) => `<img src="${URL.createObjectURL(f)}" style="width:48px;height:48px;object-fit:cover;border-radius:8px">`).join('');
-        };
-        $('#spImgOk').onclick = async () => {
-          const files = ($('#spImgs') && $('#spImgs').files) ? [...$('#spImgs').files].slice(0, 6) : [];
-          if (!files.length) return toast('请先选择商品图片（最多 6 张）');
-          const sceneVal = $('#spScene').value;
-          const prodVal = $('#spProd').value.trim();
-          try {
-            const images = [];
-            for (const f of files) images.push(await fileToImageDataUrlH5(f));
-            const r = await api('/api/action/generateScriptFromImages', 'POST', {
-              images,
-              productId: sel ? sel.value : '',
-              product: prodVal,
-              scene: sceneVal,
-              selling: $('#spSell').value.trim(),
-              price: $('#spPrice').value.trim(),
-              industry: $('#spIndustry').value,
-              style: $('#spStyle').value,
-            });
-            closeSheet();
-            openScriptReviewSheet('📷 按图生成结果', r.content || '', r.notice || '', { scene: sceneVal, product: prodVal, source: r.source || 'local' });
-          } catch (e) { toast(e.message); }
-        };
-        $('#spOk').onclick = async () => {
-          try {
-            const r = await api('/api/action/generateScriptPro', 'POST', {
-              scene: $('#spScene').value,
-              platform: $('#spPlat').value,
-              industry: $('#spIndustry').value,
-              style: $('#spStyle').value,
-              productId: sel ? sel.value : '',
-              product: $('#spProd').value.trim(),
-              selling: $('#spSell').value.trim(),
-              price: $('#spPrice').value.trim(),
-              count: Number($('#spCount').value) || 3,
-            });
-            closeSheet();
-            toast((r.source === 'ai' ? '大模型' : '行业引擎') + '已生成 ' + (r.versions ? r.versions.length : 3) + ' 套分段口播稿');
-            await reloadDB();
-            switchTab('studio', 'scripts');
-          } catch (e) { toast(e.message); }
-        };
+        `;
+        footHTML = `<button class="m-btn block" id="spBack0">上一步</button><button class="m-btn primary block" id="spNext2">下一步</button>`;
+      } else if (draft.step === 2) {
+        const styleName = { passion: '激情促单型', expert: '专业干货拆解', chatty: '闺蜜/朋友种草', store: '门店实景/产地直发' }[draft.style] || draft.style;
+        bodyHTML += `
+          <div class="seat-info-box" style="margin-top:6px">
+            <div style="font-weight:700;color:var(--ink);margin-bottom:6px">确认本次生成配置</div>
+            <div>• 直播类型：<b>${esc(draft.scene)}</b>${draft.title ? ' · ' + esc(draft.title) : ''}</div>
+            <div>• 主推商品：<b>${esc(draft.product || '未填')}</b>${draft.price ? '（' + esc(draft.price) + '）' : ''}</div>
+            ${draft.selling ? `<div>• 核心卖点：${esc(draft.selling)}</div>` : ''}
+            <div>• 输出设置：${esc(draft.platform)} · ${esc(draft.industry)} · ${esc(styleName)} · <b>${draft.count} 套防重稿</b></div>
+            ${draft.files.length ? `<div>• 已附图片：${draft.files.length} 张（支持按图生成）</div>` : ''}
+          </div>
+          <div style="font-size:12px;color:var(--ink-3);line-height:1.6">生成完成后会自动执行敏感词合规自检，并保存到「AI 话术库」随时调用。</div>
+        `;
+        footHTML = `<button class="m-btn block" id="spBack1">上一步</button>`
+          + (draft.files.length ? `<button class="m-btn block" id="spImgOk">📷 按图生成</button>` : '')
+          + `<button class="m-btn primary block" id="spOk">生成并合规自检</button>`;
+      } else {
+        const res = draft.result || {};
+        const vers = Array.isArray(res.versions) ? res.versions : [];
+        bodyHTML += `
+          <div class="hint-card ok" style="margin-top:6px">
+            <div class="hint-card-title">${IC.check} 已生成 ${vers.length || 1} 套分段口播稿并存入话术库</div>
+            <div class="hint-card-body">来源：${res.source === 'ai' ? 'AI 大模型引擎' : '行业结构化引擎'} · 已通过敏感词自检</div>
+          </div>
+          ${vers.slice(0, 2).map((v, idx) => `
+            <div class="list-card" style="margin-top:8px">
+              <div class="list-card-title">${esc(v.title || ('版本 ' + (idx + 1)))}</div>
+              <div style="font-size:12px;color:var(--ink-2);line-height:1.6;margin-top:4px;max-height:110px;overflow:hidden">${esc(String(v.content || '').slice(0, 220))}${String(v.content || '').length > 220 ? '…' : ''}</div>
+            </div>
+          `).join('')}
+        `;
+        footHTML = `<button class="m-btn block" id="spDoneClose">返回首页</button><button class="m-btn primary block" id="spGoScripts">查看全部话术</button>`;
       }
-    );
+
+      openSheet('AI 话术生成', bodyHTML, footHTML, (body) => {
+        if (draft.step === 0) {
+          $('#spCancel').onclick = closeSheet;
+          $('#spHistoryBtn').onclick = () => { closeSheet(); switchTab('studio', 'scripts'); };
+          $$('[data-pick-scene]', body).forEach((b) => {
+            b.onclick = () => {
+              draft.title = ($('#spTitle') && $('#spTitle').value.trim()) || '';
+              draft.scene = b.dataset.pickScene;
+              renderWizardStep();
+            };
+          });
+          $('#spNext1').onclick = () => {
+            draft.title = ($('#spTitle') && $('#spTitle').value.trim()) || '';
+            if (draft.title && draft.product === '双人核销火锅团购套餐') draft.product = draft.title;
+            draft.step = 1;
+            renderWizardStep();
+          };
+        } else if (draft.step === 1) {
+          const syncStep1 = () => {
+            draft.product = ($('#spProd') && $('#spProd').value.trim()) || '';
+            draft.selling = ($('#spSell') && $('#spSell').value.trim()) || '';
+            draft.price = ($('#spPrice') && $('#spPrice').value.trim()) || '';
+            if ($('#spPlat')) draft.platform = $('#spPlat').value;
+            if ($('#spIndustry')) draft.industry = $('#spIndustry').value;
+            if ($('#spStyle')) draft.style = $('#spStyle').value;
+            if ($('#spCount')) draft.count = Number($('#spCount').value) || 3;
+            if ($('#spProdSel')) draft.productId = $('#spProdSel').value;
+          };
+          const sel = $('#spProdSel');
+          if (sel) {
+            sel.onchange = () => {
+              draft.productId = sel.value;
+              const pr = products.find((x) => x.id === sel.value);
+              if (!pr) return;
+              $('#spProd').value = pr.name;
+              $('#spSell').value = (pr.sellingPoints || []).join(', ');
+              $('#spPrice').value = Number(pr.price || 0) + '元';
+            };
+          }
+          if ($('#spImgs')) {
+            $('#spImgs').onchange = () => {
+              draft.files = [...$('#spImgs').files].slice(0, 6);
+              const box = $('#spImgPrev');
+              if (box) box.innerHTML = draft.files.map((f) => `<img src="${URL.createObjectURL(f)}" style="width:46px;height:46px;object-fit:cover;border-radius:8px">`).join('');
+            };
+          }
+          $('#spAdvToggle').onclick = () => {
+            syncStep1();
+            draft.showAdv = !draft.showAdv;
+            renderWizardStep();
+          };
+          $('#spBack0').onclick = () => { syncStep1(); draft.step = 0; renderWizardStep(); };
+          $('#spNext2').onclick = () => {
+            syncStep1();
+            if (!draft.product) return toast('请先填写主推产品或直播主题');
+            draft.step = 2;
+            renderWizardStep();
+          };
+        } else if (draft.step === 2) {
+          $('#spBack1').onclick = () => { draft.step = 1; renderWizardStep(); };
+          if ($('#spImgOk')) {
+            $('#spImgOk').onclick = async () => {
+              const btn = $('#spImgOk');
+              btn.disabled = true; btn.textContent = '识别生成中…';
+              try {
+                const images = [];
+                for (const f of draft.files) images.push(await fileToImageDataUrlH5(f));
+                const r = await api('/api/action/generateScriptFromImages', 'POST', {
+                  images,
+                  productId: draft.productId,
+                  product: draft.product,
+                  scene: draft.scene,
+                  selling: draft.selling,
+                  price: draft.price,
+                  industry: draft.industry,
+                  style: draft.style,
+                });
+                closeSheet();
+                openScriptReviewSheet('📷 按图生成结果', r.content || '', r.notice || '', { scene: draft.scene, product: draft.product, source: r.source || 'local' });
+              } catch (e) {
+                toast(e.message);
+                btn.disabled = false; btn.textContent = '📷 按图生成';
+              }
+            };
+          }
+          $('#spOk').onclick = async () => {
+            const btn = $('#spOk');
+            btn.disabled = true; btn.textContent = '生成中…';
+            try {
+              const r = await api('/api/action/generateScriptPro', 'POST', {
+                scene: draft.scene,
+                platform: draft.platform,
+                industry: draft.industry,
+                style: draft.style,
+                productId: draft.productId,
+                product: draft.product,
+                title: draft.title || draft.product,
+                selling: draft.selling,
+                price: draft.price,
+                count: draft.count,
+              });
+              draft.result = r;
+              draft.step = 3;
+              await reloadDB();
+              renderWizardStep();
+            } catch (e) {
+              toast(e.message);
+              btn.disabled = false; btn.textContent = '生成并合规自检';
+            }
+          };
+        } else {
+          $('#spDoneClose').onclick = closeSheet;
+          $('#spGoScripts').onclick = () => { closeSheet(); switchTab('studio', 'scripts'); };
+        }
+      });
+    }
+
+    renderWizardStep();
   }
 
   function openRewriteSheet() {
@@ -3053,150 +3550,653 @@
     );
   }
 
-  /* ---- 3.2 声音克隆（真实复刻 + 录音上传 + 云端状态轮询） ---- */
+  function fmtSec(sec) {
+    const n = Number(sec);
+    if (!Number.isFinite(n) || n < 0) return '--:--';
+    const m = Math.floor(n / 60);
+    const s = Math.floor(n % 60);
+    return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+  }
+
+  function stopVoicePlayer() {
+    try { VOICE_PLAYER.audio.pause(); } catch (e) { /* ignore */ }
+    if (VOICE_PLAYER.timer) { clearInterval(VOICE_PLAYER.timer); VOICE_PLAYER.timer = null; }
+    if (VOICE_PLAYER.speechTimer) { clearTimeout(VOICE_PLAYER.speechTimer); VOICE_PLAYER.speechTimer = null; }
+    if (VOICE_PLAYER.mode === 'speech' && 'speechSynthesis' in window) {
+      try { speechSynthesis.cancel(); } catch (e) { /* ignore */ }
+    }
+    VOICE_PLAYER.playing = false;
+    VOICE_PLAYER.loading = false;
+    VOICE_PLAYER.mode = 'idle';
+    syncVoicePlayerUI();
+  }
+
+  function syncVoicePlayerUI() {
+    const titleEl = $('#vpName');
+    const playBtn = $('#vpPlay');
+    const curEl = $('#vpCur');
+    const durEl = $('#vpDur');
+    const rangeEl = $('#vpRange');
+    if (titleEl && VOICE_PLAYER.voiceName) titleEl.textContent = VOICE_PLAYER.voiceName;
+    if (playBtn) playBtn.textContent = VOICE_PLAYER.loading ? '…' : (VOICE_PLAYER.playing ? '❚❚' : '▶');
+    if (curEl) curEl.textContent = fmtSec(VOICE_PLAYER.currentTime || 0);
+    if (durEl) durEl.textContent = VOICE_PLAYER.duration > 0 ? fmtSec(VOICE_PLAYER.duration) : '--:--';
+    if (rangeEl) {
+      rangeEl.max = VOICE_PLAYER.duration > 0 ? String(Math.round(VOICE_PLAYER.duration * 10)) : '100';
+      rangeEl.value = VOICE_PLAYER.duration > 0 ? String(Math.round((VOICE_PLAYER.currentTime || 0) * 10)) : '0';
+      rangeEl.disabled = VOICE_PLAYER.mode !== 'audio' || !(VOICE_PLAYER.duration > 0);
+    }
+    $$('.vc-lib-row').forEach((row) => {
+      row.classList.toggle('selected', row.dataset.vid === VOICE_PLAYER.voiceId);
+    });
+  }
+
+  async function playVoiceInPlayer(v) {
+    if (!v || !v.id) return;
+    // 若正在播放同一音色的音频，则切换暂停/继续
+    if (VOICE_PLAYER.voiceId === v.id && VOICE_PLAYER.mode === 'audio' && VOICE_PLAYER.audio.src) {
+      if (VOICE_PLAYER.playing) {
+        VOICE_PLAYER.audio.pause();
+        VOICE_PLAYER.playing = false;
+        syncVoicePlayerUI();
+      } else {
+        VOICE_PLAYER.audio.playbackRate = VOICE_PLAYER.speed;
+        VOICE_PLAYER.audio.play().then(() => { VOICE_PLAYER.playing = true; syncVoicePlayerUI(); }).catch(() => toast('浏览器拦截了播放，请再点一次'));
+      }
+      return;
+    }
+    stopVoicePlayer();
+    VOICE_PLAYER.voiceId = v.id;
+    VOICE_PLAYER.voiceName = v.name || '未命名音色';
+    VOICE_PLAYER.currentTime = 0;
+    VOICE_PLAYER.duration = 0;
+    VOICE_PLAYER.loading = true;
+    syncVoicePlayerUI();
+
+    const text = '你好，我是' + (v.name || '这位主播') + '，欢迎来到直播间，今天由我配合大家完成整场直播场控。';
+    try {
+      const r = await api('/api/action/previewVoice', 'POST', { id: v.id, text });
+      VOICE_PLAYER.loading = false;
+      if (r.mode === 'audio' && r.url) {
+        const a = VOICE_PLAYER.audio;
+        a.src = r.url;
+        a.playbackRate = VOICE_PLAYER.speed;
+        VOICE_PLAYER.mode = 'audio';
+        a.onloadedmetadata = () => {
+          VOICE_PLAYER.duration = Number.isFinite(a.duration) ? a.duration : 0;
+          syncVoicePlayerUI();
+        };
+        a.ontimeupdate = () => {
+          VOICE_PLAYER.currentTime = a.currentTime || 0;
+          if (Number.isFinite(a.duration) && a.duration > 0) VOICE_PLAYER.duration = a.duration;
+          syncVoicePlayerUI();
+        };
+        a.onended = () => {
+          VOICE_PLAYER.playing = false;
+          VOICE_PLAYER.currentTime = 0;
+          syncVoicePlayerUI();
+        };
+        a.onerror = () => {
+          VOICE_PLAYER.playing = false;
+          VOICE_PLAYER.mode = 'idle';
+          syncVoicePlayerUI();
+        };
+        await a.play();
+        VOICE_PLAYER.playing = true;
+        syncVoicePlayerUI();
+        toast('试听中 · ' + VOICE_PLAYER.speed + 'x');
+      } else {
+        VOICE_PLAYER.mode = 'speech';
+        VOICE_PLAYER.playing = true;
+        syncVoicePlayerUI();
+        speakLocal(text, VOICE_PLAYER.speed, () => {
+          VOICE_PLAYER.playing = false;
+          VOICE_PLAYER.mode = 'idle';
+          syncVoicePlayerUI();
+        });
+        VOICE_PLAYER.speechTimer = setTimeout(() => {
+          if (VOICE_PLAYER.mode === 'speech') {
+            VOICE_PLAYER.playing = false;
+            VOICE_PLAYER.mode = 'idle';
+            syncVoicePlayerUI();
+          }
+        }, 7000);
+        toast('已用本地语音播放（参考朗读）');
+      }
+    } catch (e) {
+      VOICE_PLAYER.loading = false;
+      VOICE_PLAYER.mode = 'speech';
+      VOICE_PLAYER.playing = true;
+      syncVoicePlayerUI();
+      speakLocal(text, VOICE_PLAYER.speed, () => {
+        VOICE_PLAYER.playing = false;
+        VOICE_PLAYER.mode = 'idle';
+        syncVoicePlayerUI();
+      });
+      toast(e.message || '试听失败');
+    }
+  }
+
+  function openVoiceDisclaimerSheet() {
+    openSheet(
+      '声音克隆合规与免责声明',
+      `
+        <div class="rules-sec">
+          <h4>1. 声音权属与合法授权</h4>
+          <ul>
+            <li>您上传或录制的人声样本必须为您本人声音，或已取得声音权利人书面明确授权。</li>
+            <li>严禁未经授权复刻明星、公众人物、他人声音用于直播带货、营销或误导性传播。</li>
+          </ul>
+        </div>
+        <div class="rules-sec">
+          <h4>2. 内容合规与 AI 标识</h4>
+          <ul>
+            <li>使用合成语音开展网络直播时，须遵守国家互联网信息服务及各直播平台关于 AI 生成内容的显著标识与日志留存要求。</li>
+            <li>不得用于虚假宣传、医疗/收益承诺、欺诈、低俗或其他违法违规用途。</li>
+          </ul>
+        </div>
+        <div class="rules-sec">
+          <h4>3. 责任归属</h4>
+          <ul>
+            <li>因样本来源不合法或违规使用克隆音色引发的侵权纠纷、平台处罚与法律责任，由上传及使用方自行承担。</li>
+          </ul>
+        </div>
+      `,
+      `<button class="m-btn primary block" id="vdOk">我已知晓</button>`,
+      () => { $('#vdOk').onclick = closeSheet; }
+    );
+  }
+
+  /* ---- 3.2 AI 声音克隆（双 Tab：克隆新声音 / 替换已有声音） & 音色库（吸顶倍速试听器） ---- */
   function renderVoicesSub(box) {
     const all = STATE.db.voiceClones || [];
-    const cap = STATE.voiceCap || {};
-    const realCap = !!cap.real;
+    const clonedVoices = all.filter((v) => v.engine !== '系统内置');
+    const builtinVoices = all.filter((v) => v.engine === '系统内置');
     const slot = voiceSlotInfoH5();
-    const f = STATE.voiceFilter || { language: '全部', dialect: '全部', source: 'all' };
-    const list = all.filter((v) => {
-      if (f.language !== '全部' && (v.language || '中文') !== f.language) return false;
-      if (f.dialect !== '全部' && (v.dialect || '普通话') !== f.dialect) return false;
-      if (f.source === 'builtin' && v.engine !== '系统内置') return false;
-      if (f.source === 'clone' && v.engine === '系统内置') return false;
-      return true;
-    });
-    const fsel = (id, opts, val) => `<select class="form-select" id="${id}" style="flex:1;min-width:0">${opts.map((o) => `<option value="${esc(o.v)}" ${String(val) === String(o.v) ? 'selected' : ''}>${esc(o.l)}</option>`).join('')}</select>`;
+    const price = Number(slot.pricePerSlot) || 50;
 
-    box.innerHTML = `
-      <div class="hint-card ${realCap ? 'ok' : 'warn'}">
-        <div class="hint-card-title">${realCap ? IC.check + ' 真实复刻已就绪' : IC.alert + ' 声音克隆'}</div>
-        <div class="hint-card-body">${esc(cap.hint || '录制 5–30 秒样本即可生成专属音色。')}</div>
-      </div>
+    if (STATE.voiceView === 'library') {
+      const f = STATE.voiceFilter || { language: '全部', dialect: '全部', source: 'all' };
+      const filteredBuiltin = builtinVoices.filter((v) => {
+        if (f.language !== '全部' && (v.language || '中文') !== f.language) return false;
+        if (f.dialect !== '全部' && (v.dialect || '普通话') !== f.dialect) return false;
+        return true;
+      });
+      const playOrder = [...clonedVoices, ...filteredBuiltin];
+      if (!VOICE_PLAYER.voiceId && playOrder.length) {
+        VOICE_PLAYER.voiceId = playOrder[0].id;
+        VOICE_PLAYER.voiceName = playOrder[0].name;
+      }
+      const curVoice = playOrder.find((x) => x.id === VOICE_PLAYER.voiceId) || playOrder[0] || null;
+      const speeds = [0.75, 0.9, 1.0, 1.15, 1.25, 1.5];
 
-      <div class="card" style="margin-bottom:12px">
-        <div class="card-head">
-          <span class="card-title">🎙️ 声音槽位</span>
-          <button class="card-more" id="btnBuySlotsH5">购买槽位</button>
+      box.innerHTML = `
+        <div class="sec-bar" style="padding:2px 2px 8px">
+          <div class="sec-bar-left">
+            <span class="sec-bar-title">音色试听</span>
+            <span class="sec-bar-sub">可拖进度条试听</span>
+          </div>
         </div>
-        <div class="slot-grid">
-          <div class="slot-box"><span>槽位总数</span><b>${Number(slot.total) || 0}</b></div>
-          <div class="slot-box"><span>已用</span><b>${Number(slot.used) || 0}</b></div>
-          <div class="slot-box hot"><span>剩余可用</span><b>${Number(slot.remain) || 0}</b></div>
+        <div class="vc-player">
+          <div class="vc-player-top">
+            <div class="vc-player-name" id="vpName">${esc(curVoice ? curVoice.name : '请选择音色')}</div>
+            <select class="vc-speed-sel" id="vpSpeed" aria-label="试听倍速">
+              ${speeds.map((s) => `<option value="${s}" ${Number(VOICE_PLAYER.speed) === s ? 'selected' : ''}>${s.toFixed(s % 1 === 0 ? 1 : (s * 100 % 10 === 0 ? 1 : 2))}x</option>`).join('')}
+            </select>
+          </div>
+          <div class="vc-player-seek">
+            <span id="vpCur">${fmtSec(VOICE_PLAYER.currentTime || 0)}</span>
+            <input type="range" class="vc-player-range" id="vpRange" min="0" max="100" value="0" ${VOICE_PLAYER.mode === 'audio' && VOICE_PLAYER.duration > 0 ? '' : 'disabled'}>
+            <span id="vpDur">${VOICE_PLAYER.duration > 0 ? fmtSec(VOICE_PLAYER.duration) : '--:--'}</span>
+          </div>
+          <div class="vc-player-ctrl">
+            <button class="vc-ctrl-skip" id="vpPrev" title="上一个音色" aria-label="上一个">«</button>
+            <button class="vc-ctrl-play" id="vpPlay" title="播放/暂停" aria-label="播放">${VOICE_PLAYER.loading ? '…' : (VOICE_PLAYER.playing ? '❚❚' : '▶')}</button>
+            <button class="vc-ctrl-skip" id="vpNext" title="下一个音色" aria-label="下一个">»</button>
+          </div>
         </div>
-        <div style="font-size:12px;color:var(--ink-3)">套餐含 ${Number(slot.planVoices) || 0} 个 + 已购 ${Number(slot.purchased) || 0} 个 · 系统内置音色不占槽位 · 单价 ${Number(slot.pricePerSlot) || 50} 算力/个</div>
-      </div>
 
-      <button class="m-btn primary block" id="btnNewVoice" style="margin-bottom:12px">${IC.mic} 录制样本 · 克隆真人音色</button>
+        <div class="sec-bar" style="padding:4px 2px 8px">
+          <div class="sec-bar-left">
+            <span class="sec-bar-title">用户克隆声音</span>
+            <span class="sec-bar-sub">支持编辑与替换</span>
+          </div>
+          <button class="sec-bar-link" id="libGoCloneBtn">+ 克隆</button>
+        </div>
+        ${clonedVoices.length ? `
+          <div class="vc-lib-group">
+            ${clonedVoices.map((v) => {
+              const remainRetrain = Math.max(0, 15 - (Number(v.trainCount) || 0));
+              const badge = v.status === '训练失败'
+                ? '<span class="pill danger">训练失败</span>'
+                : (v.status === '训练中'
+                  ? `<span class="pill warn">复刻中${v.pollCount ? ' · ' + v.pollCount + '次' : ''}</span>`
+                  : '<span class="pill ok">已就绪</span>');
+              return `
+                <div class="vc-lib-row ${VOICE_PLAYER.voiceId === v.id ? 'selected' : ''}" data-vid="${esc(v.id)}" style="flex-direction:column;align-items:stretch;gap:8px">
+                  <div style="display:flex;align-items:center;gap:12px">
+                    <button class="vc-lib-play" data-try-voice="${esc(v.id)}" aria-label="试听">▶</button>
+                    <div class="vc-lib-info" data-try-voice="${esc(v.id)}">
+                      <div class="vc-lib-title">${esc(v.name)}</div>
+                      <div class="vc-lib-sub">用户克隆 · ${esc(v.language || '中文')} · ${esc(v.dialect || '普通话')} · 剩 ${remainRetrain}/15 次替换</div>
+                    </div>
+                    ${badge}
+                  </div>
+                  ${v.failReason ? `<div class="list-card-err" style="margin:0">${esc(v.failReason)}</div>` : ''}
+                  ${v.lastPollError ? `<div class="list-card-err" style="margin:0">最近查询异常：${esc(v.lastPollError)}</div>` : ''}
+                  <div style="display:flex;align-items:center;justify-content:flex-end;gap:6px">
+                    <span style="margin-right:auto;font-size:11.5px;color:var(--ink-3)">${esc(v.status === '训练中' && v.lastPolledAt ? ('上次 ' + timeAgo(v.lastPolledAt)) : (v.duration || '10秒'))}</span>
+                    <button class="m-btn sm" data-reclone="${esc(v.id)}">复查</button>
+                    <button class="m-btn sm" data-retrain="${esc(v.id)}">再训练 ${Number(v.trainCount) || 0}/15</button>
+                    <button class="m-btn sm danger" data-del-voice="${esc(v.id)}">删除</button>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        ` : `<div style="font-size:12.5px;color:var(--ink-3);line-height:1.65;padding:4px 4px 14px">暂无克隆声音——在「AI 声音克隆」完成一次克隆后展示，支持编辑与替换。</div>`}
 
-      <div style="display:flex;gap:8px;margin-bottom:6px">
-        ${fsel('vfLangH5', [{ v: '全部', l: '全部语种' }, ...LANGUAGES.map((x) => ({ v: x, l: x }))], f.language)}
-        ${fsel('vfDialectH5', [{ v: '全部', l: '全部方言' }, ...DIALECTS.map((x) => ({ v: x, l: x }))], f.dialect)}
-        ${fsel('vfSourceH5', [{ v: 'all', l: '全部来源' }, { v: 'builtin', l: '系统音色' }, { v: 'clone', l: '我的克隆' }], f.source)}
-      </div>
-      <div style="font-size:12px;color:var(--ink-3);margin-bottom:10px">共 ${list.length} / ${all.length} 个音色 · 标「暂不可试听」的系统音色试听为参考朗读</div>
+        <div class="sec-bar" style="padding:4px 2px 8px">
+          <div class="sec-bar-left">
+            <span class="sec-bar-title">系统内置声音</span>
+            <span class="sec-bar-sub">情感稳定 · 直接选用</span>
+          </div>
+          <select class="form-select" id="vfLangH5" style="width:auto;min-height:32px;padding:4px 10px;border-radius:999px;font-size:12px">
+            <option value="全部" ${f.language === '全部' ? 'selected' : ''}>全部语种</option>
+            ${LANGUAGES.map((x) => `<option value="${esc(x)}" ${f.language === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}
+          </select>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;padding:0 2px">
+          <span style="font-size:11.5px;color:var(--ink-3)">共 ${filteredBuiltin.length} 个内置音色</span>
+          <select class="form-select" id="vfDialectH5" style="width:auto;min-height:28px;padding:2px 8px;border-radius:999px;font-size:11.5px">
+            <option value="全部" ${f.dialect === '全部' ? 'selected' : ''}>全部方言</option>
+            ${DIALECTS.map((x) => `<option value="${esc(x)}" ${f.dialect === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}
+          </select>
+        </div>
+        ${filteredBuiltin.length ? `
+          <div class="vc-lib-group">
+            ${filteredBuiltin.map((v) => {
+              const mapped = v.providerVoices ? Object.keys(v.providerVoices).some((k) => String(v.providerVoices[k] || '').trim()) : true;
+              return `
+                <div class="vc-lib-row ${VOICE_PLAYER.voiceId === v.id ? 'selected' : ''}" data-vid="${esc(v.id)}">
+                  <button class="vc-lib-play" data-try-voice="${esc(v.id)}" aria-label="试听">▶</button>
+                  <div class="vc-lib-info" data-try-voice="${esc(v.id)}">
+                    <div class="vc-lib-title">${esc(v.name)}</div>
+                    <div class="vc-lib-sub">系统内置声音 · ${esc(v.language || '中文')}${v.dialect && v.dialect !== '普通话' ? ' · ' + esc(v.dialect) : ''}</div>
+                  </div>
+                  ${mapped ? '<span class="pill ok">情感稳定</span>' : '<span class="pill warn">暂不可试听</span>'}
+                </div>
+              `;
+            }).join('')}
+          </div>
+        ` : '<div class="empty-state">当前语种/方言下暂无内置音色</div>'}
+      `;
 
-      ${list.length ? list.map((v) => {
-        const isReal = v.mode === 'real' && v.providerVoiceId;
-        const mapped = v.providerVoices ? Object.keys(v.providerVoices).some((k) => String(v.providerVoices[k] || '').trim()) : true;
-        const badge = v.status === '训练失败'
-          ? '<span class="pill danger">训练失败</span>'
-          : (v.status === '训练中'
-            // 轮询器在后台自动查，运营不用手点；把「第几次、多久前查的」显示出来才有安全感
-            ? `<span class="pill warn">复刻中${v.pollCount ? ' · 已查 ' + v.pollCount + ' 次' : ''}</span>`
-            : '<span class="pill ok">训练完成</span>');
-        return `
-        <div class="list-card">
-          <div class="list-card-top">
-            <div style="display:flex;gap:10px;align-items:center">
-              <span class="voice-avatar" style="width:36px;height:36px;font-size:14px">${esc((v.name || '音').slice(0, 1))}</span>
-              <div>
-                <div class="list-card-title">${esc(v.name)} ${isReal ? '<span class="pill live-s">真实</span>' : (v.engine === '系统内置' ? '<span class="pill muted">系统</span>' : '')}${v.engine === '系统内置' && v.providerVoices ? (mapped ? ' <span class="pill ok">已映射</span>' : ' <span class="pill warn">暂不可试听</span>') : ''}</div>
-                <div style="font-size:12.5px;color:var(--ink-3);margin-top:2px">${esc(v.role || '主播')} · ${esc(v.gender || '女声')} · ${esc(v.language || '中文')} · ${esc(v.dialect || '普通话')}${v.style ? ' · ' + esc(v.style) : ''}</div>
-              </div>
+      syncVoicePlayerUI();
+
+      $('#vpSpeed').onchange = () => {
+        VOICE_PLAYER.speed = Number($('#vpSpeed').value) || 1.0;
+        if (VOICE_PLAYER.audio) VOICE_PLAYER.audio.playbackRate = VOICE_PLAYER.speed;
+      };
+      $('#vpRange').oninput = () => {
+        if (VOICE_PLAYER.mode !== 'audio' || !(VOICE_PLAYER.duration > 0)) return;
+        const target = (Number($('#vpRange').value) || 0) / 10;
+        VOICE_PLAYER.audio.currentTime = target;
+        VOICE_PLAYER.currentTime = target;
+        const curEl = $('#vpCur');
+        if (curEl) curEl.textContent = fmtSec(target);
+      };
+      $('#vpPlay').onclick = () => {
+        const v = playOrder.find((x) => x.id === VOICE_PLAYER.voiceId) || playOrder[0];
+        if (v) playVoiceInPlayer(v);
+      };
+      const jumpVoice = (delta) => {
+        if (!playOrder.length) return;
+        const idx = Math.max(0, playOrder.findIndex((x) => x.id === VOICE_PLAYER.voiceId));
+        const next = playOrder[(idx + delta + playOrder.length) % playOrder.length];
+        playVoiceInPlayer(next);
+      };
+      $('#vpPrev').onclick = () => jumpVoice(-1);
+      $('#vpNext').onclick = () => jumpVoice(1);
+      $('#libGoCloneBtn').onclick = () => { stopVoicePlayer(); STATE.voiceView = 'clone'; STATE.voiceCloneTab = 'new'; renderStudioTab(); };
+      $('#vfLangH5').onchange = () => { STATE.voiceFilter.language = $('#vfLangH5').value; renderStudioTab(); };
+      $('#vfDialectH5').onchange = () => { STATE.voiceFilter.dialect = $('#vfDialectH5').value; renderStudioTab(); };
+
+      $$('[data-try-voice]', box).forEach((el) => {
+        el.onclick = () => {
+          const v = all.find((x) => x.id === el.dataset.tryVoice);
+          if (v) playVoiceInPlayer(v);
+        };
+      });
+      $$('[data-retrain]', box).forEach((b) => { b.onclick = () => openRetrainSheet(b.dataset.retrain); });
+      $$('[data-reclone]', box).forEach((b) => {
+        b.onclick = async () => {
+          b.disabled = true; b.textContent = '查询中…';
+          try {
+            const r = await api('/api/action/queryVoice', 'POST', { id: b.dataset.reclone });
+            toast('当前状态：' + (r.item && r.item.status || '未知'));
+            await reloadDB();
+          } catch (e) { toast(e.message); b.disabled = false; b.textContent = '复查'; }
+        };
+      });
+      $$('[data-del-voice]', box).forEach((b) => {
+        b.onclick = async () => {
+          if (!(await confirmSheet('确定删除这个音色？远端音色也会一并删除。', '删除'))) return;
+          try {
+            await api('/api/action/deleteVoice', 'POST', { id: b.dataset.delVoice });
+            toast('已删除');
+            await reloadDB();
+          } catch (e) { toast(e.message); }
+        };
+      });
+      return;
+    }
+
+    /* ---- 默认视图：AI 声音克隆双 Tab（克隆新声音 | 替换已有声音） ---- */
+    const tab = STATE.voiceCloneTab === 'replace' ? 'replace' : 'new';
+    const cap = STATE.voiceCap || {};
+
+    if (tab === 'replace') {
+      const target = clonedVoices[0] || null;
+      const remain0 = target ? Math.max(0, 15 - (Number(target.trainCount) || 0)) : 0;
+      box.innerHTML = `
+        <div class="vc-dual-tabs">
+          <button class="vc-dual-tab" data-vctab="new">克隆新声音</button>
+          <button class="vc-dual-tab active" data-vctab="replace">替换已有声音</button>
+        </div>
+
+        ${clonedVoices.length ? `
+          <div class="card" style="margin:0 0 14px">
+            <div class="form-field">
+              <label>选择要替换的克隆声音</label>
+              <select class="form-select" id="repVoiceSel">
+                ${clonedVoices.map((v) => {
+                  const rem = Math.max(0, 15 - (Number(v.trainCount) || 0));
+                  return `<option value="${esc(v.id)}" data-rem="${rem}">${esc(v.name)}（剩余 ${rem}/15 次）</option>`;
+                }).join('')}
+              </select>
             </div>
-            ${badge}
+            <div class="form-field" style="margin-bottom:0">
+              <label>新的人声样本（10~15 秒，支持 5~30 秒）</label>
+              <div class="vc-upload-drop" id="repDrop">
+                <div style="color:var(--ink-3)">${IC.upload}</div>
+                <div class="vc-upload-drop-title" id="repDropTitle">点击上传录制好的人声素材</div>
+                <div class="vc-upload-drop-sub">支持 mp3 / wav / m4a · 不重复占用槽位</div>
+              </div>
+              <input type="file" id="repFile" accept="audio/*" style="display:none">
+              <div style="display:flex;align-items:center;gap:8px;margin-top:8px">
+                <button type="button" class="m-btn sm" id="repRecBtn">● 直接麦克风录音</button>
+                <span id="repRecState" style="font-size:12px;color:var(--ink-3)">与原样本同一人声效果更佳</span>
+              </div>
+              <div id="repPreview" style="margin-top:8px"></div>
+            </div>
           </div>
-          ${v.providerVoiceId ? `<div class="list-card-meta"><span>voice_id</span><code>${esc(v.providerVoiceId)}</code></div>` : ''}
-          ${v.failReason ? `<div class="list-card-err">${esc(v.failReason)}</div>` : ''}
-          ${v.lastPollError ? `<div class="list-card-err">最近一次查询异常：${esc(v.lastPollError)}</div>` : ''}
-          <div style="display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid var(--line);margin:8px 0">
-            <div class="h5-wave" id="h5Wave_${esc(v.id)}">${'<i></i>'.repeat(16)}</div>
-            <button class="m-btn sm primary" data-try-voice="${esc(v.id)}">▶ 试听音色</button>
+          <button class="m-btn primary block" id="repSubmitBtn" ${remain0 > 0 ? '' : 'disabled'}>开始替换 · 剩余 ${remain0} 次</button>
+        ` : `
+          <div style="font-size:13px;color:var(--ink-3);line-height:1.7;padding:4px 2px 18px">
+            暂无克隆声音——先在上方「克隆新声音」完成一次克隆，之后可在此替换，不重复占用音色槽位。
           </div>
-          <div class="list-card-foot">
-            <span>${esc(v.status === '训练中' && v.lastPolledAt
-              ? ('后台自动查询中 · 上次 ' + timeAgo(v.lastPolledAt))
-              : (v.statusMessage || ('样本时长：' + (v.duration || '10秒'))))}</span>
-            <button class="m-btn sm" data-reclone="${esc(v.id)}">复查</button>
-            ${v.engine !== '系统内置' ? `<button class="m-btn sm" data-retrain="${esc(v.id)}">再训练 ${Number(v.trainCount) || 0}/15</button>` : ''}
-            <button class="m-btn sm danger" data-del-voice="${esc(v.id)}">删除</button>
+          <button class="m-btn primary block" disabled>开始替换 · 剩余 0 次</button>
+        `}
+        <button type="button" class="disclaimer-link" id="vcDisclaimerBtn">免责声明</button>
+      `;
+
+      $$('[data-vctab]', box).forEach((b) => {
+        b.onclick = () => { STATE.voiceCloneTab = b.dataset.vctab; renderStudioTab(); };
+      });
+      $('#vcDisclaimerBtn').onclick = openVoiceDisclaimerSheet;
+
+      if (clonedVoices.length) {
+        let repSample = null;
+        let repRecorder = null, repChunks = [], repTimer = null, repStart = 0;
+        const sel = $('#repVoiceSel');
+        const subBtn = $('#repSubmitBtn');
+        sel.onchange = () => {
+          const opt = sel.options[sel.selectedIndex];
+          const rem = Number(opt && opt.dataset.rem) || 0;
+          subBtn.textContent = '开始替换 · 剩余 ' + rem + ' 次';
+          subBtn.disabled = rem <= 0;
+        };
+        $('#repDrop').onclick = () => $('#repFile').click();
+        $('#repFile').onchange = async (e) => {
+          const f = e.target.files && e.target.files[0];
+          if (!f) return;
+          if (f.size > 8 * 1024 * 1024) return toast('文件超过 8MB，请压缩后再传');
+          const dataUrl = await blobToDataUrl(f);
+          repSample = { dataUrl, ext: (f.name.split('.').pop() || 'mp3').toLowerCase(), seconds: 0 };
+          $('#repDropTitle').textContent = '已选择：' + f.name;
+          $('#repPreview').innerHTML = `<audio controls src="${dataUrl}" style="width:100%;height:34px"></audio>`;
+        };
+        const stopRepRec = () => {
+          if (repTimer) { clearInterval(repTimer); repTimer = null; }
+          if (repRecorder && repRecorder.state === 'recording') repRecorder.stop();
+          if ($('#repRecBtn')) $('#repRecBtn').textContent = '● 重新录音';
+        };
+        $('#repRecBtn').onclick = async () => {
+          if (repRecorder && repRecorder.state === 'recording') { stopRepRec(); return; }
+          if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return toast('当前环境不支持录音，请点击上方上传音频');
+          try {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+            repChunks = [];
+            repRecorder = new MediaRecorder(stream);
+            repRecorder.ondataavailable = (ev) => { if (ev.data && ev.data.size) repChunks.push(ev.data); };
+            repRecorder.onstop = async () => {
+              stream.getTracks().forEach((tr) => tr.stop());
+              const blob = new Blob(repChunks, { type: repRecorder.mimeType || 'audio/webm' });
+              const dataUrl = await blobToDataUrl(blob);
+              const secs = Math.max(1, Math.round((Date.now() - repStart) / 1000));
+              repSample = { dataUrl, ext: blob.type.includes('mp4') ? 'm4a' : 'mp3', seconds: secs };
+              $('#repRecState').textContent = '已录制 ' + secs + ' 秒';
+              $('#repDropTitle').textContent = '已录制麦克风人声（' + secs + ' 秒）';
+              $('#repPreview').innerHTML = `<audio controls src="${dataUrl}" style="width:100%;height:34px"></audio>`;
+            };
+            repRecorder.start();
+            repStart = Date.now();
+            $('#repRecBtn').textContent = '■ 停止录音';
+            $('#repRecState').textContent = '录音中… 0s';
+            repTimer = setInterval(() => {
+              const sec = Math.round((Date.now() - repStart) / 1000);
+              if ($('#repRecState')) $('#repRecState').textContent = '录音中… ' + sec + 's';
+              if (sec >= 45) stopRepRec();
+            }, 500);
+          } catch (e) { toast(micErrText(e, '上传音频')); }
+        };
+        subBtn.onclick = async () => {
+          if (!repSample) return toast('请先上传或录制新的人声样本');
+          subBtn.disabled = true; subBtn.textContent = '提交替换中…';
+          try {
+            const r = await api('/api/action/retrainVoice', 'POST', {
+              id: sel.value,
+              sampleDataUrl: repSample.dataUrl,
+              sampleExt: repSample.ext,
+              sampleSeconds: repSample.seconds,
+            });
+            toast((r && r.notice) || '声音替换已提交');
+            await reloadDB();
+          } catch (e) {
+            toast(e.message);
+            subBtn.disabled = false;
+            sel.onchange();
+          }
+        };
+      }
+      return;
+    }
+
+    /* ---- 克隆新声音 Tab ---- */
+    box.innerHTML = `
+      <div class="vc-dual-tabs">
+        <button class="vc-dual-tab active" data-vctab="new">克隆新声音</button>
+        <button class="vc-dual-tab" data-vctab="replace">替换已有声音</button>
+      </div>
+
+      <div class="sec-bar" style="padding:2px 2px 8px">
+        <div class="sec-bar-left"><span class="sec-bar-title">音色槽位</span></div>
+        <button class="sec-bar-link amber" id="btnBuySlotsH5">+ 购买槽位 · ${price}算力/个</button>
+      </div>
+      <div class="slot-grid" style="margin-bottom:6px">
+        <div class="slot-box"><span>声音槽位总数</span><b>${Number(slot.total) || 0}</b></div>
+        <div class="slot-box"><span>已用槽位</span><b style="color:var(--brand)">${Number(slot.used) || 0}</b></div>
+        <div class="slot-box hot"><span>剩余槽位</span><b>${Number(slot.remain) || 0}</b></div>
+      </div>
+      <div style="font-size:11.5px;color:var(--ink-3);margin-bottom:12px;padding:0 2px">
+        套餐含 ${Number(slot.planVoices) || 0} 个 + 已购 ${Number(slot.purchased) || 0} 个 · 系统内置音色不占槽位 · 单价 ${price} 算力/个
+      </div>
+
+      <div class="card" style="margin:0 0 14px">
+        <div style="font-size:12.5px;color:var(--ink-3);margin-bottom:12px">ⓘ 录制或上传 10~15 秒人声即可完成克隆（支持 5~30 秒）</div>
+        <div class="form-field">
+          <label>声音名称</label>
+          <input class="form-input" id="vciName" placeholder="名称不要重复">
+        </div>
+        <div class="form-field">
+          <label>声音性别</label>
+          <div class="vc-gender-grid">
+            <button type="button" class="vc-gender-btn active" data-vgen="男声">男</button>
+            <button type="button" class="vc-gender-btn" data-vgen="女声">女</button>
           </div>
-        </div>`;
-      }).join('') : '<div class="empty-state">当前筛选下没有音色，换个语种/方言试试，或录一段样本克隆自己的声音</div>'}
+        </div>
+        <div class="form-field">
+          <label>语种</label>
+          <select class="form-select" id="vciLang">${LANGUAGES.map((l) => `<option>${esc(l)}</option>`).join('')}</select>
+        </div>
+
+        <button type="button" class="adv-toggle" id="vciAdvToggle">
+          <span>更多设置（用途：主播 · 方言：普通话）</span>
+          <span>展开 ▾</span>
+        </button>
+        <div id="vciAdvBox" style="display:none">
+          <div class="form-row2">
+            <div class="form-field">
+              <label>用途</label>
+              <select class="form-select" id="vciRole"><option>主播</option><option>助播</option><option>通用</option></select>
+            </div>
+            <div class="form-field">
+              <label>方言口音</label>
+              <select class="form-select" id="vciDialect">${DIALECTS.map((d) => `<option>${esc(d)}</option>`).join('')}</select>
+            </div>
+          </div>
+        </div>
+
+        <div class="vc-upload-drop" id="vciDrop" style="margin-top:8px">
+          <div style="color:var(--ink-3)">${IC.upload}</div>
+          <div class="vc-upload-drop-title" id="vciDropTitle">点击上传录制好的人声素材</div>
+          <div class="vc-upload-drop-sub">支持 mp3 / wav / m4a · 10~15 秒</div>
+        </div>
+        <input type="file" id="vciFile" accept="audio/*" style="display:none">
+        <div style="display:flex;align-items:center;gap:8px;margin-top:10px">
+          <button type="button" class="m-btn sm" id="vciRecBtn">● 直接麦克风录音</button>
+          <span id="vciRecState" style="font-size:12px;color:var(--ink-3)">安静环境单人朗读</span>
+        </div>
+        <div id="vciPreview" style="margin-top:8px"></div>
+      </div>
+
+      <button class="m-btn primary block" id="vciSubmitBtn">开始克隆 · 消耗 1 个音色槽位</button>
+      <button type="button" class="disclaimer-link" id="vcDisclaimerBtn">免责声明</button>
     `;
 
-    $('#btnNewVoice').onclick = () => openVoiceCloneSheet();
-    const buySlotsBtn = $('#btnBuySlotsH5');
-    if (buySlotsBtn) buySlotsBtn.onclick = openBuyVoiceSlotSheet;
-    const bindVf = (id, key) => { const el = $(id); if (el) el.onchange = () => { STATE.voiceFilter[key] = el.value; renderStudioTab(); }; };
-    bindVf('#vfLangH5', 'language'); bindVf('#vfDialectH5', 'dialect'); bindVf('#vfSourceH5', 'source');
+    let chosenGender = '男声';
+    let sample = null;
+    let recorder = null, chunks = [], timer = null, startedAt = 0;
 
-    $$('[data-retrain]', box).forEach((b) => {
-      b.onclick = () => openRetrainSheet(b.dataset.retrain);
+    $$('[data-vctab]', box).forEach((b) => {
+      b.onclick = () => { STATE.voiceCloneTab = b.dataset.vctab; renderStudioTab(); };
     });
+    $('#btnBuySlotsH5').onclick = openBuyVoiceSlotSheet;
+    $('#vcDisclaimerBtn').onclick = openVoiceDisclaimerSheet;
 
-    $$('[data-try-voice]', box).forEach((b) => {
-      b.onclick = async () => {
-        const v = list.find((x) => x.id === b.dataset.tryVoice) || {};
-        const waveEl = $('#h5Wave_' + v.id);
-        $$('.h5-wave.playing').forEach((w) => w.classList.remove('playing'));
-        if (waveEl) waveEl.classList.add('playing');
-        const text = '你好，我是' + (v.name || '这位主播') + '，欢迎来到直播间，今天由我配合大家完成整场直播场控。';
-        b.disabled = true; b.textContent = '合成中…';
-        try {
-          const r = await api('/api/action/previewVoice', 'POST', { id: v.id, text });
-          if (r.mode === 'audio' && r.url) {
-            const a = new Audio(r.url);
-            a.onended = () => { if (waveEl) waveEl.classList.remove('playing'); };
-            a.onerror = () => { if (waveEl) waveEl.classList.remove('playing'); };
-            a.play().catch(() => { if (waveEl) waveEl.classList.remove('playing'); toast('浏览器拦截了自动播放，请再点一次'); });
-            toast('服务端合成音频 · ' + (r.provider || 'TTS'));
-          } else {
-            speakLocal(text);
-            setTimeout(() => { if (waveEl) waveEl.classList.remove('playing'); }, 3500);
-            toast('已用本地语音播放（参考朗读）');
-          }
-        } catch (e) {
-          speakLocal(text);
-          setTimeout(() => { if (waveEl) waveEl.classList.remove('playing'); }, 2500);
-          toast(e.message);
-        } finally { b.disabled = false; b.textContent = '▶ 试听音色'; }
+    $$('[data-vgen]', box).forEach((b) => {
+      b.onclick = () => {
+        chosenGender = b.dataset.vgen;
+        $$('[data-vgen]', box).forEach((x) => x.classList.toggle('active', x === b));
       };
     });
 
-    $$('[data-reclone]', box).forEach((b) => {
-      b.onclick = async () => {
-        b.disabled = true; b.textContent = '查询中…';
-        try {
-          const r = await api('/api/action/queryVoice', 'POST', { id: b.dataset.reclone });
-          toast('当前状态：' + (r.item && r.item.status || '未知'));
-          await reloadDB();
-        } catch (e) { toast(e.message); b.disabled = false; b.textContent = '复查'; }
-      };
-    });
+    $('#vciAdvToggle').onclick = () => {
+      const ab = $('#vciAdvBox');
+      const show = ab.style.display === 'none';
+      ab.style.display = show ? 'block' : 'none';
+      $('#vciAdvToggle').lastElementChild.textContent = show ? '收起 ▴' : '展开 ▾';
+    };
 
-    $$('[data-del-voice]', box).forEach((b) => {
-      b.onclick = async () => {
-        if (!(await confirmSheet('确定删除这个音色？远端音色也会一并删除。', '删除'))) return;
-        try {
-          await api('/api/action/deleteVoice', 'POST', { id: b.dataset.delVoice });
-          toast('已删除');
-          await reloadDB();
-        } catch (e) { toast(e.message); }
-      };
-    });
+    $('#vciDrop').onclick = () => $('#vciFile').click();
+    $('#vciFile').onchange = async (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      if (f.size > 8 * 1024 * 1024) return toast('文件超过 8MB，请压缩后再传');
+      const dataUrl = await blobToDataUrl(f);
+      sample = { dataUrl, ext: (f.name.split('.').pop() || 'mp3').toLowerCase(), seconds: 0 };
+      $('#vciDropTitle').textContent = '已选择：' + f.name;
+      $('#vciRecState').textContent = '已就绪';
+      $('#vciPreview').innerHTML = `<audio controls src="${dataUrl}" style="width:100%;height:34px"></audio>`;
+    };
+
+    const stopRec = () => {
+      if (timer) { clearInterval(timer); timer = null; }
+      if (recorder && recorder.state === 'recording') recorder.stop();
+      if ($('#vciRecBtn')) $('#vciRecBtn').textContent = '● 重新录音';
+    };
+
+    $('#vciRecBtn').onclick = async () => {
+      if (recorder && recorder.state === 'recording') { stopRec(); return; }
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        return toast('当前环境不支持录音，请点击上方上传音频');
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+        chunks = [];
+        recorder = new MediaRecorder(stream);
+        recorder.ondataavailable = (ev) => { if (ev.data && ev.data.size) chunks.push(ev.data); };
+        recorder.onstop = async () => {
+          stream.getTracks().forEach((tr) => tr.stop());
+          const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+          const dataUrl = await blobToDataUrl(blob);
+          const secs = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+          sample = { dataUrl, ext: blob.type.includes('mp4') ? 'm4a' : 'mp3', seconds: secs };
+          $('#vciRecState').textContent = '已录制 ' + secs + ' 秒';
+          $('#vciDropTitle').textContent = '已录制麦克风人声（' + secs + ' 秒）';
+          $('#vciPreview').innerHTML = `<audio controls src="${dataUrl}" style="width:100%;height:34px"></audio>`;
+        };
+        recorder.start();
+        startedAt = Date.now();
+        $('#vciRecBtn').textContent = '■ 停止录音';
+        $('#vciRecState').textContent = '录音中… 0s';
+        timer = setInterval(() => {
+          const sec = Math.round((Date.now() - startedAt) / 1000);
+          if ($('#vciRecState')) $('#vciRecState').textContent = '录音中… ' + sec + 's' + (sec > 30 ? '（建议 10~15 秒）' : '');
+          if (sec >= 45) stopRec();
+        }, 500);
+      } catch (e) { toast(micErrText(e, '上传音频')); }
+    };
+
+    $('#vciSubmitBtn').onclick = async () => {
+      const name = $('#vciName').value.trim();
+      if (!name) return toast('请填写声音名称');
+      if (cap.real && !sample) return toast('请先录制或上传 10~15 秒人声样本');
+      const btn = $('#vciSubmitBtn');
+      btn.disabled = true; btn.textContent = cap.real ? '提交云端复刻…' : '正在提交…';
+      try {
+        const r = await api('/api/action/trainVoice', 'POST', {
+          name,
+          role: ($('#vciRole') && $('#vciRole').value) || '主播',
+          gender: chosenGender,
+          language: ($('#vciLang') && $('#vciLang').value) || '中文',
+          dialect: ($('#vciDialect') && $('#vciDialect').value) || '普通话',
+          sampleDataUrl: sample ? sample.dataUrl : '',
+          sampleExt: sample ? sample.ext : '',
+          sampleSeconds: sample ? sample.seconds : 0,
+          denoise: true,
+        });
+        toast(r.item && r.item.status === '训练失败'
+          ? ('复刻失败：' + (r.item.failReason || '未知原因'))
+          : (r.mode === 'real' ? '已提交云端复刻，可在「音色库」查看进度' : '音色已建档，可在「音色库」查看'));
+        STATE.voiceView = 'library';
+        await reloadDB();
+      } catch (e) {
+        toast(e.message);
+        btn.disabled = false; btn.textContent = '开始克隆 · 消耗 1 个音色槽位';
+      }
+    };
   }
 
   /** 相对时间（音色复刻轮询显示用） */
@@ -3209,15 +4209,17 @@
     return Math.round(sec / 3600) + ' 小时前';
   }
 
-  /** 浏览器本地朗读（兜底） */
-  function speakLocal(text) {
-    if (!('speechSynthesis' in window)) { toast('当前浏览器不支持语音朗读'); return; }
+  /** 浏览器本地朗读（参考朗读，支持倍速） */
+  function speakLocal(text, rate, onEnd) {
+    if (!('speechSynthesis' in window)) { toast('当前浏览器不支持语音朗读'); if (onEnd) onEnd(); return; }
     try {
       speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(text);
-      u.lang = 'zh-CN'; u.rate = 1.02;
+      u.lang = 'zh-CN';
+      u.rate = Math.min(2.0, Math.max(0.5, Number(rate) || 1.02));
+      if (typeof onEnd === 'function') { u.onend = onEnd; u.onerror = onEnd; }
       speechSynthesis.speak(u);
-    } catch (e) { /* ignore */ }
+    } catch (e) { if (onEnd) onEnd(); }
   }
 
   /** 声音再训练：追加样本（≤15 次，演示模式只记录不真训） */
@@ -3949,276 +4951,879 @@
      Tab 4：我的与商业化（Mine — 资产钱包 / 卡密核销与制卡 / 场次对账单 / 安全设置）
      ========================================================================== */
 
+  async function copyTextH5(text, okMsg) {
+    const val = String(text || '');
+    if (!val) return;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(val);
+        toast(okMsg || '已复制');
+        return;
+      }
+    } catch (e) { /* fallback below */ }
+    const ta = document.createElement('textarea');
+    ta.value = val;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0';
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand('copy');
+      toast(okMsg || '已复制');
+    } catch (e) {
+      toast('请长按手动复制');
+    }
+    document.body.removeChild(ta);
+  }
+
+  function safeImgSrcH5(url) {
+    const s = String(url || '').trim();
+    if (!s) return '';
+    if (/^(\/[^/]|https?:\/\/)/i.test(s)) return s;
+    return '';
+  }
+
+  function qrSvgH5(text) {
+    const s = String(text || '').trim();
+    if (!s || !window.QrLite || typeof window.QrLite.toSvg !== 'function') return '';
+    try {
+      return window.QrLite.toSvg(s, { cell: 6, margin: 2, dark: '#0f172a', light: '#ffffff' });
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function openAccountSwitchSheet() {
+    const ctx = STATE.ctx || {};
+    const user = ctx.user || {};
+    const tenant = ctx.tenant || {};
+    const rawAcc = user.phone || user.username || '';
+    openSheet(
+      '切换账号',
+      `
+        <div class="card" style="margin:0 0 12px">
+          <div style="font-size:12px;color:var(--ink-3);margin-bottom:6px">当前登录账号</div>
+          <div style="display:flex;align-items:center;gap:12px">
+            <div class="voice-avatar" style="width:42px;height:42px;font-size:16px;border-radius:14px">${esc((user.name || user.username || 'U').slice(0, 1))}</div>
+            <div style="flex:1;min-width:0">
+              <div style="font-size:15px;font-weight:700">${esc(user.name || user.username || '商户账号')}</div>
+              <div style="font-size:12px;color:var(--ink-3);margin-top:2px">${esc(maskAccount(rawAcc))} · ${esc(tenant.name || '平台控制台')}</div>
+            </div>
+            <span class="pill ok">使用中</span>
+          </div>
+        </div>
+        <div style="font-size:12.5px;color:var(--ink-3);line-height:1.65;padding:0 2px">
+          切换其他门店或子账号将退出当前登录态并返回登录页；如有多门店管理需求，也可前往 PC 管理后台统一切换。
+        </div>
+      `,
+      `
+        <button class="m-btn block" id="accSwCancel">取消</button>
+        <button class="m-btn primary block" id="accSwConfirm">退出并切换账号</button>
+      `,
+      () => {
+        $('#accSwCancel').onclick = closeSheet;
+        $('#accSwConfirm').onclick = () => { closeSheet(); doLogout(); };
+      }
+    );
+  }
+
+  function openSpecialistSheet() {
+    const br = STATE.brand || (STATE.ctx && STATE.ctx.brand) || {};
+    const bName = br.name || '智讯云播';
+    const contact = String(br.supportContact || '').trim();
+    const qrImg = safeImgSrcH5(br.supportQrUrl);
+    const qrFallback = (!qrImg && contact && contact.length <= 140) ? qrSvgH5(contact) : '';
+    openSheet(
+      '客户专员',
+      `
+        <div class="qr-card">
+          <div style="font-size:15px;font-weight:700;color:var(--ink)">${esc(bName)} 专属服务顾问</div>
+          <div style="font-size:12.5px;color:var(--ink-3);margin-top:4px">开播配置指导 · 卡密/算力充值 · 声卡接声协助</div>
+          ${qrImg ? `
+            <div class="qr-frame"><img src="${esc(qrImg)}" alt="客户专员二维码"></div>
+            <div style="font-size:12px;color:var(--ink-3)">微信扫一扫或截图识别添加专员</div>
+          ` : (qrFallback ? `
+            <div class="qr-frame">${qrFallback}</div>
+            <div style="font-size:12px;color:var(--ink-3)">扫码获取联系方式，或直接点击下方复制</div>
+          ` : `
+            <div style="margin:14px 0;padding:14px;border-radius:12px;background:var(--bg-2);font-size:12.5px;color:var(--ink-3)">
+              暂未配置客户专员二维码（管理员可在 PC 后台「OEM 品牌」编辑页填入「客户专员二维码图片 URL」）。
+            </div>
+          `)}
+          ${contact ? `
+            <div style="margin-top:12px;padding:10px 12px;border-radius:10px;background:var(--bg-2);display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:left">
+              <div style="min-width:0">
+                <div style="font-size:11px;color:var(--ink-3)">客服热线 / 微信</div>
+                <div style="font-size:14px;font-weight:700;color:var(--ink);word-break:break-all">${esc(contact)}</div>
+              </div>
+              <button class="m-btn sm primary" id="spCopyBtn">复制</button>
+            </div>
+          ` : ''}
+        </div>
+      `,
+      `<button class="m-btn block" id="spCloseBtn">关闭</button>`,
+      () => {
+        $('#spCloseBtn').onclick = closeSheet;
+        const cp = $('#spCopyBtn');
+        if (cp) cp.onclick = () => copyTextH5(contact, '已复制联系方式');
+      }
+    );
+  }
+
+  function openReferralSheet() {
+    const ctx = STATE.ctx || {};
+    const user = ctx.user || {};
+    const tenant = ctx.tenant || {};
+    const br = STATE.brand || ctx.brand || {};
+    const regOpen = br.allowSelfRegister === true && br.maintenance !== true;
+    const baseUrl = location.origin + '/app.html';
+    const qs = new URLSearchParams();
+    if (br.code) qs.set('brand', br.code);
+    if (tenant.id) qs.set('ref', tenant.id);
+    const inviteUrl = baseUrl + (qs.toString() ? '?' + qs.toString() : '');
+    const qrSvg = qrSvgH5(inviteUrl);
+    const contact = String(br.supportContact || '').trim();
+
+    openSheet(
+      '推荐注册',
+      `
+        <div class="qr-card">
+          <div style="font-size:15px;font-weight:700;color:var(--ink)">邀请好友体验 ${esc(br.name || '智讯云播')}</div>
+          <div style="font-size:12.5px;color:var(--ink-3);margin-top:4px">推荐人：${esc(user.name || user.username || '当前商户')}${tenant.name ? ' · ' + esc(tenant.name) : ''}</div>
+          ${qrSvg ? `<div class="qr-frame">${qrSvg}</div>` : ''}
+          <div style="margin-top:8px;padding:9px 10px;border-radius:10px;background:var(--bg-2);font-size:11.5px;color:var(--ink-2);word-break:break-all;text-align:left">${esc(inviteUrl)}</div>
+          <div style="margin-top:10px;font-size:12px;color:${regOpen ? 'var(--ok)' : 'var(--ink-3)'};line-height:1.6;text-align:left">
+            ${regOpen
+              ? '✓ 当前已开启自助注册试用，好友扫码即可在线开通体验账号。'
+              : ('ⓘ 当前平台采用人工开户模式，暂未开放自助注册；好友扫码可访问登录入口，如需开通新账号请联系客户专员' + (contact ? '（' + esc(contact) + '）' : '') + '。')}
+          </div>
+        </div>
+      `,
+      `
+        <button class="m-btn block" id="refCloseBtn">关闭</button>
+        <button class="m-btn primary block" id="refCopyBtn">复制邀请链接</button>
+      `,
+      () => {
+        $('#refCloseBtn').onclick = closeSheet;
+        $('#refCopyBtn').onclick = () => copyTextH5(inviteUrl, '邀请链接已复制');
+      }
+    );
+  }
+
+  function openSessionReviewH5(sessionId) {
+    return api('/api/action/sessionReview', 'POST', { id: sessionId }).then((d) => {
+      const rev = d.review || {};
+      const m = rev.metrics || {};
+      openSheet(
+        '场次复盘 · ' + (rev.taskName || ''),
+        `
+          <div class="metrics-row" style="grid-template-columns:repeat(4,1fr);margin-bottom:12px">
+            <div class="metric-box" style="padding:8px"><span>时长</span><b>${m.durationMinutes || 0}分</b></div>
+            <div class="metric-box" style="padding:8px"><span>口播</span><b>${m.totalPlays || 0}次</b></div>
+            <div class="metric-box" style="padding:8px"><span>弹幕</span><b>${m.chatsCount || 0}条</b></div>
+            <div class="metric-box" style="padding:8px"><span>未收录</span><b>${m.unmatchedCount || 0}</b></div>
+          </div>
+          <div class="card">
+            <div class="card-title" style="margin-bottom:6px">高频播报段落</div>
+            ${(rev.topSegments || []).length ? (rev.topSegments || []).map((x) => `<div style="font-size:12px;padding:3px 0">${esc(x.name)} · <b>${x.count}次</b></div>`).join('') : '<div style="font-size:12px;color:var(--ink-3)">暂无段落数据</div>'}
+          </div>
+          <div class="card">
+            <div class="card-title" style="margin-bottom:6px">未收录提问词</div>
+            ${(rev.topUnmatched || []).length ? (rev.topUnmatched || []).map((x) => `<div style="font-size:12px;padding:3px 0">${esc(x.text)}（${x.hits}次）</div>`).join('') : '<div style="font-size:12px;color:var(--ink-3)">弹幕全部命中规则</div>'}
+          </div>
+        `,
+        `<button class="m-btn block" id="revClose">关闭</button><button class="m-btn primary block" id="revReplay">${IC.repeat} 一键复播开播</button>`,
+        () => {
+          $('#revClose').onclick = closeSheet;
+          $('#revReplay').onclick = async () => {
+            try {
+              const r = await api('/api/action/replaySession', 'POST', { id: sessionId, autoStart: true });
+              if (r && r.item) STATE.activeTaskId = r.item.id;
+              closeSheet();
+              toast('已复播开播');
+              await reloadDB();
+              switchTab('live');
+            } catch (err) { toast(err.message); }
+          };
+        }
+      );
+    }).catch((err) => toast(err.message));
+  }
+
+  function openBizHubSheet() {
+    const ctx = STATE.ctx || {};
+    const user = ctx.user || {};
+    const isAdmin = ['平台超管', '超级管理员', '企业管理员'].includes(user.role);
+    const auth = STATE.db.realNameAuth || {};
+    const social = STATE.db.socialAccounts || [];
+    const cards = STATE.db.cardKeys || [];
+    const sessions = STATE.db.liveSessions || [];
+    const ledgers = STATE.db.ledgers || [];
+
+    openSheet(
+      '账单、实名与授权',
+      `
+        <div class="card" style="margin:0 0 10px">
+          <div class="card-head">
+            <span class="card-title">${IC.card} 多钱包明细 & 套餐充值</span>
+            <button class="card-more" id="bhWalletBtn">4 项余额 ›</button>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            <button class="m-btn sm primary" id="bhRechargeBtn">${IC.zap} 在线购买套餐</button>
+            <button class="m-btn sm" id="bhStatementBtn">${IC.chart} 完整对账单</button>
+          </div>
+        </div>
+
+        <div class="card" style="margin:0 0 10px">
+          <div class="card-head">
+            <span class="card-title">${IC.shield} 企业实名认证</span>
+            <span class="pill ${auth.status === '已认证' ? 'ok' : (auth.status === '已驳回' ? 'danger' : 'muted')}">${esc(auth.status || '未认证')}</span>
+          </div>
+          <div style="font-size:12.5px;color:var(--ink-2);line-height:1.6">
+            ${auth.enterpriseName ? esc(auth.enterpriseName) + ' · ' : ''}证件号加密存储、脱敏展示。
+            ${auth.status === '已驳回' && auth.reviewReason ? '<br><span style="color:var(--danger)">驳回原因：' + esc(auth.reviewReason) + '</span>' : ''}
+          </div>
+          <button class="m-btn sm block" id="bhRealNameBtn" style="margin-top:8px">${auth.status === '已驳回' ? '修改后重新提交' : '填写 / 查看认证资料'}</button>
+        </div>
+
+        <div class="card" style="margin:0 0 10px">
+          <div class="card-head">
+            <span class="card-title">${IC.link} 平台授权（抖音 OAuth）</span>
+            <span class="pill ${social.length ? 'ok' : 'muted'}">${social.length ? '已绑定 ' + social.length + ' 个' : '未绑定'}</span>
+          </div>
+          <div style="font-size:12.5px;color:var(--ink-2);line-height:1.55">开播无需绑定，在 AI 直播页贴直播间链接即可接弹幕；授权仅用于获客与私信令牌。</div>
+          <button class="m-btn sm block" id="bhPlatformAuthBtn" style="margin-top:8px">绑定 / 管理抖音账号</button>
+        </div>
+
+        <div class="card" style="margin:0 0 10px">
+          <div class="card-head">
+            <span class="card-title">${IC.ticket} 卡密夹（共 ${cards.length} 张）</span>
+            ${isAdmin ? `<button class="card-more" id="bhGenCardsBtn">+ 批量生卡</button>` : `<button class="card-more" id="bhRedeemLink">去兑换 ›</button>`}
+          </div>
+          ${cards.length ? cards.slice(0, 5).map((c) => `
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 8px;border-radius:8px;background:var(--bg-2);margin-bottom:5px;font-size:12px">
+              <div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+                <code style="font-weight:700">${esc(c.code)}</code>
+                <span style="color:var(--ink-3);margin-left:6px">${esc(c.product)} +${c.quota}${esc(c.unit)}</span>
+              </div>
+              <span class="pill ${c.status === '未使用' ? 'ok' : 'muted'}">${esc(c.status)}</span>
+            </div>
+          `).join('') : '<div style="font-size:12px;color:var(--ink-3)">暂无持卡记录</div>'}
+        </div>
+
+        ${sessions.length ? `
+          <div class="card" style="margin:0 0 10px">
+            <div class="card-title" style="margin-bottom:8px">最近场次结算</div>
+            ${sessions.slice(0, 4).map((s) => {
+              const sm = s.summary || {};
+              return `
+                <div class="list-card" style="margin-bottom:7px;padding:10px">
+                  <div class="list-card-top" style="margin-bottom:2px">
+                    <span class="list-card-title" style="font-size:12.5px">${esc(s.task)} (${esc(s.platform || '直播')})</span>
+                    <span class="pill ok">-${s.hours} 小时</span>
+                  </div>
+                  <div style="font-size:11.5px;color:var(--ink-3)">计费 ${s.minutes} 分 · 口播 ${sm.totalPlays != null ? sm.totalPlays : '-'} · 弹幕 ${sm.chatsCount != null ? sm.chatsCount : '-'} · ${fmtTime(s.endedAt)}</div>
+                  <div style="display:flex;gap:6px;margin-top:6px">
+                    <button class="m-btn sm" data-h5-srev="${esc(s.id)}">${IC.chart} 复盘</button>
+                    <button class="m-btn sm primary" data-h5-srep="${esc(s.id)}">${IC.repeat} 一键复播</button>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        ` : ''}
+
+        <div class="card" style="margin:0">
+          <div class="card-title" style="margin-bottom:6px">最近账单流水</div>
+          ${ledgers.length ? ledgers.slice(0, 6).map((l) => `
+            <div style="display:flex;justify-content:space-between;padding:7px 2px;border-bottom:1px solid var(--line);font-size:12px">
+              <div style="min-width:0;padding-right:8px">
+                <div style="color:var(--ink)">${esc(l.reason || l.type)}${l.bizType ? ` <span class="pill muted" style="font-size:10.5px;padding:0 5px">${esc(l.bizType)}</span>` : ''}</div>
+                <div style="font-size:11px;color:var(--ink-3)">${fmtTime(l.createdAt)}</div>
+              </div>
+              <b style="white-space:nowrap;color:${l.direction === '收入' ? 'var(--ok)' : 'var(--danger)'}">
+                ${l.direction === '收入' ? '+' : '-'}${l.amount} ${esc(l.type)}
+              </b>
+            </div>
+          `).join('') : '<div style="font-size:12px;color:var(--ink-3)">暂无账单流水</div>'}
+        </div>
+      `,
+      `<button class="m-btn block" id="bhCloseBtn">关闭</button>`,
+      (body) => {
+        $('#bhCloseBtn').onclick = closeSheet;
+        $('#bhWalletBtn').onclick = openWalletOverviewSheet;
+        $('#bhRechargeBtn').onclick = openRechargeSheet;
+        $('#bhStatementBtn').onclick = openStatementSheet;
+        $('#bhRealNameBtn').onclick = openRealNameSheet;
+        $('#bhPlatformAuthBtn').onclick = openPlatformAuthSheet;
+        if ($('#bhGenCardsBtn')) $('#bhGenCardsBtn').onclick = openGenerateCardsSheet;
+        if ($('#bhRedeemLink')) $('#bhRedeemLink').onclick = openRedeemSheet;
+        $$('[data-h5-srev]', body).forEach((b) => { b.onclick = () => openSessionReviewH5(b.dataset.h5Srev); });
+        $$('[data-h5-srep]', body).forEach((b) => {
+          b.onclick = async () => {
+            try {
+              const r = await api('/api/action/replaySession', 'POST', { id: b.dataset.h5Srep, autoStart: false });
+              if (r && r.item) STATE.activeTaskId = r.item.id;
+              closeSheet();
+              toast(r.msg || '已复制原场次任务');
+              await reloadDB();
+              switchTab('live');
+            } catch (err) { toast(err.message); }
+          };
+        });
+      }
+    );
+  }
+
+  /* ---- APP 壳版本精确比对 + 新版本小红点 + H5 热更新提示 ---- */
+  function seenWebNoticeKey(v) {
+    if (!v || !v.webChangelog) return '';
+    const ver = String(v.webVersion || '').trim();
+    const stamp = String(v.webUpdatedAt || '').trim();
+    const snippet = String(v.webChangelog || '').trim().slice(0, 120);
+    return ver + '|' + (stamp || snippet);
+  }
+
+  function readSeenWebNoticeKey() {
+    try { return localStorage.getItem('h5_seen_web_notice') || ''; } catch (e) { return ''; }
+  }
+
+  function markWebNoticeSeen(v) {
+    const key = seenWebNoticeKey(v);
+    if (!key) return;
+    try { localStorage.setItem('h5_seen_web_notice', key); } catch (e) { /* ignore */ }
+    UPDATE_STATE.hasWebNotice = false;
+    UPDATE_STATE.hasAnyBadge = !!(UPDATE_STATE.hasApkUpdate || UPDATE_STATE.hasWebReload || UPDATE_STATE.hasWebNotice);
+    syncUpdateBadges();
+  }
+
+  function compareSemverH5(a, b) {
+    const pa = String(a || '').replace(/^v/i, '').split('.').map((x) => parseInt(x, 10) || 0);
+    const pb = String(b || '').replace(/^v/i, '').split('.').map((x) => parseInt(x, 10) || 0);
+    const len = Math.max(pa.length, pb.length, 3);
+    for (let i = 0; i < len; i++) {
+      const da = pa[i] || 0;
+      const db = pb[i] || 0;
+      if (da !== db) return da > db ? 1 : -1;
+    }
+    return 0;
+  }
+
+  function evaluateUpdateState(v) {
+    const data = v || {};
+    const shell = (window.ZX_SHELL && window.ZX_SHELL.ENV) || {};
+    const inAndroid = !!shell.android;
+    const localCode = Number(shell.shellVersionCode) > 0 ? Math.trunc(Number(shell.shellVersionCode)) : 0;
+    const localVerName = String(shell.shellVersion || '').trim();
+    const remoteCode = Number(data.versionCode) > 0 ? Math.trunc(Number(data.versionCode)) : 0;
+    const remoteVerName = String(data.versionName || '').trim();
+    const minCode = Number(data.minSupportedVersionCode) > 0 ? Math.trunc(Number(data.minSupportedVersionCode)) : 0;
+    const apkPublished = !!(data.enabled && remoteCode > 0 && safeImgSrcH5(data.apkUrl));
+
+    let hasApkUpdate = false;
+    if (apkPublished && inAndroid) {
+      if (localCode > 0) {
+        hasApkUpdate = remoteCode > localCode;
+      } else if (localVerName && remoteVerName) {
+        // 兼容老版本 Android 壳（未注入 getVersionCode）
+        hasApkUpdate = compareSemverH5(remoteVerName, localVerName) > 0;
+      } else {
+        hasApkUpdate = true;
+      }
+    }
+    const forceApkUpdate = !!(hasApkUpdate && (data.forceUpdate === true || (localCode > 0 && minCode > 0 && localCode < minCode)));
+
+    const wb = String(data.webBuild || '').trim();
+    if (!UPDATE_STATE.bootWebBuild && wb) UPDATE_STATE.bootWebBuild = wb;
+    const hasWebReload = !!(UPDATE_STATE.bootWebBuild && wb && wb !== UPDATE_STATE.bootWebBuild);
+
+    const nKey = seenWebNoticeKey(data);
+    const hasWebNotice = !!(nKey && nKey !== readSeenWebNoticeKey());
+
+    UPDATE_STATE.loaded = true;
+    UPDATE_STATE.remote = data;
+    UPDATE_STATE.inAndroidShell = inAndroid;
+    UPDATE_STATE.localCode = localCode;
+    UPDATE_STATE.localVerName = localVerName;
+    UPDATE_STATE.hasApkUpdate = hasApkUpdate;
+    UPDATE_STATE.forceApkUpdate = forceApkUpdate;
+    UPDATE_STATE.hasWebReload = hasWebReload;
+    UPDATE_STATE.hasWebNotice = hasWebNotice;
+    UPDATE_STATE.hasAnyBadge = !!(hasApkUpdate || hasWebReload || hasWebNotice);
+    UPDATE_STATE.lastCheckedAt = Date.now();
+    return UPDATE_STATE;
+  }
+
+  function updateSummarySubtextH5() {
+    const r = UPDATE_STATE.remote || {};
+    if (UPDATE_STATE.hasApkUpdate) {
+      return '发现新版本 ' + (r.versionName ? ('v' + r.versionName) : ('code ' + (r.versionCode || ''))) + '，点此升级';
+    }
+    if (UPDATE_STATE.hasWebReload) {
+      return '发现页面新版本，点击刷新生效';
+    }
+    if (UPDATE_STATE.hasWebNotice) {
+      return '功能已更新' + (r.webVersion ? (' v' + r.webVersion) : '') + '，点此查看说明';
+    }
+    return '主题外观、账号安全与检查更新';
+  }
+
+  function syncUpdateBadges() {
+    const show = !!UPDATE_STATE.hasAnyBadge;
+    const tabDot = $('#tabMineUpdDot');
+    if (tabDot) tabDot.style.display = show ? 'block' : 'none';
+    const rowDot = $('#mineSettingsDot');
+    if (rowDot) rowDot.style.display = show ? 'inline-flex' : 'none';
+    const rowSub = $('#mineSettingsSub');
+    if (rowSub) {
+      rowSub.textContent = updateSummarySubtextH5();
+      rowSub.style.color = show ? '#dc2626' : '';
+    }
+    const verDot = $('#mineVerDot');
+    if (verDot) verDot.style.display = show ? 'inline-block' : 'none';
+  }
+
+  function isBroadcastActiveH5() {
+    return (STATE.db.liveTasks || []).some((t) => t && t.status === '直播中');
+  }
+
+  function triggerApkDownloadH5(v) {
+    const apkHref = safeImgSrcH5(v && v.apkUrl);
+    if (!apkHref) { toast('安装包地址未配置'); return; }
+    if (window.ZX_SHELL && typeof window.ZX_SHELL.startUpdate === 'function') {
+      const ok = window.ZX_SHELL.startUpdate({
+        versionCode: v.versionCode,
+        versionName: v.versionName,
+        changelog: v.changelog,
+        apkUrl: apkHref,
+        forceUpdate: !!UPDATE_STATE.forceApkUpdate,
+      });
+      if (ok) {
+        toast('已开始后台下载更新，请在通知栏查看进度');
+        if (!UPDATE_STATE.forceApkUpdate) closeSheet(true);
+        return;
+      }
+    }
+    window.open(apkHref, '_blank', 'noopener');
+  }
+
+  function openWebUpdatePromptSheet(v, needReload) {
+    const verLabel = v.webVersion ? ('v' + v.webVersion) : '新版';
+    const notes = String(v.webChangelog || '').trim();
+    openSheet(
+      needReload ? ('发现页面新版本 · ' + verLabel) : ('功能已更新 · ' + verLabel),
+      `
+        <div class="card" style="margin:0">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">
+            <b>${needReload ? '新页面已就绪（无需重装 APK）' : ('欢迎使用 ' + esc(verLabel))}</b>
+            <span class="pill ok">热更新</span>
+          </div>
+          <div style="font-size:13px;color:var(--ink-2);white-space:pre-wrap;line-height:1.7">${esc(notes || '服务端已部署最新功能与体验优化，点击下方按钮立即刷新生效。')}</div>
+        </div>
+      `,
+      needReload
+        ? `<button class="m-btn block" id="webUpdLater">稍后刷新</button><button class="m-btn primary block" id="webUpdNow">立即刷新生效</button>`
+        : `<button class="m-btn primary block" id="webUpdOk">我知道了</button>`,
+      () => {
+        if (needReload) {
+          $('#webUpdLater').onclick = () => closeSheet(false);
+          $('#webUpdNow').onclick = () => {
+            markWebNoticeSeen(v);
+            location.reload();
+          };
+        } else {
+          $('#webUpdOk').onclick = () => {
+            markWebNoticeSeen(v);
+            closeSheet(false);
+          };
+        }
+      }
+    );
+  }
+
+  function openForceApkSheet(v) {
+    const label = v.versionName ? ('v' + v.versionName) : ('code ' + (Number(v.versionCode) || 0));
+    openSheet(
+      '发现重要版本更新 · ' + label,
+      `
+        <div class="card" style="margin:0">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">
+            <b>${esc(label)}</b>
+            <span class="pill danger">必须升级</span>
+          </div>
+          <div style="font-size:12px;color:var(--ink-3);margin-bottom:8px">
+            当前已安装：${esc(UPDATE_STATE.localVerName ? ('v' + UPDATE_STATE.localVerName) : '旧版')}${UPDATE_STATE.localCode > 0 ? (' (code ' + UPDATE_STATE.localCode + ')') : ''} → 最新 code ${Number(v.versionCode) || 0}
+          </div>
+          <div style="font-size:13px;color:var(--ink-2);white-space:pre-wrap;line-height:1.7">${esc(v.changelog || '包含重要稳定性与安全更新，请升级后继续使用。')}</div>
+        </div>
+      `,
+      `<button class="m-btn primary block" id="forceUpdGo">立即升级</button>`,
+      () => {
+        $('#forceUpdGo').onclick = () => triggerApkDownloadH5(v);
+      },
+      { locked: true }
+    );
+  }
+
+  async function pollAppVersionH5(opts) {
+    const o = opts || {};
+    const nowMs = Date.now();
+    if (!o.force && UPDATE_STATE.lastCheckedAt && (nowMs - UPDATE_STATE.lastCheckedAt < 60000)) {
+      return UPDATE_STATE;
+    }
+    try {
+      const r = await api('/api/app/version', 'GET');
+      const st = evaluateUpdateState(r || {});
+      syncUpdateBadges();
+
+      if (o.autoPrompt && STATE.token && !STATE.mustChange) {
+        const mask = $('#sheetMask');
+        const sheetOpen = mask && !mask.classList.contains('hidden');
+        if (!sheetOpen) {
+          if (st.forceApkUpdate) {
+            openForceApkSheet(st.remote);
+          } else if (st.hasWebReload && !isBroadcastActiveH5() && st.promptedReloadBuild !== st.remote.webBuild) {
+            st.promptedReloadBuild = st.remote.webBuild;
+            openWebUpdatePromptSheet(st.remote, true);
+          } else if (st.hasWebNotice && !isBroadcastActiveH5()) {
+            const nk = seenWebNoticeKey(st.remote);
+            if (nk && st.promptedNoticeKey !== nk) {
+              st.promptedNoticeKey = nk;
+              openWebUpdatePromptSheet(st.remote, false);
+            }
+          }
+        }
+      }
+      return st;
+    } catch (e) {
+      return UPDATE_STATE;
+    }
+  }
+
+  async function checkAppUpdateH5() {
+    toast('正在检查最新版本…');
+    try {
+      const r = await api('/api/app/version', 'GET');
+      const v = r || {};
+      const st = evaluateUpdateState(v);
+      syncUpdateBadges();
+
+      const apkHref = safeImgSrcH5(v.apkUrl);
+      const apkPublished = !!(v.enabled && Number(v.versionCode) > 0 && apkHref);
+      const webVerLabel = v.webVersion ? ('v' + v.webVersion) : '当前版本';
+      const remoteApkLabel = v.versionName ? ('v' + v.versionName) : ('code ' + (Number(v.versionCode) || 0));
+      const localApkLabel = (st.localVerName ? ('v' + st.localVerName) : '未知') + (st.localCode > 0 ? (' (code ' + st.localCode + ')') : '');
+
+      const webPill = st.hasWebReload
+        ? '<span class="pill warn">有新版可刷新</span>'
+        : (st.hasWebNotice ? '<span class="pill ok">有新功能说明</span>' : '<span class="pill ok">已是最新</span>');
+
+      let apkSection = '';
+      if (st.inAndroidShell) {
+        if (!apkPublished) {
+          apkSection = `
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+              <b>Android 客户端</b>
+              <span class="pill ok">已是最新</span>
+            </div>
+            <div style="font-size:12.5px;color:var(--ink-2)">已安装版本：${esc(localApkLabel)} · 暂未发布更新的安装包。</div>
+          `;
+        } else if (st.hasApkUpdate) {
+          apkSection = `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px">
+              <b>Android 客户端 · ${esc(remoteApkLabel)}</b>
+              <span class="pill ${st.forceApkUpdate ? 'danger' : 'warn'}">${st.forceApkUpdate ? '必须升级' : '发现新版本'}</span>
+            </div>
+            <div style="font-size:12px;color:var(--ink-3);margin-bottom:6px">
+              当前已安装：${esc(localApkLabel)} → 最新：${esc(remoteApkLabel)} (code ${Number(v.versionCode) || 0})
+            </div>
+            <div style="font-size:12.5px;color:var(--ink-2);white-space:pre-wrap;line-height:1.65">${esc(v.changelog || '常规体验优化与稳定性提升。')}</div>
+          `;
+        } else {
+          apkSection = `
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+              <b>Android 客户端</b>
+              <span class="pill ok">✓ 已是最新版本</span>
+            </div>
+            <div style="font-size:12.5px;color:var(--ink-2)">当前已安装：${esc(localApkLabel)}，与线上最新 ${esc(remoteApkLabel)} (code ${Number(v.versionCode) || 0}) 一致。</div>
+          `;
+        }
+      } else {
+        apkSection = `
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+            <b>Android 客户端</b>
+            <span class="pill muted">${apkPublished ? ('最新 ' + esc(remoteApkLabel)) : '网页模式'}</span>
+          </div>
+          <div style="font-size:12.5px;color:var(--ink-2);line-height:1.6">
+            ${apkPublished
+              ? ('当前为浏览器访问。如需锁屏保活与悬浮控场球，可下载安装 Android 客户端 ' + esc(remoteApkLabel) + ' (code ' + (Number(v.versionCode) || 0) + ')。' + (v.changelog ? ('<div style="margin-top:6px;white-space:pre-wrap;color:var(--ink-3)">' + esc(v.changelog) + '</div>') : ''))
+              : '当前为浏览器访问，暂未发布 Android 安装包。'}
+          </div>
+        `;
+      }
+
+      const footBtns = [];
+      if (!st.forceApkUpdate) footBtns.push('<button class="m-btn block" id="verClose">关闭</button>');
+      if (st.hasWebReload) footBtns.push('<button class="m-btn primary block" id="verReloadWeb">立即刷新页面</button>');
+      if (st.hasApkUpdate && apkPublished) {
+        footBtns.push('<button class="m-btn primary block" id="verUpgradeApk">立即升级 APP</button>');
+      } else if (!st.inAndroidShell && apkPublished) {
+        footBtns.push(`<a class="m-btn primary block" href="${esc(apkHref)}" target="_blank" rel="noopener" style="text-decoration:none">下载 Android 版</a>`);
+      }
+
+      openSheet(
+        st.hasApkUpdate ? ('发现新版本 · ' + remoteApkLabel) : (st.hasWebReload ? '发现页面新版本' : '版本检查'),
+        `
+          <div class="card" style="margin:0 0 10px">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px">
+              <b>页面功能（H5）· ${esc(webVerLabel)}</b>
+              ${webPill}
+            </div>
+            <div style="font-size:12.5px;color:var(--ink-2);white-space:pre-wrap;line-height:1.65">${esc(v.webChangelog || (st.hasWebReload ? '服务端已发布新版页面，点击下方「立即刷新页面」即可体验。' : '当前页面已与服务端同步，无需重新下载安装包。'))}</div>
+          </div>
+          <div class="card" style="margin:0">${apkSection}</div>
+        `,
+        footBtns.join(''),
+        () => {
+          if (st.hasWebNotice && !st.hasWebReload) markWebNoticeSeen(v);
+          const closeEl = $('#verClose');
+          if (closeEl) closeEl.onclick = () => closeSheet(false);
+          const reloadEl = $('#verReloadWeb');
+          if (reloadEl) reloadEl.onclick = () => { markWebNoticeSeen(v); location.reload(); };
+          const upgEl = $('#verUpgradeApk');
+          if (upgEl) upgEl.onclick = () => triggerApkDownloadH5(v);
+        },
+        { locked: st.forceApkUpdate }
+      );
+    } catch (e) {
+      toast('检查更新失败：' + (e.message || e));
+    }
+  }
+
+  function openHelpPrivacySheet() {
+    const br = STATE.brand || (STATE.ctx && STATE.ctx.brand) || {};
+    openSheet(
+      '帮助与隐私说明',
+      `
+        <div class="rules-sec">
+          <h4>数据与隐私保护</h4>
+          <ul>
+            <li>实名证件号、授权令牌等敏感字段在服务端加密存储并脱敏展示。</li>
+            <li>人声样本仅用于当前企业账号下的音色复刻与合成预览，不跨企业共享。</li>
+            <li>您可随时在「音色库」删除已克隆音色，远端音色将同步清理。</li>
+          </ul>
+        </div>
+        <div class="rules-sec">
+          <h4>快速排查</h4>
+          <ul>
+            <li>无声音：请先检查手机静音键与媒体音量，或重新点击播放解除浏览器自动播放拦截。</li>
+            <li>无弹幕：在 AI 直播页粘贴正在开播的直播间链接，或查看「13 平台能力表」。</li>
+          </ul>
+        </div>
+        ${br.icpNote ? `<div style="font-size:11.5px;color:var(--ink-3);text-align:center;margin-top:8px">${esc(br.icpNote)}</div>` : ''}
+      `,
+      `<button class="m-btn primary block" id="hpClose">知道了</button>`,
+      () => { $('#hpClose').onclick = closeSheet; }
+    );
+  }
+
+  function openSettingsSheet() {
+    const isDark = STATE.theme === 'dark';
+    const inShell = !!(window.ZX_SHELL && window.ZX_SHELL.ENV && window.ZX_SHELL.ENV.inShell);
+    openSheet(
+      '设置',
+      `
+        <div class="card" style="margin:0 0 12px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+            <div>
+              <div style="font-size:14px;font-weight:700">界面主题</div>
+              <div style="font-size:12px;color:var(--ink-3);margin-top:2px">默认浅色卡片风，支持切换深色夜播模式</div>
+            </div>
+            <div style="display:flex;gap:6px">
+              <button type="button" class="m-btn sm ${!isDark ? 'primary' : ''}" id="setThemeLight">${IC.sun} 浅色</button>
+              <button type="button" class="m-btn sm ${isDark ? 'primary' : ''}" id="setThemeDark">${IC.moon} 深色</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" style="margin:0 0 12px">
+          <div class="card-title" style="margin-bottom:10px">账号与安全</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            <button class="m-btn sm" id="minePwdBtn">${IC.lock} 修改登录密码</button>
+            <button class="m-btn sm" id="mineSwitchAccBtn">${IC.swap} 切换账号</button>
+            <button class="m-btn sm" id="mineVerBtn" style="position:relative">${IC.refresh} 检查更新<i class="upd-dot-corner" id="mineVerDot" style="display:${UPDATE_STATE.hasAnyBadge ? 'inline-block' : 'none'}"></i></button>
+            <button class="m-btn sm" id="minePrivacyBtn">${IC.shield} 帮助与隐私</button>
+          </div>
+        </div>
+
+        <div class="card" style="margin:0 0 12px">
+          <div class="card-title" style="margin-bottom:10px">客户端与运维工具</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            <button class="m-btn sm" id="mineClientsBtn">${IC.download} 客户端与声卡接声</button>
+            <button class="m-btn sm" id="mineCapsBtn">${IC.phone} 13平台能力表</button>
+            <button class="m-btn sm" id="minePreflightBtn">${IC.list} 今日自检 & 模板</button>
+            <button class="m-btn sm" id="mineDisclaimerBtn">${IC.fileText} 声音免责声明</button>
+            ${inShell ? `<button class="m-btn sm" id="mineFloatBtn">悬浮控场球</button>` : ''}
+            ${(STATE.ctx && STATE.ctx.isPlatform) ? `<button class="m-btn sm" id="mineResetDemoBtn">${IC.refresh} 恢复演示数据（平台超管）</button>` : ''}
+          </div>
+        </div>
+
+        <div style="display:flex;gap:8px">
+          <a class="m-btn sm block" href="/" style="text-decoration:none">${IC.monitor} 切回 PC 管理后台</a>
+          <button class="m-btn sm block danger" id="mineLogoutBtn">退出登录</button>
+        </div>
+      `,
+      `<button class="m-btn block" id="setCloseBtn">关闭</button>`,
+      () => {
+        $('#setCloseBtn').onclick = closeSheet;
+        const syncBtns = () => {
+          const dk = STATE.theme === 'dark';
+          $('#setThemeLight').classList.toggle('primary', !dk);
+          $('#setThemeDark').classList.toggle('primary', dk);
+        };
+        $('#setThemeLight').onclick = () => { applyH5Theme('light'); syncBtns(); toast('已切换浅色主题'); };
+        $('#setThemeDark').onclick = () => { applyH5Theme('dark'); syncBtns(); toast('已切换深色夜播主题'); };
+        $('#minePwdBtn').onclick = openChangePwdSheet;
+        $('#mineSwitchAccBtn').onclick = openAccountSwitchSheet;
+        $('#mineVerBtn').onclick = checkAppUpdateH5;
+        $('#minePrivacyBtn').onclick = openHelpPrivacySheet;
+        $('#mineClientsBtn').onclick = openClientsSheet;
+        $('#mineCapsBtn').onclick = openPlatformCapsSheet;
+        $('#minePreflightBtn').onclick = openPreflightTemplateSheet;
+        $('#mineDisclaimerBtn').onclick = openVoiceDisclaimerSheet;
+        $('#mineLogoutBtn').onclick = () => { closeSheet(); doLogout(); };
+        if ($('#mineFloatBtn')) $('#mineFloatBtn').onclick = async () => {
+          try {
+            const show = confirm('确定开启/更新 Android 悬浮提词控场球？（切到抖音/快手App外挂播控）');
+            if (window.ZX_SHELL && window.ZX_SHELL.toggleFloating) {
+              const ok = window.ZX_SHELL.toggleFloating(show, activeTask() ? activeTask().name : '直播中');
+              toast(ok ? '已请求原生壳开启/更新悬浮控场球' : '当前运行在普通浏览器，悬浮球需 Android 壳环境');
+            }
+          } catch (e) { toast(e.message); }
+        };
+        const resetBtn = $('#mineResetDemoBtn');
+        if (resetBtn) {
+          resetBtn.onclick = async () => {
+            if (!confirm('确认恢复初始演示数据？当前企业数据将被覆盖。')) return;
+            if (!confirm('再次确认：恢复将覆盖当前企业全部业务数据且不可恢复，确定继续？')) return;
+            try {
+              stopWsClient();
+              await api('/api/action/resetDemo', 'POST', {});
+              closeSheet();
+              toast('已恢复初始直播演示数据集');
+              await reloadDB();
+            } catch (e) { toast(e.message); }
+          };
+        }
+      }
+    );
+  }
+
   function renderMineTab() {
     const vp = $('#viewport');
     const ctx = STATE.ctx || {};
     const user = ctx.user || {};
     const tenant = ctx.tenant || {};
     const bal = ctx.balances || {};
-    const cards = STATE.db.cardKeys || [];
-    const sessions = STATE.db.liveSessions || [];
-    const ledgers = STATE.db.ledgers || [];
-    const isAdmin = ['平台超管', '超级管理员', '企业管理员'].includes(user.role);
+    const seats = STATE.db.liveSeats || [];
+    const activeSeatsCount = seats.filter((s) => s.status === '已激活').length;
+    const authStatus = (STATE.db.realNameAuth || {}).status || '未认证';
+    const rawAcc = user.phone || user.username || '';
+    const subAcc = maskAccount(rawAcc);
+    const computeVal = Math.round(Number(bal['算力'] || 0));
 
     vp.innerHTML = `
-      <!-- 个人与租户名片 -->
-      <div class="hero-card" style="margin-top:4px">
-        <div style="display:flex;align-items:center;gap:12px">
-          <div class="voice-avatar" style="width:48px;height:48px;font-size:18px;border-radius:16px">
-            ${esc((user.name || user.username || 'U').slice(0, 1))}
-          </div>
-          <div style="flex:1;min-width:0">
-            <div style="display:flex;align-items:center;gap:6px">
-              <b style="font-size:16px">${esc(user.name || user.username)}</b>
-              <span class="pill">${esc(user.role || '成员')}</span>
-            </div>
-            <div style="font-size:12px;color:var(--ink-2);margin-top:3px">
-              所属企业：${esc(tenant.name || '平台控制台')} ${tenant.daysLeft != null ? `（试用剩 ${tenant.daysLeft} 天）` : ''}
-            </div>
-          </div>
-        </div>
+      <div class="mine-topbar">
+        <div class="mine-topbar-title">我的</div>
+        <div class="mine-topbar-mid">${esc(tenant.name || '')}</div>
+        <button class="mine-topbar-right" id="mineSwitchTopBtn" title="切换账号" aria-label="切换账号">${IC.swap}</button>
+      </div>
 
-        <div class="metrics-row" style="grid-template-columns:repeat(4,1fr)">
-          <div class="metric-box" style="padding:8px">
-            <span>直播时长</span>
-            <b style="font-size:15px">${Number(bal['直播时长'] || 0).toFixed(1)}h</b>
-          </div>
-          <div class="metric-box" style="padding:8px">
-            <span>AI算力</span>
-            <b style="font-size:15px">${Number(bal['算力'] || 0)}</b>
-          </div>
-          <div class="metric-box" style="padding:8px">
-            <span>合成字数</span>
-            <b style="font-size:15px">${Number(bal['合成字数'] || 0)}</b>
-          </div>
-          <div class="metric-box" style="padding:8px">
-            <span>账户余额</span>
-            <b style="font-size:15px">¥${Number(bal['余额'] || 0)}</b>
-          </div>
+      <div class="mine-profile">
+        <div class="mine-profile-name">${esc(user.name || user.username || '商户账号')}</div>
+        <div class="mine-profile-sub">
+          ${esc(subAcc)}${user.role ? ' · ' + esc(user.role) : ''}${tenant.daysLeft != null ? ` · 试用剩 ${tenant.daysLeft} 天` : ''}
         </div>
       </div>
 
-      <!-- 企业实名认证 -->
-      <div class="card">
-        <div class="card-head">
-          <span class="card-title">🪪 企业实名认证</span>
-          <span class="pill ${((STATE.db.realNameAuth || {}).status === '已认证') ? 'ok' : (((STATE.db.realNameAuth || {}).status === '已驳回') ? 'danger' : 'muted')}">${esc((STATE.db.realNameAuth || {}).status || '未认证')}</span>
+      <div class="mine-asset-grid">
+        <div class="mine-asset-card" id="mineComputeCard" style="cursor:pointer">
+          <div class="mine-asset-label">${IC.zap} 算力余额</div>
+          <div class="mine-asset-num amber">${computeVal}</div>
+          <button class="mine-asset-btn mint" id="mineRedeemQuickBtn">卡密兑换</button>
         </div>
-        <div style="font-size:12.5px;color:var(--ink-2);line-height:1.6">
-          ${(STATE.db.realNameAuth || {}).enterpriseName ? esc((STATE.db.realNameAuth || {}).enterpriseName) + ' · ' : ''}提交企业资料供平台审核，证件号加密存储、脱敏展示。
-          ${((STATE.db.realNameAuth || {}).status === '已驳回' && (STATE.db.realNameAuth || {}).reviewReason) ? '<br><span style="color:#fda4af">驳回原因：' + esc((STATE.db.realNameAuth || {}).reviewReason) + '</span>' : ''}
+        <div class="mine-asset-card" id="mineSeatCard" style="cursor:pointer">
+          <div class="mine-asset-label">${IC.store} 直播位</div>
+          <div class="mine-asset-num">${activeSeatsCount}<small>个激活</small></div>
+          <button class="mine-asset-btn blue" id="mineSeatManageBtn">管理直播位</button>
         </div>
-        <button class="m-btn primary block" id="mineRealNameBtn" style="margin-top:8px">${((STATE.db.realNameAuth || {}).status === '已驳回') ? '修改后重新提交' : '填写 / 查看认证资料'}</button>
       </div>
 
-      <!-- 平台授权（抖音 OAuth 绑定） -->
-      <div class="card">
-        <div class="card-head">
-          <span class="card-title">${IC.link} 平台授权</span>
-          <span class="pill ${(STATE.db.socialAccounts || []).length ? 'ok' : 'muted'}">${(STATE.db.socialAccounts || []).length ? '已绑定 ' + (STATE.db.socialAccounts || []).length + ' 个' : '未绑定'}</span>
-        </div>
-        <div style="font-size:14px;color:var(--ink-2);line-height:1.6">
-          绑定抖音账号后，获客与私信模块可调用授权令牌。开播不需要绑定——在开播页贴直播间链接即可接弹幕。授权在抖音页面完成，完成后自动返回本页。
-        </div>
-        <button class="m-btn ${(STATE.db.socialAccounts || []).length ? 'primary' : ''} block" id="minePlatformAuthBtn" style="margin-top:8px">绑定 / 管理抖音账号</button>
-      </div>
+      <div class="mine-menu">
+        <button class="mine-menu-row" id="mineLiveRulesBtn">
+          <span class="mine-menu-ico amber">${IC.shield}</span>
+          <span class="mine-menu-text">
+            <b>抖音直播规范</b>
+            <small>查看最新平台直播规范要求</small>
+          </span>
+          <span class="mine-menu-arrow">›</span>
+        </button>
 
-      <!-- 直播规范 -->
-      <div class="card">
-        <div class="card-head">
-          <span class="card-title">${IC.shield} 直播规范</span>
-          <span class="pill muted">开播前必看</span>
-        </div>
-        <div style="font-size:14px;color:var(--ink-2);line-height:1.6">抖音直播行为规范要点归纳：分级违规清单 + 本系统对应自查项，开播前 30 秒过一遍。</div>
-        <button class="m-btn block" id="mineLiveRulesBtn" style="margin-top:8px">查看规范要点</button>
-      </div>
+        <button class="mine-menu-row" id="mineSpecialistBtn">
+          <span class="mine-menu-ico mint">${IC.qr}</span>
+          <span class="mine-menu-text">
+            <b>客户专员</b>
+            <small>专属顾问指导 · 扫码添加</small>
+          </span>
+          <span class="mine-menu-arrow">›</span>
+        </button>
 
-      <!-- 卡密兑换与持卡夹 -->
-      <div class="card">
-        <div class="card-head">
-          <span class="card-title">${IC.card} 卡密兑换中心</span>
-          ${isAdmin ? `<button class="card-more" id="btnGenCards">+ 批量生卡</button>` : ''}
-        </div>
-        <div style="display:flex;gap:8px;margin-bottom:10px">
-          <input class="form-input" id="mineCardInput" placeholder="输入 XM-XXXX-XXXX 卡密核销" style="text-transform:uppercase">
-          <button class="m-btn primary" id="mineRedeemBtn" style="flex-shrink:0">立即兑换</button>
-        </div>
-        ${cards.length ? `
-          <div style="font-size:12.5px;color:var(--ink-3);margin-bottom:6px">本企业持卡列表（点击未使用卡密可一键填入）：</div>
-          ${cards.slice(0, 6).map((c) => `
-            <div style="display:flex;align-items:center;justify-content:space-between;padding:7px 10px;border-radius:9px;background:var(--bg-0);border:1px solid var(--line);margin-bottom:5px;font-size:12px"
-                 ${c.status === '未使用' ? `data-pick-card="${esc(c.code)}" style="cursor:pointer"` : ''}>
-              <div>
-                <code style="color:#5eead4;font-weight:600">${esc(c.code)}</code>
-                <span style="color:var(--ink-2);margin-left:6px">${esc(c.product)} +${c.quota}${esc(c.unit)}</span>
-              </div>
-              <span class="pill ${c.status === '未使用' ? 'ok' : 'muted'}">${esc(c.status)}</span>
-            </div>
-          `).join('')}
-        ` : ''}
-      </div>
+        <button class="mine-menu-row" id="mineReferralBtn">
+          <span class="mine-menu-ico violet">${IC.userPlus}</span>
+          <span class="mine-menu-text">
+            <b>推荐注册</b>
+            <small>邀请好友使用直播助手</small>
+          </span>
+          <span class="mine-menu-arrow">›</span>
+        </button>
 
-      <!-- 直播场次结算与财务对账 -->
-      <div class="card">
-        <div class="card-head">
-          <span class="card-title">${IC.chart} 场次结算与账单流水</span>
-          <button class="card-more" id="btnFullStatement">完整对账单</button>
-        </div>
-        ${sessions.length ? sessions.slice(0, 5).map((s) => {
-          const sm = s.summary || {};
-          return `
-            <div class="list-card" style="margin-bottom:7px;padding:10px">
-              <div class="list-card-top" style="margin-bottom:2px">
-                <span class="list-card-title" style="font-size:12.5px">${esc(s.task)} (${esc(s.platform || '直播')})</span>
-                <span class="pill ok">-${s.hours} 小时</span>
-              </div>
-              <div style="font-size:12px;color:var(--ink-3)">计费 ${s.minutes} 分 · 口播 ${sm.totalPlays != null ? sm.totalPlays : '-'} · 弹幕 ${sm.chatsCount != null ? sm.chatsCount : '-'} · 结算于 ${fmtTime(s.endedAt)}</div>
-              <div style="display:flex;gap:6px;margin-top:6px">
-                <button class="m-btn sm" data-h5-srev="${esc(s.id)}">${IC.chart} 复盘</button>
-                <button class="m-btn sm primary" data-h5-srep="${esc(s.id)}">${IC.repeat} 一键复播</button>
-              </div>
-            </div>
-          `;
-        }).join('') : ''}
-        ${ledgers.slice(0, 5).map((l) => `
-          <div style="display:flex;justify-content:space-between;padding:7px 2px;border-bottom:1px solid var(--line);font-size:12px">
-            <div>
-              <div style="color:#fff">${esc(l.reason || l.type)}${l.bizType ? ` <span class="pill muted" style="font-size:12px;padding:0 5px">${esc(l.bizType)}</span>` : ''}</div>
-              <div style="font-size:12px;color:var(--ink-3)">${fmtTime(l.createdAt)}</div>
-            </div>
-            <b style="color:${l.direction === '收入' ? 'var(--ok)' : '#fda4af'}">
-              ${l.direction === '收入' ? '+' : '-'}${l.amount} ${esc(l.type)}
-            </b>
-          </div>
-        `).join('')}
-      </div>
+        <button class="mine-menu-row" id="mineBizHubBtn">
+          <span class="mine-menu-ico blue">${IC.chart}</span>
+          <span class="mine-menu-text">
+            <b>账单与认证</b>
+            <small>对账流水 · 实名 ${esc(authStatus)} · 平台授权</small>
+          </span>
+          <span class="mine-menu-arrow">›</span>
+        </button>
 
-      <!-- 系统与账号操作 -->
-      <div class="card">
-        <div class="card-title" style="margin-bottom:10px">${IC.gear} 套餐充值 · 客户端 · 运维工具</div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-          <button class="m-btn sm primary" id="mineRechargeBtn">${IC.zap} 在线购买套餐</button>
-          <button class="m-btn sm" id="minePreflightBtn">${IC.list} 今日自检 & 模板</button>
-          <button class="m-btn sm" id="mineClientsBtn">${IC.download} 客户端与声卡接声</button>
-          <button class="m-btn sm" id="mineCapsBtn">${IC.phone} 13平台能力表</button>
-          <button class="m-btn sm" id="minePwdBtn">${IC.lock} 修改登录密码</button>
-          ${(window.ZX_SHELL && window.ZX_SHELL.ENV && window.ZX_SHELL.ENV.inShell) ? `<button class="m-btn sm" id="mineFloatBtn">悬浮控场球</button>` : ''}
-          ${(STATE.ctx && STATE.ctx.isPlatform) ? `<button class="m-btn sm" id="mineResetDemoBtn">${IC.refresh} 恢复演示数据（平台超管）</button>` : ''}
-        </div>
-        <div style="display:flex;gap:8px;margin-top:10px">
-          <a class="m-btn sm block" href="/" style="text-decoration:none">${IC.monitor} 切回 PC 管理后台</a>
-          <button class="m-btn sm block" id="mineLogoutBtn" style="color:#fda4af;border-color:rgba(244,63,94,0.35)">退出登录</button>
-        </div>
+        <button class="mine-menu-row" id="mineSettingsBtn">
+          <span class="mine-menu-ico slate">${IC.gear}</span>
+          <span class="mine-menu-text">
+            <b>设置</b>
+            <small id="mineSettingsSub" style="${UPDATE_STATE.hasAnyBadge ? 'color:#dc2626' : ''}">${esc(updateSummarySubtextH5())}</small>
+          </span>
+          <span class="upd-pill" id="mineSettingsDot" style="display:${UPDATE_STATE.hasAnyBadge ? 'inline-flex' : 'none'}">NEW</span>
+          <span class="mine-menu-arrow">›</span>
+        </button>
       </div>
     `;
 
-    $$('[data-pick-card]', vp).forEach((el) => {
-      el.onclick = () => {
-        $('#mineCardInput').value = el.dataset.pickCard;
-        toast('已填入卡密，点击「立即兑换」即可核销');
-      };
-    });
-
-    $('#mineRedeemBtn').onclick = async () => {
-      const code = $('#mineCardInput').value.trim();
-      if (!code) { toast('请输入或点选一张卡密'); return; }
-      try {
-        const r = await api('/api/action/redeemCard', 'POST', { code });
-        toast('' + (r.content || '兑换成功').replace(/\n/g, ' '));
-        await reloadDB();
-      } catch (e) { toast(e.message); }
+    $('#mineSwitchTopBtn').onclick = openAccountSwitchSheet;
+    $('#mineComputeCard').onclick = (e) => {
+      if (e.target && e.target.closest('#mineRedeemQuickBtn')) return;
+      openWalletOverviewSheet();
     };
-
-    const genBtn = $('#btnGenCards');
-    if (genBtn) genBtn.onclick = openGenerateCardsSheet;
-
-    $('#btnFullStatement').onclick = openStatementSheet;
-    if ($('#mineRealNameBtn')) $('#mineRealNameBtn').onclick = openRealNameSheet;
-    if ($('#minePlatformAuthBtn')) $('#minePlatformAuthBtn').onclick = openPlatformAuthSheet;
-    if ($('#mineLiveRulesBtn')) $('#mineLiveRulesBtn').onclick = openLiveRulesSheet;
-    $('#mineRechargeBtn').onclick = openRechargeSheet;
-    if ($('#minePreflightBtn')) $('#minePreflightBtn').onclick = openPreflightTemplateSheet;
-    if ($('#mineFloatBtn')) $('#mineFloatBtn').onclick = async () => {
-      try {
-        const show = confirm('确定开启/更新 Android 悬浮提词控场球？（切到抖音/快手App外挂播控）');
-        if (window.ZX_SHELL && window.ZX_SHELL.toggleFloating) {
-          const ok = window.ZX_SHELL.toggleFloating(show, activeTask() ? activeTask().name : '直播中');
-          toast(ok ? '已请求原生壳开启/更新悬浮控场球' : '当前运行在普通浏览器，悬浮球需 Android 壳环境');
-        }
-      } catch (e) { toast(e.message); }
+    $('#mineRedeemQuickBtn').onclick = (e) => { e.stopPropagation(); openRedeemSheet(); };
+    $('#mineSeatCard').onclick = (e) => {
+      if (e.target && e.target.closest('#mineSeatManageBtn')) return;
+      openSeatManageSheet();
     };
-    $('#mineClientsBtn').onclick = openClientsSheet;
-    $('#mineCapsBtn').onclick = openPlatformCapsSheet;
-    $('#minePwdBtn').onclick = openChangePwdSheet;
-    $('#mineLogoutBtn').onclick = doLogout;
-
-    $$('[data-h5-srev]', vp).forEach((b) => {
-      b.onclick = async () => {
-        try {
-          const d = await api('/api/action/sessionReview', 'POST', { id: b.dataset.h5Srev });
-          const rev = d.review || {};
-          const m = rev.metrics || {};
-          openSheet(
-            '场次复盘 · ' + (rev.taskName || ''),
-            `
-              <div class="metrics-row" style="grid-template-columns:repeat(4,1fr);margin-bottom:12px">
-                <div class="metric-box" style="padding:8px"><span>时长</span><b>${m.durationMinutes || 0}分</b></div>
-                <div class="metric-box" style="padding:8px"><span>口播</span><b>${m.totalPlays || 0}次</b></div>
-                <div class="metric-box" style="padding:8px"><span>弹幕</span><b>${m.chatsCount || 0}条</b></div>
-                <div class="metric-box" style="padding:8px"><span>未收录</span><b>${m.unmatchedCount || 0}</b></div>
-              </div>
-              <div class="card">
-                <div class="card-title" style="margin-bottom:6px">高频播报段落</div>
-                ${(rev.topSegments || []).length ? (rev.topSegments || []).map((x) => `<div style="font-size:12px;padding:3px 0">${esc(x.name)} · <b>${x.count}次</b></div>`).join('') : '<div style="font-size:12px;color:var(--ink-3)">暂无段落数据</div>'}
-              </div>
-              <div class="card">
-                <div class="card-title" style="margin-bottom:6px">未收录提问词</div>
-                ${(rev.topUnmatched || []).length ? (rev.topUnmatched || []).map((x) => `<div style="font-size:12px;padding:3px 0">${esc(x.text)}（${x.hits}次）</div>`).join('') : '<div style="font-size:12px;color:var(--ink-3)">弹幕全部命中规则</div>'}
-              </div>
-            `,
-            `<button class="m-btn block" id="revClose">关闭</button><button class="m-btn primary block" id="revReplay">${IC.repeat} 一键复播开播</button>`,
-            () => {
-              $('#revClose').onclick = closeSheet;
-              $('#revReplay').onclick = async () => {
-                try {
-                  const r = await api('/api/action/replaySession', 'POST', { id: b.dataset.h5Srev, autoStart: true });
-                  if (r && r.item) STATE.activeTaskId = r.item.id;
-                  closeSheet();
-                  toast('已复播开播');
-                  await reloadDB();
-                  switchTab('live');
-                } catch (err) { toast(err.message); }
-              };
-            }
-          );
-        } catch (err) { toast(err.message); }
-      };
-    });
-    $$('[data-h5-srep]', vp).forEach((b) => {
-      b.onclick = async () => {
-        try {
-          const r = await api('/api/action/replaySession', 'POST', { id: b.dataset.h5Srep, autoStart: false });
-          if (r && r.item) STATE.activeTaskId = r.item.id;
-          toast(r.msg || '已复制原场次任务');
-          await reloadDB();
-          switchTab('live');
-        } catch (err) { toast(err.message); }
-      };
-    });
-
-    const resetBtn = $('#mineResetDemoBtn');
-    if (resetBtn) {
-      resetBtn.onclick = async () => {
-        if (!confirm('确认恢复初始演示数据？当前企业数据将被覆盖。')) return;
-        if (!confirm('再次确认：恢复将覆盖当前企业全部业务数据且不可恢复，确定继续？')) return;
-        try {
-          stopWsClient();
-          await api('/api/action/resetDemo', 'POST', {});
-          toast('已恢复初始直播演示数据集');
-          await reloadDB();
-        } catch (e) { toast(e.message); }
-      };
-    }
+    $('#mineSeatManageBtn').onclick = (e) => { e.stopPropagation(); openSeatManageSheet(); };
+    $('#mineLiveRulesBtn').onclick = openLiveRulesSheet;
+    $('#mineSpecialistBtn').onclick = openSpecialistSheet;
+    $('#mineReferralBtn').onclick = openReferralSheet;
+    $('#mineBizHubBtn').onclick = openBizHubSheet;
+    $('#mineSettingsBtn').onclick = openSettingsSheet;
   }
 
   /* ==========================================================================
@@ -4227,24 +5832,49 @@
 
   function openBalanceDetail(type) {
     const t = type || '直播时长';
-    openSheet('余额明细 · ' + t, '<div id="balDetailBody" style="padding:8px 0">加载中…</div>', '<button class="m-btn sm" onclick="closeSheet()">关闭</button>', async (body) => {
-      try {
-        const r = await api('/api/ledgers?type=' + encodeURIComponent(t) + '&limit=20', 'GET', null, true); // true = 不需要 token 对某些？保持原 api
-        const d = r.data || {};
-        const items = d.items || [];
-        const comp = d.composition || [];
-        const html = (comp.length ? '<div style="margin-bottom:10px;font-size:12.5px;color:var(--ink-3)">构成：' + comp.map(c => c.label + ' ' + c.amount).join(' · ') + '</div>' : '') +
-          '<table style="width:100%;border-collapse:collapse;font-size:12.5px">' +
-          '<tr style="text-align:left;border-bottom:1px solid #ddd"><th>时间</th><th>方向</th><th>金额</th><th>原因</th></tr>' +
-          items.map(x => '<tr style="border-bottom:1px solid #eee"><td style="padding:4px 2px">' + (x.at ? x.at.slice(0, 10) + ' ' + x.at.slice(11, 16) : '') + '</td><td>' + (x.direction || '') + '</td><td style="font-weight:600;color:' + (x.signed >= 0 ? 'var(--green)' : 'var(--red)') + '">' + (x.signed >= 0 ? '+' : '') + x.signed + '</td><td style="max-width:160px;overflow:hidden;text-overflow:ellipsis">' + (x.reason || '') + '</td></tr>').join('') +
-          '</table>' +
-          (items.length < (d.total || 0) ? '<div style="margin-top:6px;color:var(--ink-2)">仅显示最近 ' + items.length + ' / ' + d.total + ' 条，点下拉或传 offset 翻页</div>' : '') +
-          (d.migratedNoDetail ? '<div style="margin-top:6px;color:#c27;font-size:12px">↳ 余额有历史迁移数据，但无明细流水（可能是旧版本写入）</div>' : '');
-        document.getElementById('balDetailBody').innerHTML = html;
-      } catch (e) {
-        document.getElementById('balDetailBody').innerHTML = '<div style="color:var(--red)">加载失败：' + (e && e.message ? e.message : e) + '</div>';
+    openSheet(
+      '余额明细 · ' + t,
+      '<div id="balDetailBody" style="padding:8px 0;color:var(--ink-3)">加载中…</div>',
+      '<button class="m-btn block" id="balDetailClose">关闭</button>',
+      async () => {
+        const closeBtn = $('#balDetailClose');
+        if (closeBtn) closeBtn.onclick = closeSheet;
+        const box = $('#balDetailBody');
+        try {
+          const r = await api('/api/ledgers?type=' + encodeURIComponent(t) + '&limit=20', 'GET');
+          const d = (r && Array.isArray(r.items)) ? r : ((r && r.data) || {});
+          const items = d.items || [];
+          const comp = d.composition || [];
+          const html = (comp.length
+            ? '<div style="margin-bottom:10px;font-size:12.5px;color:var(--ink-3)">构成：' + comp.map((c) => esc(c.label) + ' ' + esc(c.amount)).join(' · ') + '</div>'
+            : '') +
+            (items.length
+              ? '<table style="width:100%;border-collapse:collapse;font-size:12.5px">' +
+                '<tr style="text-align:left;border-bottom:1px solid var(--line);color:var(--ink-3)"><th style="padding:6px 2px">时间</th><th>方向</th><th>金额</th><th>原因</th></tr>' +
+                items.map((x) => {
+                  const at = x.at ? (String(x.at).slice(0, 10) + ' ' + String(x.at).slice(11, 16)) : '—';
+                  const signed = Number(x.signed || 0);
+                  return '<tr style="border-bottom:1px solid var(--line)">' +
+                    '<td style="padding:6px 2px;white-space:nowrap;color:var(--ink-2)">' + esc(at) + '</td>' +
+                    '<td>' + esc(x.direction || '') + '</td>' +
+                    '<td style="font-weight:700;white-space:nowrap;color:' + (signed >= 0 ? 'var(--ok)' : 'var(--danger)') + '">' + (signed >= 0 ? '+' : '') + esc(signed) + '</td>' +
+                    '<td style="max-width:160px;overflow:hidden;text-overflow:ellipsis;color:var(--ink)">' + esc(x.reason || '') + '</td>' +
+                  '</tr>';
+                }).join('') +
+                '</table>'
+              : '<div style="padding:18px 0;text-align:center;color:var(--ink-3);font-size:13px">暂无 ' + esc(t) + ' 变动流水</div>') +
+            (items.length < (d.total || 0)
+              ? '<div style="margin-top:8px;font-size:12px;color:var(--ink-3)">仅显示最近 ' + items.length + ' / ' + Number(d.total || 0) + ' 条，完整记录请查看「完整对账单」</div>'
+              : '') +
+            (d.migratedNoDetail
+              ? '<div style="margin-top:8px;color:var(--warn);font-size:12px">↳ 余额含历史迁移数据，无明细流水</div>'
+              : '');
+          if (box) box.innerHTML = html;
+        } catch (e) {
+          if (box) box.innerHTML = '<div style="color:var(--danger)">加载失败：' + esc(e && e.message ? e.message : e) + '</div>';
+        }
       }
-    });
+    );
   }
 
     function openRedeemSheet() {
@@ -4735,6 +6365,13 @@
   $$('[data-device]').forEach((b) => {
     b.onclick = () => setDeviceMode(b.dataset.device);
   });
+  $$('[data-theme-pick]').forEach((b) => {
+    b.onclick = () => {
+      applyH5Theme(b.dataset.themePick);
+      toast(b.dataset.themePick === 'dark' ? '已切换深色夜播主题' : '已切换浅色主题');
+    };
+  });
+  applyH5Theme(STATE.theme);
   $('#exitFullBtn').onclick = () => setDeviceMode('iphone');
 
   // 支持 URL ?mode=full 直接进入纯全屏 H5
@@ -4779,6 +6416,18 @@
       triggerLiveSimulation(b.dataset.sim);
     };
   });
+
+  // 前台恢复时静默检查 H5 热更新 / APK 新版本（60 秒节流，不打断正在开播的任务）
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && STATE.token && !STATE.mustChange) {
+      pollAppVersionH5({ autoPrompt: true });
+    }
+  });
+  if (window.ZX_SHELL && typeof window.ZX_SHELL.onResume === 'function') {
+    window.ZX_SHELL.onResume(() => {
+      if (STATE.token && !STATE.mustChange) pollAppVersionH5({ autoPrompt: true });
+    });
+  }
 
   // 启动加载
   loadH5Brand();

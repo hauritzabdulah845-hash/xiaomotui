@@ -51,6 +51,8 @@ const fileLog = require('./lib/file-logger');
 
 /** 声音槽位单价（算力/个）：purchaseVoiceSlot 扣费与前端展示共用一处口径 */
 const VOICE_SLOT_PRICE = 50;
+/** 直播位直购单价（算力/个，一次性永久激活）：purchaseLiveSeat 扣费与前端展示共用一处口径 */
+const LIVE_SEAT_PRICE = 500;
 
 /**
  * 产品线裁剪：本版本只做「直播语音中控」。
@@ -592,6 +594,27 @@ function getAppVersionSettings() {
   try {
     return withTenant(PLATFORM_TENANT, () => JSON.parse(JSON.stringify(DB.settings || {})));
   } catch (e) { return {}; }
+}
+
+/** 计算 H5 核心静态文件指纹（mtimeMs+size 哈希），热部署页面后无需重启也能被前端感知 */
+function computeH5BuildHash() {
+  const files = ['app.html', 'css/h5.css', 'js/h5.js', 'js/app-shell.js'];
+  const parts = files.map((rel) => {
+    try {
+      const st = fs.statSync(path.join(PUBLIC, rel));
+      return rel + ':' + Math.trunc(st.mtimeMs) + ':' + st.size;
+    } catch (e) {
+      return rel + ':0:0';
+    }
+  });
+  return crypto.createHash('sha256').update(parts.join('|')).digest('hex').slice(0, 10);
+}
+
+function buildPublicAppVersion(req) {
+  return appVersionLib.publicAppVersion(getAppVersionSettings(), publicBaseUrl(req), {
+    defaultWebVersion: PRODUCT_VERSION,
+    webBuild: computeH5BuildHash(),
+  });
 }
 
 /** 解析实际生效的 TTS/克隆配置（永不向租户前端泄露平台原密钥）。
@@ -3545,6 +3568,53 @@ async function handleAction(action, p, req) {
       logTask('声音克隆', '购买槽位', n + ' 个，消耗 ' + cost + ' 算力');
       saveDB(); return { slots: DB.settings.voiceSlots, cost };
     }
+    case 'purchaseLiveSeat': {
+      const nRaw = p.count === undefined ? 1 : Number(p.count);
+      if (!Number.isFinite(nRaw) || nRaw < 1) throw new Error('购买数量至少为 1');
+      const n = Math.floor(nRaw);
+      if (n > 10) throw new Error('单次最多新增 10 个直播位，如需更多请分批添加');
+      const cost = n * LIVE_SEAT_PRICE;
+      const existing = Array.isArray(DB.liveSeats) ? DB.liveSeats : (DB.liveSeats = []);
+      let maxIdx = 0;
+      for (const s of existing) {
+        const m = String((s && s.name) || '').match(/^直播位\s*(\d+)$/);
+        if (m) maxIdx = Math.max(maxIdx, Number(m[1]) || 0);
+      }
+      const startIdx = Math.max(maxIdx, existing.length);
+      const names = [];
+      for (let i = 1; i <= n; i++) names.push('直播位' + (startIdx + i));
+      // 先校验并扣减算力，余额不足直接抛错，不产生半成品席位
+      charge('算力', cost, '新增并永久激活 ' + names.join('、'), '购买服务');
+      const ts = now();
+      const phone = String(p.phone || '').trim().slice(0, 30);
+      const remark = String(p.remark || '算力直购 · 一次性永久激活').trim().slice(0, 200);
+      const created = names.map((seatName) => ({
+        id: uid(),
+        name: seatName,
+        phone,
+        status: '已激活',
+        expiry: '永久',
+        permanent: true,
+        hours: 0,
+        remark,
+        origin: 'user',
+        activatedAt: ts,
+        settledAt: ts,
+        grantedHours: 0,
+        createdAt: ts,
+      }));
+      for (let i = created.length - 1; i >= 0; i--) existing.unshift(created[i]);
+      logTask('直播位', '算力直购', names.join('、') + '，消耗 ' + cost + ' 算力（永久激活）');
+      saveDB();
+      return {
+        item: created[0],
+        items: created,
+        cost,
+        balance: balanceOf('算力'),
+        seatPrice: LIVE_SEAT_PRICE,
+        msg: '已新增并永久激活 ' + names.join('、') + '（消耗 ' + cost + ' 算力）',
+      };
+    }
     case 'saveTaskAdvanced': {
       const t = mustTask(p.id);
       const patch = Object.assign({}, p);
@@ -4420,6 +4490,7 @@ function clientMeta(req) {
     hostedTtsAvailable: tts.configured(getPlatformHostedSettings()),
     hasFfmpeg: audioFrag.hasFfmpeg(),
     voiceSlots: voiceSlotInfo(t),
+    seatPrice: LIVE_SEAT_PRICE,
     isPlatform: ctx.tenantId === PLATFORM_TENANT,
     // 平台账号额外下发权限点与系统开关：前端按 perms 渲染，后端仍然逐接口校验
     authz: ctx.tenantId === PLATFORM_TENANT ? platformAuthz(ctx) : null,
@@ -4937,9 +5008,9 @@ const server = http.createServer(async (req, res) => {
       const manifest = clientPackager.buildClientManifest({ baseUrl: publicBaseUrl(req), brand: br, rootDir: ROOT });
       return json(res, 200, { code: 200, data: manifest });
     }
-    // APP 升级检查（公开，壳启动时拉取；未发布版本时 enabled:false，壳不提示）
+    // APP 升级检查（公开，壳启动与 H5 热更新拉取；未发布 APK 时 enabled:false，壳不弹 APK 提示）
     if (p === '/api/app/version' && req.method === 'GET') {
-      return json(res, 200, { code: 200, data: appVersionLib.publicAppVersion(getAppVersionSettings(), publicBaseUrl(req)) });
+      return json(res, 200, { code: 200, data: buildPublicAppVersion(req) });
     }
     // APP 自动发布（CI 专用：GitHub Actions 构建后带 X-Publish-Token 调用，写入同一份版本配置）。
     // 令牌走环境变量 ZX_APP_PUBLISH_TOKEN；未配置时接口禁用（503），绝不无鉴权开放。
@@ -4957,6 +5028,10 @@ const server = http.createServer(async (req, res) => {
       const cur = appVersionLib.normalizeAppVersionConfig(getAppVersionSettings());
       const nextMin = v.patch.appMinSupportedVersionCode != null ? v.patch.appMinSupportedVersionCode : cur.minSupportedVersionCode;
       if (nextMin > v.patch.appVersionCode) return json(res, 400, { code: 400, msg: '最低支持版本不能高于最新版本号' });
+      if ((('appWebVersion' in v.patch) && v.patch.appWebVersion !== cur.webVersion) ||
+          (('appWebChangelog' in v.patch) && v.patch.appWebChangelog !== cur.webChangelog)) {
+        v.patch.appWebUpdatedAt = now();
+      }
       const out = withTenant(PLATFORM_TENANT, () => {
         const r = mergeSettings(v.patch);
         saveDB();
@@ -4964,7 +5039,7 @@ const server = http.createServer(async (req, res) => {
       });
       const ip = String(req.headers['x-forwarded-for'] || (req.socket && req.socket.remoteAddress) || '');
       store.audit({ tenantId: PLATFORM_TENANT, userId: 'ci', username: 'CI自动发布', role: '系统' }, '平台', 'APP版本发布(CI)', 'v' + (v.patch.appVersionName || cur.versionName || '') + ' (' + v.patch.appVersionCode + ')', mergeSummary(out).slice(0, 200), ip);
-      return json(res, 200, { code: 200, msg: 'APP 版本已发布', data: appVersionLib.publicAppVersion(getAppVersionSettings(), publicBaseUrl(req)) });
+      return json(res, 200, { code: 200, msg: 'APP 版本已发布', data: buildPublicAppVersion(req) });
     }
     if (p === '/api/client/android-config.kt' && req.method === 'GET') {
       const br = currentBrand(req, { code: u.searchParams.get('brand') || '' });
@@ -6427,13 +6502,17 @@ const server = http.createServer(async (req, res) => {
           const nextCode = v.patch.appVersionCode != null ? v.patch.appVersionCode : cur.versionCode;
           const nextMin = v.patch.appMinSupportedVersionCode != null ? v.patch.appMinSupportedVersionCode : cur.minSupportedVersionCode;
           if (nextMin > nextCode) return json(res, 400, { code: 400, msg: '最低支持版本不能高于最新版本号' });
+          if ((('appWebVersion' in v.patch) && v.patch.appWebVersion !== cur.webVersion) ||
+              (('appWebChangelog' in v.patch) && v.patch.appWebChangelog !== cur.webChangelog)) {
+            v.patch.appWebUpdatedAt = now();
+          }
           const out = withTenant(PLATFORM_TENANT, () => {
             const r = mergeSettings(v.patch);
             saveDB();
             return r;
           });
           store.audit(ctx, '平台', 'APP版本发布', 'v' + (v.patch.appVersionName || cur.versionName || '') + ' (' + nextCode + ')', mergeSummary(out).slice(0, 200), ctx.ip);
-          return json(res, 200, { code: 200, msg: 'APP 版本配置已保存', data: appVersionLib.publicAppVersion(getAppVersionSettings(), publicBaseUrl(req)) });
+          return json(res, 200, { code: 200, msg: 'APP 版本配置已保存', data: buildPublicAppVersion(req) });
         }
         /* -------- 平台白标 OEM 品牌管理（强制平台上下文，防 impersonate 读写错租户） -------- */
         if (p === '/api/platform/brands' && req.method === 'GET') {
