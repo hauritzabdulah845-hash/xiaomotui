@@ -5357,6 +5357,30 @@
     return '';
   }
 
+  /** v2.6 P1-3：推荐注册二维码保存文件名（纯函数，便于测试） */
+  function referralQrFileName(brandName) {
+    const name = String(brandName || '').replace(/[\\/:*?"<>|]/g, '').trim().slice(0, 20);
+    return name ? ('邀请二维码-' + name + '.svg') : '邀请二维码.svg';
+  }
+
+  /** v2.6 P1-3：把二维码 SVG 存为文件下载；返回是否已触发下载 */
+  function saveQrSvgH5(svg, filename) {
+    const s = String(svg || '');
+    if (!s) return false;
+    try {
+      const blob = new Blob([s], { type: 'image/svg+xml;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename || '邀请二维码.svg';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      return true;
+    } catch (e) { return false; }
+  }
+
   function qrSvgH5(text) {
     const s = String(text || '').trim();
     if (!s || !window.QrLite || typeof window.QrLite.toSvg !== 'function') return '';
@@ -5421,7 +5445,8 @@
             <div style="font-size:12px;color:var(--ink-3)">扫码获取联系方式，或直接点击下方复制</div>
           ` : `
             <div style="margin:14px 0;padding:14px;border-radius:12px;background:var(--bg-2);font-size:12.5px;color:var(--ink-3)">
-              暂未配置客户专员二维码（管理员可在 PC 后台「OEM 品牌」编辑页填入「客户专员二维码图片 URL」）。
+              暂未添加客户专员信息
+              <div style="font-size:12px;margin-top:4px">添加后这里会显示二维码与联系方式。</div>
             </div>
           `)}
           ${contact ? `
@@ -5475,10 +5500,16 @@
       `,
       `
         <button class="m-btn block" id="refCloseBtn">关闭</button>
+        ${qrSvg ? '<button class="m-btn block" id="refSaveBtn">保存二维码</button>' : ''}
         <button class="m-btn primary block" id="refCopyBtn">复制邀请链接</button>
       `,
       () => {
         $('#refCloseBtn').onclick = closeSheet;
+        const saveBtn = $('#refSaveBtn');
+        if (saveBtn) saveBtn.onclick = () => {
+          const ok = saveQrSvgH5(qrSvg, referralQrFileName(br.name));
+          toast(ok ? '二维码已保存' : '保存失败，请长按二维码另存');
+        };
         $('#refCopyBtn').onclick = () => copyTextH5(inviteUrl, '邀请链接已复制');
       }
     );
