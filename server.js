@@ -1162,7 +1162,7 @@ function groundReplyFromProducts(question, productId) {
  */
 const voicePoller = process.env.VOICE_POLLER === '0' ? null : startVoiceClonePoller({
   store, DB, saveDB,
-  queryClone: (voiceId, settings) => voiceClone.queryClone(voiceId, resolveTenantTtsSettings(settings)),
+  queryClone: (voiceId, settings) => tts.queryCloneVoice(voiceId, resolveTenantTtsSettings(settings)),
   realCapable: (settings) => voiceClone.realCapable(resolveTenantTtsSettings(settings)),
   intervalMs: Number(process.env.VOICE_POLL_MS) || 20000,
   maxPolls: Number(process.env.VOICE_POLL_MAX) || 40,
@@ -2659,7 +2659,7 @@ async function handleAction(action, p, req) {
         createdAt: now(), trainedAt: '',
       };
 
-      const r = await voiceClone.buildClone({
+      const r = await tts.cloneVoice({
         name: item.name,
         url: sampleUrlPath,
         publicBaseUrl: publicBaseUrl(req),
@@ -2674,7 +2674,7 @@ async function handleAction(action, p, req) {
       item.provider = r.provider || '';
       item.requestId = r.requestId || '';
       if (r.ok) {
-        item.providerVoiceId = r.voiceId || '';
+        item.providerVoiceId = r.providerVoiceId || r.voiceId || '';
         item.status = r.mode === 'demo' ? '训练完成' : (r.status || '训练中');
         item.statusMessage = r.reason || (r.mode === 'real' ? '已提交云端复刻，通常 1–3 分钟完成' : '');
         if (item.status === '训练完成') item.trainedAt = now();
@@ -2697,7 +2697,7 @@ async function handleAction(action, p, req) {
       const item = (DB.voiceClones || []).find((x) => x.id === p.id);
       if (!item) throw new Error('音色不存在');
       if (item.mode === 'real' && item.providerVoiceId) {
-        const q = await voiceClone.queryClone(item.providerVoiceId, resolveTenantTtsSettings(DB.settings || {}));
+        const q = await tts.queryCloneVoice(item.providerVoiceId, resolveTenantTtsSettings(DB.settings || {}));
         if (q && q.status) {
           item.status = q.status;
           if (q.status === '训练完成' && !item.trainedAt) item.trainedAt = now();
@@ -2711,7 +2711,7 @@ async function handleAction(action, p, req) {
     /**
      * 声音再训练：给已复刻声音追加样本、重新提交训练（对标对手「可再训练 ≤15 次」）。
      * - 计数 trainCount 落库，满 15 次拒绝；
-     * - 真实模式走既有 buildClone + 轮询器链路，新的 providerVoiceId 覆盖旧值（旧样本保留在 samples 历史里）；
+     * - 真实模式走 tts.cloneVoice（内调 buildClone）+ 轮询器链路，新的 providerVoiceId 覆盖旧值（旧样本保留在 samples 历史里）；
      * - 演示模式只记录样本与计数，状态文案明确标「待通道」，不冒充真实训练成功。
      */
     case 'retrainVoice': {
@@ -2728,7 +2728,7 @@ async function handleAction(action, p, req) {
       const sampleUrlPath = voiceClone.sampleUrl(up.file) + '?sig=' + sampleSig(up.file);
       const settings = resolveTenantTtsSettings(DB.settings || {});
 
-      const r = await voiceClone.buildClone({
+      const r = await tts.cloneVoice({
         name: item.name,
         url: sampleUrlPath,
         publicBaseUrl: publicBaseUrl(req),
@@ -2749,7 +2749,7 @@ async function handleAction(action, p, req) {
       item.provider = r.provider || item.provider;
       item.requestId = r.requestId || item.requestId;
       if (r.ok && r.mode === 'real') {
-        if (r.voiceId) item.providerVoiceId = r.voiceId;
+        if (r.providerVoiceId || r.voiceId) item.providerVoiceId = r.providerVoiceId || r.voiceId;
         item.status = r.status || '训练中';
         item.statusMessage = '第 ' + item.trainCount + ' 次再训练已提交云端，通常 1–3 分钟完成';
         item.failReason = '';
