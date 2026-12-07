@@ -2128,7 +2128,18 @@ async function handleAction(action, p, req) {
       const audit = live.auditText(r.content);
       const item = { id: uid(), scene: '改写文案', product: p.product || '', content: r.content, source: r.source, riskLevel: audit.level, createdAt: now() };
       DB.scripts.unshift(item); saveDB();
-      return { content: r.content, source: r.source, item, risk: audit, notice: live.riskReport(audit) };
+      const rw = ai.describeRewrite();
+      return {
+        content: r.content, source: r.source, sourceMode: rw.sourceMode, sourceLabel: rw.sourceLabel,
+        hostedAvailable: rw.hostedAvailable, model: rw.model || '', item, risk: audit,
+        notice: (r.source === 'local' ? rw.notice + '\n' : '') + live.riskReport(audit),
+      };
+    }
+    /* ---- v2.6 P0-3 服务端自带话术改写模型：改写通道状态（不计费） ----
+     * 通道优先级：租户自配 > 平台托管池（平台超管在 /api/platform/hosted-keys 填入，
+     * 或 ZX_AI_* 环境变量）> 本地模板。无任何 Key 时不伪装成 AI 改写，来源如实标注。 */
+    case 'rewriteModelStatus': {
+      return ai.describeRewrite();
     }
     /* ---- 借鉴「智讯语音」与「小魔推」的深度直播话术引擎（支持行业模板+大模型双模）---- */
     case 'generateScriptPro': {
@@ -2278,8 +2289,10 @@ async function handleAction(action, p, req) {
       const prod = p.productId ? (DB.products || []).find((x) => x.id === p.productId) : null;
       const count = Math.max(2, Math.min(5, Number(p.count) || 3));
       const res = await liveAi.generalizeWithAI({ text, count, product: prod, ai });
+      const rwGen = ai.describeRewrite();
       return {
         source: res.source || 'local',
+        sourceMode: rwGen.sourceMode, sourceLabel: rwGen.sourceLabel, hostedAvailable: rwGen.hostedAvailable,
         variants: res.variants || [],
         pooledText: res.pooledText || '',
         count: (res.variants || []).length,
@@ -2308,13 +2321,86 @@ async function handleAction(action, p, req) {
       };
       const examples = [1, 2, 3].map((i) => live.applyVars(res.content, vars, 1, 'var-preview-' + i + '-' + text.length + '-' + (res.branchCount || 0)));
       const audit = live.auditText(res.content);
+      const rwVar = ai.describeRewrite();
       return {
         content: res.content,
         examples,
         branchCount: res.branchCount || 0,
         source: res.source || 'local',
+        sourceMode: rwVar.sourceMode, sourceLabel: rwVar.sourceLabel, hostedAvailable: rwVar.hostedAvailable,
         risk: audit,
         notice: '变量化改写完成（' + (res.source === 'ai' ? '云端大模型' : '本地规则改写') + '，共 ' + (res.branchCount || 0) + ' 组 {a|b} 分支）。播报时每组分支会随机抽一个说法，{产品}/{价格} 会按当前商品自动填充。确认无误后可存入话术库。',
+      };
+    }
+
+    /**
+     * v2.6 P1-5 逐段改写：只改指定的一段，其余段原样不动。
+     * 计费同 rewriteScript 口径（3 算力）。段按空行切分，单段无空行时用语义分段。
+     * paragraphIndex 越界时报明确错误，不静默改整篇。
+     * 流式版见 /api/action/rewriteParagraphStream（SSE，同一逻辑）。
+     */
+    case 'rewriteParagraph': {
+      const full = String(p.text || p.content || '').trim();
+      if (!full) throw new Error('请提供要改写的话术全文');
+      if (p.id && !p.text && !p.content) {
+        const rec = (DB.scripts || []).find((x) => x.id === p.id);
+        if (!rec) throw new Error('话术记录不存在');
+      }
+      const segs = full.split(/\n\s*\n/).map((s) => s.trim()).filter(Boolean);
+      const paras = segs.length > 1 ? segs : live.segmentSemantic(full, 300);
+      const idx = Number(p.paragraphIndex);
+      if (!Number.isInteger(idx) || idx < 0 || idx >= paras.length) {
+        throw new Error('段落序号无效：共 ' + paras.length + ' 段，序号应在 0-' + (paras.length - 1) + ' 之间');
+      }
+      charge('算力', 3, 'AI 逐段改写', '文本生成');
+      const target = paras[idx];
+      const r = await ai.generate({
+        system: ai.SYS.script,
+        user: `产品/主题：${p.product || '未指定'}\n下面是直播话术的其中一段（第 ${idx + 1}/${paras.length} 段），请只改写这一段，保留原意与关键信息（价格、卖点、数字不改），改得更适合直播口播、更有互动感，控制在原文篇幅的 0.8-1.2 倍，只输出改写后的这一段，不要输出其它段：\n\n${target}`,
+      }, () => {
+        const rw = live.rewrite([{ key: 'p', name: '段', text: target }], 'sentence', 'para|' + idx + '|' + target.length);
+        return (rw[0] && rw[0].text) || target;
+      });
+      const replaced = paras.slice();
+      replaced[idx] = String(r.content || '').trim() || target;
+      const fullText = replaced.join('\n\n');
+      const audit = live.auditText(r.content);
+      const rw = ai.describeRewrite();
+      return {
+        content: replaced[idx], original: target, paragraphIndex: idx, paragraphCount: paras.length,
+        fullText, source: r.source, sourceMode: rw.sourceMode, sourceLabel: rw.sourceLabel,
+        hostedAvailable: rw.hostedAvailable, model: rw.model || '', risk: audit,
+        notice: (r.source === 'local' ? rw.notice + '\n' : '') + '已改写第 ' + (idx + 1) + ' 段（共 ' + paras.length + ' 段），其余段未改动。' + live.riskReport(audit),
+      };
+    }
+
+    /**
+     * v2.6 P2-5 碎片化组合改写：把话术切成文本碎片池，随机重组出新稿。
+     * 首段（开场留人）与末段（收尾引导）默认锁定不参与打乱，可用 lockHead/lockTail 关闭。
+     * 纯本地组合，不耗模型、不计费；重组后过合规自检。
+     * 注意：不承诺 99 万字；长文案实测见 tests/script-rewrite-v26.test.js（1 万字+）。
+     */
+    case 'fragmentRecombine': {
+      const text = String(p.text || p.content || '').trim();
+      if (!text) throw new Error('请提供要碎片重组的话术全文');
+      const lockHead = p.lockHead !== false && p.lockHead !== 'false';
+      const lockTail = p.lockTail !== false && p.lockTail !== 'false';
+      const seed = String(p.seed || ('frag-' + Date.now()));
+      const frags = live.splitScriptFragments(text, { lockHead, lockTail, targetLen: Number(p.targetLen) || 300 });
+      if (frags.length < 3) throw new Error('话术太短，至少需要 3 段才能碎片重组（当前 ' + frags.length + ' 段）');
+      const count = Math.max(1, Math.min(3, Number(p.count) || 1));
+      const variants = [];
+      for (let i = 0; i < count; i++) {
+        const rec = live.recombineFragments(frags, { seed: seed + '|' + i });
+        variants.push({ seed: seed + '|' + i, order: rec.order, text: rec.text });
+      }
+      const first = variants[0];
+      const audit = live.auditText(first.text);
+      return {
+        fragments: frags, variants, text: first.text, order: first.order,
+        fragmentCount: frags.length, lockedHead: lockHead, lockedTail: lockTail,
+        source: 'local', sourceLabel: '本地碎片重组（不耗模型）', risk: audit,
+        notice: '已把 ' + frags.length + ' 个碎片重组为新稿' + (count > 1 ? '（共 ' + count + ' 种组合）' : '') + '，首段' + (lockHead ? '已锁定' : '未锁定') + '、末段' + (lockTail ? '已锁定' : '未锁定') + '。' + live.riskReport(audit),
       };
     }
 
@@ -6757,6 +6843,50 @@ const server = http.createServer(async (req, res) => {
             'Cache-Control': 'no-store'
           });
           return res.end(insights.auditCSV(rows));
+        }
+
+        /* -------- v2.6 P1-5 逐段改写流式版（SSE） --------
+         * 与 rewriteParagraph 同一逻辑、同一计费（3 算力），只是用 text/event-stream
+         * 把模型增量逐段推给前端；模型不支持流式或失败时，服务端自动回落非流式
+         * 一次性返回，并在首个事件里标明 stream:false，绝不谎称“流式成功”。
+         * 注意：res.on('finish') 的日志钩子只记状态码，不记流式正文。 */
+        if (p === '/api/action/rewriteParagraphStream' && req.method === 'POST') {
+          const full = String(data.text || data.content || '').trim();
+          if (!full) return json(res, 400, { code: 400, msg: '请提供要改写的话术全文' });
+          const segs = full.split(/\n\s*\n/).map((s) => s.trim()).filter(Boolean);
+          const paras = segs.length > 1 ? segs : live.segmentSemantic(full, 300);
+          const idx = Number(data.paragraphIndex);
+          if (!Number.isInteger(idx) || idx < 0 || idx >= paras.length) {
+            return json(res, 400, { code: 400, msg: '段落序号无效：共 ' + paras.length + ' 段，序号应在 0-' + (paras.length - 1) + ' 之间' });
+          }
+          try { charge('算力', 3, 'AI 逐段改写', '文本生成'); } catch (e) { return json(res, 400, { code: 400, msg: e.message || '算力不足' }); }
+          const target = paras[idx];
+          const rw = ai.describeRewrite();
+          res.writeHead(200, {
+            'Content-Type': 'text/event-stream; charset=utf-8',
+            'Cache-Control': 'no-cache', 'Connection': 'keep-alive',
+            'Access-Control-Allow-Origin': '*',
+          });
+          const send = (obj) => { try { res.write('data: ' + JSON.stringify(obj) + '\n\n'); } catch (e) { /* 客户端已断开 */ } };
+          send({ type: 'meta', paragraphIndex: idx, paragraphCount: paras.length, sourceMode: rw.sourceMode, sourceLabel: rw.sourceLabel, hostedAvailable: rw.hostedAvailable, model: rw.model || '' });
+          const streamed = await ai.chatStream({
+            system: ai.SYS.script,
+            user: `产品/主题：${data.product || '未指定'}\n下面是直播话术的其中一段（第 ${idx + 1}/${paras.length} 段），请只改写这一段，保留原意与关键信息（价格、卖点、数字不改），改得更适合直播口播、更有互动感，控制在原文篇幅的 0.8-1.2 倍，只输出改写后的这一段，不要输出其它段：\n\n${target}`,
+            onDelta: (delta, fullSoFar) => send({ type: 'delta', delta, full: fullSoFar }),
+          });
+          if (streamed) {
+            const replaced = paras.slice(); replaced[idx] = streamed;
+            const audit = live.auditText(streamed);
+            send({ type: 'done', stream: true, content: streamed, fullText: replaced.join('\n\n'), source: 'ai', sourceMode: rw.sourceMode, sourceLabel: rw.sourceLabel, risk: audit, notice: '已改写第 ' + (idx + 1) + ' 段（共 ' + paras.length + ' 段），其余段未改动。' + live.riskReport(audit) });
+          } else {
+            // 流式不可用：本地模板一次性返回，并明确标注 stream:false
+            const loc = live.rewrite([{ key: 'p', name: '段', text: target }], 'sentence', 'para|' + idx + '|' + target.length);
+            const content = (loc[0] && loc[0].text) || target;
+            const replaced = paras.slice(); replaced[idx] = content;
+            const audit = live.auditText(content);
+            send({ type: 'done', stream: false, streamFallback: true, content, fullText: replaced.join('\n\n'), source: 'local', sourceMode: 'local', sourceLabel: rw.sourceLabel, risk: audit, notice: '流式改写不可用（' + (ai.chat && ai.chat.lastError ? ai.chat.lastError : '模型未配置或网关不支持流式') + '），已用本地规则一次性改写该段。' + live.riskReport(audit) });
+          }
+          return res.end();
         }
 
         /* -------- 业务动作 -------- */
