@@ -73,6 +73,9 @@
   const LANGUAGES = ['中文', '英语', '日语', '韩语', '泰语', '越南语', '马来语', '印尼语', '西班牙语', '俄语', '法语', '德语'];
   const DIALECTS = ['普通话', '广东', '四川', '河南', '湖南', '湖北', '江西', '山东', '山西', '陕西', '甘肃', '贵州', '云南', '宁夏', '天津', '闽南', '上海'];
 
+  /** 场景标签集（P2-1：与 lib/voice-presets.js 的 SCENE_TAGS 同口径，另加“全部”） */
+  const VOICE_SCENE_TAGS = ['全部', '带货', '温柔', '磁性', '热情', '甜美', '沉稳', '活泼'];
+
   const AUDIO_MODES = [
     { value: '5', name: '全拟人模式', tag: '推荐', desc: '模拟真人语气、随机停顿与语速起伏，防判重更自然' },
     { value: '1', name: '半自由模式', tag: '常用', desc: '按参考话术逐段播报，遇观众提问自动插入 AI 回复' },
@@ -100,7 +103,7 @@
     studioSub: 'scripts', // scripts | voices | keywords | greetings | products | fragments
     voiceView: 'clone',   // clone（克隆/替换双 Tab） | library（吸顶倍速试听音色库）
     voiceCloneTab: 'new', // new | replace
-    voiceFilter: { language: '全部', dialect: '全部', source: 'all' },
+    voiceFilter: { language: '全部', dialect: '全部', source: 'all', tag: '全部' },
     activeSeatId: '',
     activeTaskId: '',
     soundEnabled: true,
@@ -3971,10 +3974,11 @@
     const price = Number(slot.pricePerSlot) || 50;
 
     if (STATE.voiceView === 'library') {
-      const f = STATE.voiceFilter || { language: '全部', dialect: '全部', source: 'all' };
+      const f = STATE.voiceFilter || { language: '全部', dialect: '全部', source: 'all', tag: '全部' };
       const filteredBuiltin = builtinVoices.filter((v) => {
         if (f.language !== '全部' && (v.language || '中文') !== f.language) return false;
         if (f.dialect !== '全部' && (v.dialect || '普通话') !== f.dialect) return false;
+        if (f.tag && f.tag !== '全部' && !(Array.isArray(v.tags) && v.tags.includes(f.tag)) && !String(v.style || '').includes(f.tag)) return false;
         return true;
       });
       const playOrder = [...clonedVoices, ...filteredBuiltin];
@@ -4068,6 +4072,9 @@
             ${DIALECTS.map((x) => `<option value="${esc(x)}" ${f.dialect === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}
           </select>
         </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;padding:0 2px">
+          ${VOICE_SCENE_TAGS.map((t) => `<button type="button" class="pill ${f.tag === t ? 'ok' : 'muted'}" data-voice-tag="${esc(t)}" style="cursor:pointer">${esc(t === '全部' ? '全部场景' : t)}</button>`).join('')}
+        </div>
         ${filteredBuiltin.length ? `
           <div class="vc-lib-group">
             ${filteredBuiltin.map((v) => {
@@ -4078,6 +4085,7 @@
                   <div class="vc-lib-info" data-try-voice="${esc(v.id)}">
                     <div class="vc-lib-title">${esc(v.name)}</div>
                     <div class="vc-lib-sub">系统内置声音 · ${esc(v.language || '中文')}${v.dialect && v.dialect !== '普通话' ? ' · ' + esc(v.dialect) : ''}</div>
+                    ${(v.tags || []).length ? `<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:3px">${v.tags.map((t) => `<span class="pill muted" style="font-size:10.5px;padding:1px 7px">${esc(t)}</span>`).join('')}</div>` : ''}
                   </div>
                   ${mapped ? '<span class="pill ok">情感稳定</span>' : '<span class="pill warn">暂不可试听</span>'}
                 </div>
@@ -4116,6 +4124,7 @@
       $('#libGoCloneBtn').onclick = () => { stopVoicePlayer(); STATE.voiceView = 'clone'; STATE.voiceCloneTab = 'new'; renderStudioTab(); };
       $('#vfLangH5').onchange = () => { STATE.voiceFilter.language = $('#vfLangH5').value; renderStudioTab(); };
       $('#vfDialectH5').onchange = () => { STATE.voiceFilter.dialect = $('#vfDialectH5').value; renderStudioTab(); };
+      $$('[data-voice-tag]', box).forEach((b) => { b.onclick = () => { STATE.voiceFilter.tag = b.dataset.voiceTag; renderStudioTab(); }; });
 
       $$('[data-try-voice]', box).forEach((el) => {
         el.onclick = () => {
