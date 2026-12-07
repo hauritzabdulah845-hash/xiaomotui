@@ -46,6 +46,7 @@ const backupLib = require('./lib/backup');
 const payLib = require('./lib/payment');
 const clientPackager = require('./lib/client-packager');
 const appVersionLib = require('./lib/app-version');
+const legalDocs = require('./lib/legal-docs');
 const barrageCol = require('./lib/barrage-collector');
 const liveSchedule = require('./lib/live-schedule');
 const fileLog = require('./lib/file-logger');
@@ -5098,6 +5099,10 @@ const server = http.createServer(async (req, res) => {
     // APP 升级检查（公开，壳启动与 H5 热更新拉取；未发布 APK 时 enabled:false，壳不弹 APK 提示）
     if (p === '/api/app/version' && req.method === 'GET') {
       return json(res, 200, { code: 200, data: buildPublicAppVersion(req) });
+    }
+    // 用户协议 / 隐私政策修改日期（公开，设置页展示；正文在 H5 渲染）
+    if (p === '/api/legal' && req.method === 'GET') {
+      return json(res, 200, { code: 200, data: legalDocs.publicLegalDocs() });
     }
     // APP 自动发布（CI 专用：GitHub Actions 构建后带 X-Publish-Token 调用，写入同一份版本配置）。
     // 令牌走环境变量 ZX_APP_PUBLISH_TOKEN；未配置时接口禁用（503），绝不无鉴权开放。

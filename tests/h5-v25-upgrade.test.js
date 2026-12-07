@@ -82,7 +82,9 @@ test('H5 v2.5 静态：h5.js 关键函数、双 Tab 克隆、试听器与存量 
     'function openBizHubSheet(',
     'function openSettingsSheet(',
     'function checkAppUpdateH5(',
-    'function openHelpPrivacySheet(',
+    'function openUserAgreementSheet(',
+    'function openPrivacyPolicySheet(',
+    'function openHelpSheet(',
   ]) {
     assert.ok(js.includes(sym), 'h5.js 缺少 ' + sym);
   }
