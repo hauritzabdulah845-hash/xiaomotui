@@ -175,7 +175,14 @@
 
   let actionHandler = null;
   let resumeHandler = null;
+  /** 悬浮球是否真的可用：仅 Android 原生壳（window.ZhixunShell + postMessage）。
+   * iOS 壳 / PWA / 普通浏览器都没有 FloatingControlService，入口不得出现。 */
+  function supportsFloatingBall() {
+    return !!(ENV.android && global.ZhixunShell && typeof global.ZhixunShell.postMessage === 'function');
+  }
+
   function toggleFloating(on, text) {
+    if (!supportsFloatingBall()) return false;
     return post('floatingBall', { on: !!on, text: String(text || '').slice(0, 60) });
   }
 
@@ -217,6 +224,7 @@
     stopKeepAlive,
     reportLive,
     toggleFloating,
+    supportsFloatingBall,
     canNativeUpdate,
     checkUpdate,
     startUpdate,

@@ -1512,6 +1512,17 @@
     );
   }
 
+  /**
+   * v2.6 P2-4：悬浮球入口判断 —— 仅 Android 原生壳可用。
+   * 旧逻辑用 inShell（iOS 也算壳）会在 iOS 上露出打不开的入口；浏览器环境不承诺该能力。
+   */
+  function floatingBallAvailable() {
+    try {
+      if (window.ZX_SHELL && typeof window.ZX_SHELL.supportsFloatingBall === 'function') return !!window.ZX_SHELL.supportsFloatingBall();
+      return !!(window.ZX_SHELL && window.ZX_SHELL.ENV && window.ZX_SHELL.ENV.android);
+    } catch (e) { return false; }
+  }
+
   function renderHomeTab() {
     const vp = $('#viewport');
     const ctx = STATE.ctx || {};
@@ -1580,7 +1591,7 @@
         <div class="slim-hero-body">
           ${liveCount > 0 ? `<div class="slim-hero-live-tag">● ${liveCount} 场直播中</div>` : ''}
           <div class="slim-hero-title">AI 直播工作台</div>
-          <div class="slim-hero-sub">切换直播位 · 配置任务 · 一键开播<br>切后台可用悬浮球实时监控</div>
+          <div class="slim-hero-sub">切换直播位 · 配置任务 · 一键开播${floatingBallAvailable() ? '<br>切后台可用悬浮球实时监控' : ''}</div>
           <button class="slim-hero-cta" id="heroGoLiveBtn">${liveCount > 0 ? '进入直播间 ›' : '去开播 ›'}</button>
         </div>
       </div>
@@ -5884,7 +5895,6 @@
 
   function openSettingsSheet() {
     const isDark = STATE.theme === 'dark';
-    const inShell = !!(window.ZX_SHELL && window.ZX_SHELL.ENV && window.ZX_SHELL.ENV.inShell);
     openSheet(
       '设置',
       `
@@ -5918,7 +5928,7 @@
             <button class="m-btn sm" id="mineCapsBtn">${IC.phone} 13平台能力表</button>
             <button class="m-btn sm" id="minePreflightBtn">${IC.list} 今日自检 & 模板</button>
             <button class="m-btn sm" id="mineDisclaimerBtn">${IC.fileText} 声音免责声明</button>
-            ${inShell ? `<button class="m-btn sm" id="mineFloatBtn">悬浮控场球</button>` : ''}
+            ${floatingBallAvailable() ? `<button class="m-btn sm" id="mineFloatBtn">悬浮控场球</button>` : ''}
             ${(STATE.ctx && STATE.ctx.isPlatform) ? `<button class="m-btn sm" id="mineResetDemoBtn">${IC.refresh} 恢复演示数据（平台超管）</button>` : ''}
           </div>
         </div>
@@ -5952,7 +5962,9 @@
             const show = confirm('确定开启/更新 Android 悬浮提词控场球？（切到抖音/快手App外挂播控）');
             if (window.ZX_SHELL && window.ZX_SHELL.toggleFloating) {
               const ok = window.ZX_SHELL.toggleFloating(show, activeTask() ? activeTask().name : '直播中');
-              toast(ok ? '已请求原生壳开启/更新悬浮控场球' : '当前运行在普通浏览器，悬浮球需 Android 壳环境');
+              toast(ok ? '已请求原生壳开启/更新悬浮控场球' : '悬浮球需 Android 壳环境，当前环境不支持');
+            } else {
+              toast('悬浮球需 Android 壳环境，当前环境不支持');
             }
           } catch (e) { toast(e.message); }
         };
