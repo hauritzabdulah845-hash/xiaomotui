@@ -3371,7 +3371,13 @@ async function handleAction(action, p, req) {
         boundSeat.expiry = new Date(curExp + 30 * 86400000).toISOString().slice(0, 10);
       }
       const reason = boundSeat ? (`卡密兑换 ${c.code}（绑定席位：${boundSeat.name}）`) : ('卡密兑换 ' + c.code);
-      DB.ledgers.unshift({ id: uid(), type: c.product, direction: '收入', amount: c.quota, reason, bizType: '兑换', createdAt: now() });
+      /* v2.6 P1-4：兑换记录要看得见兑换前后余额——先取兑换前余额，再落账 */
+      const balanceBefore = balanceOf(c.product);
+      DB.ledgers.unshift({
+        id: uid(), type: c.product, direction: '收入', amount: c.quota, reason, bizType: '兑换', createdAt: now(),
+        balanceBefore, balanceAfter: balanceBefore + Number(c.quota || 0),
+        cardCode: c.code, unit: c.unit || '', seatName: boundSeat ? boundSeat.name : '',
+      });
       const cx2 = store.context() || {};
       store.audit(cx2, '直播位卡', '兑换卡密', c.code, c.quota + c.unit + ' ' + c.product + (boundSeat ? (' -> ' + boundSeat.name) : ''), cx2.ip);
       saveDB();
@@ -5372,6 +5378,33 @@ const server = http.createServer(async (req, res) => {
             offset: u.searchParams.get('offset') || 0,
           });
           return json(res, 200, { code: 200, data: d });
+        }
+
+        /* -------- v2.6 P1-4 卡密兑换记录：时间 / +算力 / 兑换前后余额 --------
+         * 只取卡密兑换（reason 以「卡密兑换」开头，bizType 兑换）；位卡核销
+         * （reason「位卡兑换」）不在此列。余额前后取落账时存的字段，不重算，
+         * 老记录没有该字段时返回 null，前端如实显示「—」不编造。 */
+        if (p === '/api/cards/redeem-records' && req.method === 'GET') {
+          const all = (DB.ledgers || []).filter((l) => l && l.bizType === '兑换' && String(l.reason || '').startsWith('卡密兑换'));
+          const sorted = all.slice().sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+          const limit = Math.max(1, Math.min(Number(u.searchParams.get('limit')) || 20, 100));
+          const offset = Math.max(0, Number(u.searchParams.get('offset')) || 0);
+          const page = sorted.slice(offset, offset + limit).map((l) => ({
+            id: l.id || '',
+            at: l.createdAt || '',
+            cardCode: l.cardCode || '',
+            product: l.type || '',
+            amount: Number(l.amount) || 0,
+            unit: l.unit || '',
+            seatName: l.seatName || '',
+            balanceBefore: l.balanceBefore != null ? Number(l.balanceBefore) : null,
+            balanceAfter: l.balanceAfter != null ? Number(l.balanceAfter) : null,
+            reason: l.reason || '',
+          }));
+          return json(res, 200, {
+            code: 200,
+            data: { items: page, total: sorted.length, limit, offset, hasMore: offset + page.length < sorted.length },
+          });
         }
 
         /* -------- 预置样例资产：统计 / 一键清理 -------- */
