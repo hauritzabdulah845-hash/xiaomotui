@@ -3589,10 +3589,15 @@
           <label>粘贴原始商品详情或平铺文案 *</label>
           <textarea class="form-textarea" id="rwContent" placeholder="粘贴需要改成直播间口播节奏的文字…">本款热敷按摩仪采用脉冲加恒温热敷双模设计，重量仅160克，充一次电可用7天，适合上班族日常舒缓。</textarea>
         </div>
+        <div id="rwModelStatus" style="font-size:12px;color:var(--ink-2)">改写模型状态查询中…</div>
       `,
       `<button class="m-btn block" id="rwCancel">取消</button><button class="m-btn primary block" id="rwOk">立即改写</button>`,
       () => {
         $('#rwCancel').onclick = closeSheet;
+        api('/api/action/rewriteModelStatus', 'POST', {}).then((st) => {
+          const el = $('#rwModelStatus');
+          if (el) el.textContent = '改写模型：' + (st.sourceLabel || '本地规则改写（未接模型）') + (st.model ? '（' + st.model + '）' : '');
+        }).catch(() => { /* 状态查询失败不阻塞改写 */ });
         $('#rwOk').onclick = async () => {
           try {
             await api('/api/action/rewriteScript', 'POST', {
@@ -3608,6 +3613,73 @@
     );
   }
 
+  /* v2.6 P1-5 逐段改写：把话术切成段（空行优先，单段超长时按句切，约 300 字一段） */
+  function splitParasForRewrite(text) {
+    const raw = String(text || '').trim();
+    if (!raw) return [];
+    const blocks = raw.split(/\n\s*\n/).map((s) => s.trim()).filter(Boolean);
+    if (blocks.length > 1) return blocks;
+    const sents = raw.split(/(?<=[。！？!?；;])/).filter((x) => x.trim());
+    const out = [];
+    let cur = '';
+    for (const s of sents) {
+      if (cur.length + s.length > 300 && cur) { out.push(cur.trim()); cur = ''; }
+      cur += s;
+    }
+    if (cur.trim()) out.push(cur.trim());
+    return out.filter(Boolean);
+  }
+
+  /* v2.6 P1-5：用整篇替换指定段（只改该段，其余段原样不动），返回替换后的全文 */
+  function replaceParagraphInText(text, paragraphIndex, newSegment) {
+    const paras = splitParasForRewrite(text);
+    if (paragraphIndex < 0 || paragraphIndex >= paras.length) return String(text || '');
+    paras[paragraphIndex] = String(newSegment || '').trim();
+    return paras.join('\n\n');
+  }
+
+  /* v2.6 P1-5：逐段改写 SSE 流式调用。服务端不支持流式时回落非流式接口。 */
+  async function rewriteParagraphStream(text, paragraphIndex, product, onDelta) {
+    const r = await fetch('/api/action/rewriteParagraphStream', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(STATE.token ? { 'Authorization': 'Bearer ' + STATE.token } : {}),
+      },
+      body: JSON.stringify({ text, paragraphIndex, product: product || '' }),
+    });
+    if (!r.ok || !r.body || !r.body.getReader) {
+      return api('/api/action/rewriteParagraph', 'POST', { text, paragraphIndex, product: product || '' });
+    }
+    const reader = r.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    let done = null;
+    let meta = null;
+    for (;;) {
+      const { value, done: d } = await reader.read();
+      if (d) break;
+      buf += decoder.decode(value, { stream: true });
+      let idx;
+      while ((idx = buf.indexOf('\n\n')) >= 0) {
+        const event = buf.slice(0, idx);
+        buf = buf.slice(idx + 2);
+        for (const line of event.split('\n')) {
+          const t = line.trim();
+          if (!t.startsWith('data:')) continue;
+          let obj;
+          try { obj = JSON.parse(t.slice(5).trim()); } catch (e) { continue; }
+          if (obj.type === 'meta') meta = obj;
+          else if (obj.type === 'delta' && typeof onDelta === 'function') onDelta(obj.delta, obj.full);
+          else if (obj.type === 'done') done = obj;
+        }
+      }
+    }
+    if (!done) throw new Error('流式改写中断，未收到完成信号');
+    if (meta) done.meta = meta;
+    return done;
+  }
+
   function openAuditScriptSheet(initialText, scriptItem) {
     const sample = initialText || '家人们今天这款绝对全网最低价，百分百包治百病，稳赚不赔躺赚副业，加我微信私聊领资料！';
     openSheet(
@@ -3617,10 +3689,15 @@
           <label>口播文案编辑与合规洗白（可用 ||| 拼接多变体防重）</label>
           <textarea class="form-textarea" id="auText" style="min-height:135px">${esc(sample)}</textarea>
         </div>
+        <div id="auModelStatus" style="font-size:12px;color:var(--ink-2);margin-bottom:8px">改写模型状态查询中…</div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
           <button class="m-btn sm primary" id="auFix" type="button">${IC.sparkles} 一键自动洗白违禁词</button>
           <button class="m-btn sm" id="auGenVar" type="button">${IC.refresh} 生成防重变体池(||)</button>
+          <button class="m-btn sm" id="auFrag" type="button">${IC.refresh} 碎片重组</button>
+          <label style="font-size:12px;display:flex;gap:4px;align-items:center"><input type="checkbox" id="auLockHead" checked> 锁定开场</label>
+          <label style="font-size:12px;display:flex;gap:4px;align-items:center"><input type="checkbox" id="auLockTail" checked> 锁定收尾</label>
         </div>
+        <div id="auParaList" style="margin-bottom:10px"></div>
         <div id="auResult"></div>
       `,
       `<button class="m-btn block" id="auClose">关闭</button><button class="m-btn primary block" id="auRun">运行红线扫描</button>`,
@@ -3651,6 +3728,76 @@
             const r = await api('/api/action/generalizeScript', 'POST', { text: $('#auText').value.slice(0, 600), count: 3 });
             $('#auResult').innerHTML = `<div class="mono-pre">${esc(r.notice)}\n\n${esc(r.pooledText)}</div>`;
             toast('已生成防重变体池');
+          } catch (e) { toast(e.message); }
+        };
+        /* v2.6 P0-3：如实展示改写模型来源（租户自配 / 平台托管 / 本地规则改写） */
+        const loadModelStatus = async () => {
+          try {
+            const st = await api('/api/action/rewriteModelStatus', 'POST', {});
+            const el = $('#auModelStatus');
+            if (el) el.textContent = '改写模型：' + (st.sourceLabel || '本地规则改写（未接模型）') + (st.model ? '（' + st.model + '）' : '') + (st.sourceMode === 'local' ? ' · 未配置模型时为本地规则改写，非语义改写' : '');
+          } catch (e) { /* 状态查询失败不阻塞编辑 */ }
+        };
+        loadModelStatus();
+        /* v2.6 P1-5：逐段改写面板（每段一个“改写本段”，流式逐字显示，替换/撤销） */
+        const renderParaList = () => {
+          const list = $('#auParaList');
+          if (!list) return;
+          const paras = splitParasForRewrite($('#auText').value);
+          list.innerHTML = paras.map((p, i) => `
+            <div style="display:flex;gap:8px;align-items:flex-start;border:1px solid var(--line);border-radius:8px;padding:8px;margin-bottom:6px">
+              <div style="flex:1;font-size:13px;line-height:1.6;white-space:pre-wrap">${esc('第' + (i + 1) + '段 · ' + p.slice(0, 48) + (p.length > 48 ? '…' : ''))}</div>
+              <button class="m-btn sm" type="button" data-para="${i}">改写本段</button>
+            </div>`).join('');
+          list.querySelectorAll('[data-para]').forEach((btn) => {
+            btn.onclick = async () => {
+              const idx = Number(btn.dataset.para);
+              const paras = splitParasForRewrite($('#auText').value);
+              const original = paras[idx];
+              if (!original) return;
+              btn.disabled = true; btn.textContent = '改写中…';
+              const prevFull = $('#auText').value;
+              let streamed = '';
+              try {
+                const r = await rewriteParagraphStream(prevFull, idx, scriptItem ? (scriptItem.product || '') : '', (delta, full) => {
+                  streamed = full;
+                  $('#auResult').innerHTML = `<div class="mono-pre">第 ${idx + 1} 段流式改写中…\n\n${esc(full)}</div>`;
+                });
+                const content = (r && r.content) || streamed;
+                if (!content) throw new Error('改写未返回内容');
+                const srcLabel = (r && r.sourceLabel) || '本地规则改写';
+                $('#auResult').innerHTML = `<div class="mono-pre">改写前：${esc(original)}\n\n改写后（${esc(srcLabel)}${r && r.stream === false ? ' · 流式不可用，已一次性返回' : ''}）：${esc(content)}\n\n${esc((r && r.notice) || '')}</div>
+                  <div style="display:flex;gap:8px;margin-top:8px">
+                    <button class="m-btn sm primary" id="auParaApply" type="button">用改写替换该段</button>
+                    <button class="m-btn sm" id="auParaUndo" type="button">撤销（恢复原文）</button>
+                  </div>`;
+                $('#auParaApply').onclick = () => {
+                  $('#auText').value = replaceParagraphInText(prevFull, idx, content);
+                  renderParaList();
+                  toast('已替换第 ' + (idx + 1) + ' 段，其余段未改动');
+                };
+                $('#auParaUndo').onclick = () => { $('#auText').value = prevFull; renderParaList(); toast('已恢复原文'); };
+              } catch (e) { toast(e.message); }
+              btn.disabled = false; btn.textContent = '改写本段';
+            };
+          });
+        };
+        renderParaList();
+        $('#auText').addEventListener('input', renderParaList);
+        /* v2.6 P2-5：碎片重组（首尾默认锁定，只打乱中间段） */
+        $('#auFrag').onclick = async () => {
+          try {
+            const r = await api('/api/action/fragmentRecombine', 'POST', {
+              text: $('#auText').value,
+              lockHead: $('#auLockHead').checked,
+              lockTail: $('#auLockTail').checked,
+              seed: 'h5-' + Date.now(),
+            });
+            $('#auResult').innerHTML = `<div class="mono-pre">${esc(r.notice)}\n\n${esc(r.text)}</div>
+              <div style="display:flex;gap:8px;margin-top:8px">
+                <button class="m-btn sm primary" id="auFragApply" type="button">用重组结果替换全文</button>
+              </div>`;
+            $('#auFragApply').onclick = () => { $('#auText').value = r.text; renderParaList(); toast('已替换为碎片重组结果'); };
           } catch (e) { toast(e.message); }
         };
         if (initialText) runScan();
