@@ -2505,12 +2505,77 @@
       }
     );
   }
-  function openTaskEditorSheet(task) {
+  /* P0-1 v2.6：复制已有任务 — 纯函数（不依赖 DOM，便于测试抽取） */
+  function copyTaskName(name) {
+    const base = String(name || '').trim() || '未命名开播任务';
+    const suffix = '（副本）';
+    return base.length + suffix.length > 30 ? base.slice(0, 30 - suffix.length) + suffix : base + suffix;
+  }
+
+  function seatNameForTask(t) {
+    const seats = STATE.db.liveSeats || [];
+    const hit = t && seats.find((s) => s.id === t.seatId || s.name === t.seatId);
+    if (hit) return hit.name;
+    const act = seats.find((s) => s.status === '已激活') || seats[0];
+    return act ? act.name : '默认直播位';
+  }
+
+  function buildCopyTaskDraft(source, seatId) {
+    if (!source) return null;
+    const deep = (v) => (v == null ? v : JSON.parse(JSON.stringify(v)));
+    const audio = source.audio || {};
+    const tell = source.tellTime || {};
+    const insert = source.insert || {};
+    const sched = source.schedule || {};
+    return {
+      name: copyTaskName(source.name),
+      seatId: seatId || '',
+      platform: source.platform || '抖音',
+      liveType: source.liveType || '带货',
+      priceMechanism: source.priceMechanism || '',
+      cartLink: source.cartLink || '',
+      groupBuy: deep(source.groupBuy) || { couponNote: '', storeAddress: '', businessHours: '' },
+      language: source.language || '中文',
+      dialect: source.dialect || '普通话',
+      productId: source.productId || '',
+      activeProductId: source.activeProductId || source.productId || '',
+      customerPrompt: source.customerPrompt || '',
+      stream: Array.isArray(source.stream) ? deep(source.stream) : [],
+      audio: {
+        mode: (audio.mode != null && audio.mode !== '') ? String(audio.mode) : '5',
+        hostRatio: Number(audio.hostRatio) || 30,
+        hostPoolId: audio.hostPoolId || '',
+        auxPoolId: audio.auxPoolId || '',
+        remixPoolId: audio.remixPoolId || '',
+        polyphoneRules: audio.polyphoneRules || '',
+      },
+      voice: { anchor: (source.voice && source.voice.anchor) || '', partners: [], rotateMinutes: 15 },
+      tellTime: {
+        enabled: tell.enabled !== false,
+        style: tell.style || '完整',
+        quietStart: tell.quietStart || '23:00',
+        quietEnd: tell.quietEnd || '08:00',
+        withOnline: tell.withOnline !== false,
+      },
+      insert: { enabled: true, idleSeconds: Number(insert.idleSeconds) || 90, maxPerHour: 15 },
+      schedule: { enabled: !!sched.enabled, dailyStart: sched.dailyStart || '', dailyStop: sched.dailyStop || '' },
+      semiAutoReply: !!source.semiAutoReply,
+    };
+  }
+
+  function openTaskEditorSheet(task, opts) {
     const isEdit = !!task;
     if (isEdit && (task.status === '直播中' || task.status === '已暂停')) {
       toast('直播中不能修改配置，请先关播');
       return;
     }
+    // P0-1 v2.6：复制已有任务。仅新建流程可用；编辑流程不受影响。
+    // 复制模式仍走新建分支（isEdit=false，保存时不带 id），只是用源任务的值预填充。
+    const copyMode = !isEdit && !!(opts && (opts.copyFrom || opts.copyMode));
+    const copySource = (!isEdit && opts && opts.copyFrom) || null;
+    const currentSeatId = (activeSeat() || {}).id || '';
+    const allTasks = STATE.db.liveTasks || [];
+    if (copySource) task = buildCopyTaskDraft(copySource, currentSeatId);
     const curMode = (task && task.audio && task.audio.mode) || '5';
     const curRatio = (task && task.audio && task.audio.hostRatio) || 30;
     const voices = STATE.db.voiceClones || [];
@@ -2531,10 +2596,26 @@
     openSheet(
       isEdit ? '播控配置 · ' + task.name : '新建 AI 开播任务',
       `
+        ${!isEdit ? `
+        <div class="segmented" style="margin:0 0 12px">
+          <button type="button" class="seg-btn ${!copyMode ? 'active' : ''}" id="tkModeDirect">直接新增</button>
+          <button type="button" class="seg-btn ${copyMode ? 'active' : ''}" id="tkModeCopy">复制已有任务</button>
+        </div>
+        <div id="tkCopyWrap" style="${copyMode ? '' : 'display:none'}">
+          ${allTasks.length ? `
+          <div class="form-field">
+            <label>选择要复制的任务</label>
+            <select class="form-select" id="tkCopySource">
+              <option value="">— 请选择要复制的源任务 —</option>
+              ${allTasks.map((x) => `<option value="${esc(x.id)}" ${copySource && x.id === copySource.id ? 'selected' : ''}>${esc(seatNameForTask(x))} · ${esc(x.name)} · ${esc(x.liveType || '带货')}直播</option>`).join('')}
+            </select>
+          </div>` : `
+          <div style="font-size:12.5px;color:var(--ink-3);line-height:1.65;padding:4px 4px 12px">暂无可复制的任务，先新建一个任务</div>`}
+        </div>` : ''}
         <div class="form-row2">
           <div class="form-field">
             <label>任务名称 *</label>
-            <input class="form-input" id="tkName" value="${esc(task ? task.name : '晚场带货 · 爆款专场')}">
+            <input class="form-input" id="tkName" maxlength="30" placeholder="${copyMode && !copySource ? '先选择要复制的任务' : '最多 30 字'}" value="${esc(task ? task.name : (copyMode ? '' : '晚场带货 · 爆款专场'))}">
           </div>
           <div class="form-field">
             <label>直播平台</label>
@@ -2716,7 +2797,28 @@
         </div>
       `,
       `<button class="m-btn block" id="tkCancel">取消</button><button class="m-btn primary block" id="tkSave">${isEdit ? '保存配置' : '创建并进入中控'}</button>`,
-      (body) => {
+      (body, foot) => {
+        // P0-1 v2.6：直接新增 / 复制已有任务切换。切换模式时重新打开抽屉，
+        // 复制模式下选中源任务后同样重新打开并用源任务预填充，避免逐字段同步遗漏。
+        const modeDirectBtn = $('#tkModeDirect');
+        if (modeDirectBtn) modeDirectBtn.onclick = () => { closeSheet(); openTaskEditorSheet(null); };
+        const modeCopyBtn = $('#tkModeCopy');
+        if (modeCopyBtn) modeCopyBtn.onclick = () => { closeSheet(); openTaskEditorSheet(null, { copyMode: true }); };
+        const copySel = $('#tkCopySource');
+        if (copySel) {
+          copySel.onchange = () => {
+            const src = allTasks.find((x) => x.id === copySel.value);
+            if (!src) return;
+            closeSheet();
+            openTaskEditorSheet(null, { copyFrom: src });
+          };
+        }
+        // 复制模式且没有任何任务时，保存不可点（空状态已提示先新建任务）
+        if (copyMode && !allTasks.length) {
+          const saveBtn = foot ? foot.querySelector('#tkSave') : $('#tkSave');
+          if (saveBtn) saveBtn.disabled = true;
+        }
+
         $$('.mode-option', body).forEach((card) => {
           card.onclick = () => {
             pickedMode = card.dataset.mval;
@@ -2753,11 +2855,17 @@
           };
         });
         $('#tkSave').onclick = async () => {
+          // P0-1 v2.6：复制模式校验必须在“未命名开播任务”兜底之前，否则兜底会掩盖校验。
+          if (!isEdit && copyMode && !copySource) { toast('请选择要复制的源任务'); return; }
+          const nameVal = $('#tkName').value.trim();
+          if (!isEdit && copyMode && !nameVal) { toast('请填写任务名称'); return; }
           const tellVal = $('#tkTell').value;
           const auxId = $('#tkAuxPool') ? $('#tkAuxPool').value : '';
           const payload = {
             ...(isEdit ? { id: task.id } : {}),
-            name: $('#tkName').value.trim() || '未命名开播任务',
+            // 复制的任务落在当前选中的直播位下（源任务可能属于其他直播位）
+            ...(copyMode && currentSeatId ? { seatId: currentSeatId } : {}),
+            name: copyMode ? nameVal.slice(0, 30) : (nameVal || '未命名开播任务'),
             platform: $('#tkPlat').value,
             liveType: pickedLiveType,
             priceMechanism: $('#tkPriceMech') ? $('#tkPriceMech').value.trim() : '',
