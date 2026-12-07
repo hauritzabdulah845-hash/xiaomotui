@@ -37,6 +37,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var web: WebView
     private var pendingAudioPermission: PermissionRequest? = null
     private var floatActionReceiver: BroadcastReceiver? = null
+    private var pendingFloatText: String? = null
 
     private val REQ_AUDIO = 2001
     private val REQ_OVERLAY = 2003
@@ -191,6 +192,7 @@ class MainActivity : AppCompatActivity() {
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
                 Toast.makeText(this, "请开启悬浮窗权限以便跨应用提词控场", Toast.LENGTH_LONG).show()
+                pendingFloatText = text
                 startActivityForResult(
                     Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")),
                     REQ_OVERLAY
@@ -231,6 +233,24 @@ class MainActivity : AppCompatActivity() {
                     Toast.makeText(this, "需要麦克风权限才能录制音色样本", Toast.LENGTH_LONG).show()
                 }
             }
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_OVERLAY) return
+        // 悬浮窗权限刚授予：自动把之前用户点的悬浮球补开，否则用户授权回来球也没出现
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && Settings.canDrawOverlays(this)) {
+            val text = pendingFloatText ?: "直播中"
+            pendingFloatText = null
+            startService(Intent(this, FloatingControlService::class.java).apply {
+                action = FloatingControlService.ACTION_SHOW
+                putExtra(FloatingControlService.EXTRA_TEXT, text)
+            })
+        } else {
+            pendingFloatText = null
+            Toast.makeText(this, "未开启悬浮窗权限，悬浮控场球不可用", Toast.LENGTH_LONG).show()
         }
     }
 
