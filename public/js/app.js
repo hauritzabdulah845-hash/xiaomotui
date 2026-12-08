@@ -590,7 +590,10 @@ async function playVoiceAudition(voiceId, text, waveSelector) {
       toast('▶ 正在试听 · ' + (r.cached ? '命中缓存省字符' : ('计费 ' + (r.billableChars || 0) + ' 字符')));
       return r;
     }
-    if ('speechSynthesis' in window) {
+    if (r && r.mapped === false) {
+      if (waveEl) waveEl.classList.remove('playing');
+      toast(r.reason || '该音色暂不可试听');
+    } else if ('speechSynthesis' in window) {
       const u = new SpeechSynthesisUtterance(sampleText);
       u.lang = 'zh-CN';
       u.onend = () => { if (waveEl) waveEl.classList.remove('playing'); };
@@ -938,7 +941,7 @@ function voiceHTML() {
     sel('vfStyle', [{ v: '全部', l: '全部风格' }, ...VOICE_STYLES.map(x => ({ v: x, l: x }))], f.style) +
     sel('vfSource', [{ v: 'all', l: '全部来源' }, { v: 'builtin', l: '系统音色' }, { v: 'clone', l: '我的克隆' }], f.source) +
     '<span class="muted">共 ' + filtered.length + ' / ' + list.length + ' 个音色</span>' +
-    '<span class="muted" style="font-size:12px">标「暂不可试听」的系统音色试听为参考朗读，不代表实际效果</span>' +
+    '<span class="muted" style="font-size:12px">标「暂不可试听」的系统音色在当前通道下暂不可用</span>' +
   '</div>';
   const body = VOICE_VIEW_MODE === 'table'
     ? '<div class="panel table-wrap"><table><thead><tr><th>音色名称</th><th>用途</th><th>性别</th><th>语言/方言</th><th>来源</th><th>状态</th><th>操作</th></tr></thead><tbody>' +

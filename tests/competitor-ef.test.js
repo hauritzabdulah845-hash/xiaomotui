@@ -41,8 +41,10 @@ assert.equal(voicePresets.filterVoices(list, { source: 'clone'}).length, 0);
 const dhF1 = voicePresets.PRESET_BY_ID.get('pv-dh-f-01');
 assert.equal(voicePresets.mappedVoiceId(dhF1, 'aliyun'), 'longxiaochun_v3');
 const gdF = voicePresets.PRESET_BY_ID.get('pv-dy-gd-f');
-assert.equal(voicePresets.mappedVoiceId(gdF, 'aliyun'), '');
-assert.equal(voicePresets.isMapped(gdF), false);
+assert.equal(voicePresets.mappedVoiceId(gdF, 'aliyun'), 'longjiaxin_v3');
+const hbM = voicePresets.PRESET_BY_ID.get('pv-dy-hb-m');
+assert.equal(voicePresets.mappedVoiceId(hbM, 'aliyun'), '');
+assert.equal(voicePresets.isMapped(hbM), false);
 // 语种/方言选项集
 assert.ok(voicePresets.LANGUAGES.length >= 7);
 assert.equal(voicePresets.DIALECTS.length, 17);

@@ -175,7 +175,7 @@ test('回归：新任务默认锚点音色开播，WS play 帧必须带音频 ur
 
 test('回归：暂不可试听的预置音色试听给出中性提示，且不向厂商发无效 id', async () => {
   const vcs = await tenantVoices();
-  const unmapped = vcs.find((v) => v.presetId === 'pv-dh-f-07');
+  const unmapped = vcs.find((v) => v.presetId === 'pv-dy-hb-m');
   assert.ok(unmapped, '空映射预置音色应存在');
   mockHits.length = 0;
   const pv = await req('/api/action/previewVoice', { method: 'POST', token: tenantToken, body: { id: unmapped.id, text: '空映射音色试听。' } });

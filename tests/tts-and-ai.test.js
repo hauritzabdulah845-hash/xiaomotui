@@ -67,7 +67,7 @@ test('tts: synthesize 透传方言 instruction、支持两步音频下载，并�
     });
   };
 
-  const cfg = { ttsProvider: 'aliyun', ttsApiKey: 'sk-test', ttsVoice: 'longxiaochun_v3', ttsRetries: 0 };
+  const cfg = { ttsProvider: 'aliyun', ttsApiKey: 'sk-test', ttsVoice: 'longanhuan_v3', ttsRetries: 0 };
   const r1 = await tts.synthesize({
     text: '欢迎来到直播间',
     dialect: '四川',
@@ -83,8 +83,8 @@ test('tts: synthesize 透传方言 instruction、支持两步音频下载，并�
   assert.equal(calls.length, 1);
   assert.equal(calls[0].body.model, 'cosyvoice-v3-flash');
   assert.equal(calls[0].url, 'https://dashscope.aliyuncs.com/api/v1/services/audio/tts/SpeechSynthesizer');
-  assert.equal(calls[0].body.input.voice, 'longxiaochun_v3');
-  assert.match(calls[0].body.input.instruction, /四川/);
+  assert.equal(calls[0].body.input.voice, 'longanhuan_v3');
+  assert.equal(calls[0].body.input.instruction, '请用四川话表达。');
   assert.equal(calls[0].body.input.language_hints, undefined, '中文默认不强制传 language_hints');
 
   // 相同参数第二次调用命中磁盘缓存：零网络请求且 savedChars > 0
@@ -124,7 +124,8 @@ test('tts: 老模型拒绝 instruction 时自动剥离重试并成功出声', as
 
   const r = await tts.synthesize({
     text: '老模型测试',
-    dialect: '东北',
+    voice: 'longanhuan_v3',
+    dialect: '四川',
     config: { ttsProvider: 'aliyun', ttsApiKey: 'sk', ttsModel: 'cosyvoice-v1', ttsRetries: 0 },
     dataDir: dir,
   });
