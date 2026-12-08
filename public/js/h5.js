@@ -5659,7 +5659,7 @@
         <div class="card" style="margin:0 0 10px">
           <div class="card-head">
             <span class="card-title">${IC.ticket} 卡密夹（共 ${cards.length} 张）</span>
-            ${isAdmin ? `<button class="card-more" id="bhGenCardsBtn">+ 批量生卡</button>` : `<button class="card-more" id="bhRedeemLink">去兑换 ›</button>`}
+            ${(STATE.ctx && STATE.ctx.isPlatform) ? `<button class="card-more" id="bhGenCardsBtn">+ 批量生卡</button>` : `<button class="card-more" id="bhRedeemLink">去兑换 ›</button>`}
           </div>
           ${cards.length ? cards.slice(0, 5).map((c) => `
             <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 8px;border-radius:8px;background:var(--bg-2);margin-bottom:5px;font-size:12px">
@@ -6541,7 +6541,7 @@
               <span class="pill ok">${esc(c.product)} +${c.quota}${esc(c.unit)}</span>
             </button>
           `).join('')}
-        ` : '<div class="empty-state" style="padding:10px">暂无未使用卡密，管理员可在「我的 → 批量生卡」生成</div>'}
+        ` : '<div class="empty-state" style="padding:10px">暂无未使用卡密，卡密由平台发放，拿到卡号后在此兑换</div>'}
         <div style="margin-top:14px;border-top:1px solid var(--line);padding-top:10px">
           <div style="font-size:13px;font-weight:700;margin-bottom:8px">兑换记录</div>
           <div id="rdHistBody" style="font-size:12.5px;color:var(--ink-3)">加载中…</div>
@@ -6614,7 +6614,7 @@
 
   function openGenerateCardsSheet() {
     openSheet(
-      '批量生成卡密（管理员/分销发卡）',
+      '批量生成卡密（平台超管发卡）',
       `
         <div class="form-row2">
           <div class="form-field">
@@ -6675,10 +6675,10 @@
           </div>
         `).join('') : '<div class="empty-state">暂无直播位卡</div>'}
       `,
-      `<button class="m-btn block" id="scClose">关闭</button><button class="m-btn primary block" id="scIssue">+ 派发新位卡</button>`,
+      `<button class="m-btn block" id="scClose">关闭</button>${(STATE.ctx && STATE.ctx.isPlatform) ? '<button class="m-btn primary block" id="scIssue">+ 派发新位卡</button>' : ''}`,
       (body) => {
         $('#scClose').onclick = closeSheet;
-        $('#scIssue').onclick = async () => {
+        if ($('#scIssue')) $('#scIssue').onclick = async () => {
           try {
             await api('/api/action/issueSeatCard', 'POST', { source: 'APP端派发', quota: 100 });
             toast('已生成一张 100 小时直播位卡');

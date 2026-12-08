@@ -3667,7 +3667,10 @@ function listHTML(m) {
     return '<select data-listfilter="' + esc(f.k) + '" style="padding:7px 9px;border:1px solid var(--line);border-radius:8px">' +
       f.options.map(o => '<option' + (cur === o ? ' selected' : '') + '>' + esc(o) + '</option>').join('') + '</select>';
   }).join('');
-  const acts = (m.actions||[]).map((a,i) => '<button class="btn" data-act="' + i + '">' + esc(a.label) + '</button>').join('');
+  // 生卡/发位卡仅平台超管（服务端同口径拦截）：商家端不显示入口，兑换入口保留
+  const acts = (m.actions||[]).map((a,i) => (!isPlatform() && (a.action === 'generateCardKeys' || a.action === 'issueSeatCard')) ? '' : '<button class="btn" data-act="' + i + '">' + esc(a.label) + '</button>').join('');
+  // 账本/卡密/位卡商家不可手工增删改（服务端拒绝直写）：隐藏按钮避免点了报错，平台超管保留调账
+  const lockWrites = !isPlatform() && ['ledgers', 'cardKeys', 'seatCards'].includes(m.coll);
   const cols = m.cols.map(c => '<th>' + esc(c.l) + '</th>').join('');
   const body = filtered.map(r => {
     const cells = m.cols.map(c => {
@@ -3675,15 +3678,15 @@ function listHTML(m) {
       const isStatus = /状态|意向|类型|方向|平台/.test(c.l);
       return '<td>' + (isStatus ? badge(s) : '<span class="cell" title="' + esc(s) + '">' + esc(cut(s, 90)) + '</span>') + '</td>';
     }).join('');
-    const rowActs = '<button class="btn mini" data-edit="' + r.id + '">编辑</button> <button class="btn mini danger" data-del="' + r.id + '">删除</button> ' +
+    const rowActs = (lockWrites ? '' : '<button class="btn mini" data-edit="' + r.id + '">编辑</button> <button class="btn mini danger" data-del="' + r.id + '">删除</button> ') +
       (m.rowActions||[]).map((a,i) => '<button class="btn mini primary" data-rowact="' + i + '" data-id="' + r.id + '">' + esc(a.label) + '</button>').join('');
     return '<tr>' + cells + '<td>' + rowActs + '</td></tr>';
   }).join('');
   return '<div class="page-head"><h1>' + esc(m.name) + '</h1><p>' + esc(m.desc) + '</p></div>' +
     '<div class="toolbar"><input class="search" id="listSearch" placeholder="搜索…" value="' + esc(SEARCH) + '">' +
-    filterSel + acts + '<button class="btn primary" id="btnAdd">新增</button></div>' +
+    filterSel + acts + (lockWrites ? '' : '<button class="btn primary" id="btnAdd">新增</button>') + '</div>' +
     '<div class="panel table-wrap"><table><thead><tr>' + cols + '<th>操作</th></tr></thead><tbody>' +
-    (body || '<tr><td colspan="' + (m.cols.length+1) + '" class="empty">暂无数据，点击右上角「新增」开始</td></tr>') + '</tbody></table></div>';
+    (body || '<tr><td colspan="' + (m.cols.length+1) + '" class="empty">暂无数据' + (lockWrites ? '' : '，点击右上角「新增」开始') + '</td></tr>') + '</tbody></table></div>';
 }
 
 function bindPage(m) {

@@ -4469,8 +4469,19 @@ const ipOf = (req) => {
 };
 const ADMIN_ROLES = ['平台超管', '超级管理员', '企业管理员'];
 const isAdmin = (role) => ADMIN_ROLES.includes(String(role || ''));
-const ADMIN_ONLY_ACTIONS = new Set(['createUser', 'toggleUser', 'resetUserPassword', 'resetDemo', 'importAll', 'exportAll', 'generateCardKeys']);
+const ADMIN_ONLY_ACTIONS = new Set(['createUser', 'toggleUser', 'resetUserPassword', 'resetDemo', 'importAll', 'exportAll', 'generateCardKeys', 'issueSeatCard']);
 const ADMIN_ONLY_COLLS = new Set(['users']);
+/*
+ * 白嫖口子封堵（2026-12-08）：
+ * 1) 生卡/发位卡不扣任何额度，等于凭空印钱——只允许平台超管（平台租户 + 超管角色，
+ *    含代入租户时发卡进该租户卡池）；商家企业管理员只能兑换平台发的卡。
+ * 2) 账本/卡密/位卡集合禁止租户经通用 CRUD 直写（新增收入流水=直接加余额）；
+ *    平台超管保留手工调账（走审计）。服务端内部正常落账（购买核销/调额度/
+ *    兑换/试用赠送/消费扣减）不走通用 CRUD，不受影响。
+ */
+const PLATFORM_OWNER_ONLY_ACTIONS = new Set(['generateCardKeys', 'issueSeatCard']);
+const PLATFORM_OWNER_ONLY_WRITE_COLLS = new Set(['ledgers', 'cardKeys', 'seatCards']);
+const isPlatformOwner = (ctx) => !!ctx && ctx.tenantId === PLATFORM_TENANT && ctx.role === padmin.ROLE_OWNER;
 
 function maskSettings(s) {
   const o = Object.assign({}, s || {});
@@ -6943,6 +6954,11 @@ const server = http.createServer(async (req, res) => {
           if (name === 'resetDemo' && ctx.tenantId !== PLATFORM_TENANT) {
             return json(res, 403, { code: 403, msg: '重置演示数据仅平台超管可执行' });
           }
+          // 生卡/发位卡凭空产生额度：仅平台超管，商家管理员自生自兑是白嫖
+          if (PLATFORM_OWNER_ONLY_ACTIONS.has(name) && !isPlatformOwner(ctx)) {
+            store.audit(ctx, '安全', '拒绝生卡', name, '非平台超管尝试' + (name === 'generateCardKeys' ? '生成卡密' : '派发直播位卡') + '，已拒绝', ctx.ip);
+            return json(res, 403, { code: 403, msg: '生成卡密/派发直播位卡仅平台超管可执行，商家请兑换平台发放的卡密' });
+          }
           const out = await handleAction(name, data, req);
           store.audit(ctx, '动作', name, String(data.id || data.title || data.word || ''), JSON.stringify(data).slice(0, 300), ctx.ip);
           return json(res, 200, { code: 200, data: out });
@@ -6987,6 +7003,11 @@ const server = http.createServer(async (req, res) => {
         }
         if (['POST', 'PUT', 'DELETE'].includes(req.method) && ADMIN_ONLY_COLLS.has(coll) && !isAdmin(ctx.role)) {
           return json(res, 403, { code: 403, msg: '仅管理员可管理账号' });
+        }
+        // 账本/卡密/位卡禁止租户直写：新增收入流水等于直接给自己加余额
+        if (['POST', 'PUT', 'DELETE'].includes(req.method) && PLATFORM_OWNER_ONLY_WRITE_COLLS.has(coll) && !isPlatformOwner(ctx)) {
+          store.audit(ctx, '安全', '拒绝直写账本', coll, req.method + ' /api/' + coll + (id ? '/' + id : '') + ' 非平台超管直写，已拒绝', ctx.ip);
+          return json(res, 403, { code: 403, msg: '账本/卡密/直播位卡不允许直接修改，额度请通过购买套餐、兑换卡密或联系平台调整' });
         }
         if (req.method === 'GET') return json(res, 200, { code: 200, data: sanitizeColl(coll, DB[coll]) });
         if (req.method === 'POST') {

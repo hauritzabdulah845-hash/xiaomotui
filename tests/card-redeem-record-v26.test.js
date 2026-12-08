@@ -95,6 +95,7 @@ test('P1-4 balanceDetail：兑换条目透传前后余额，非兑换条目为 n
 let child = null;
 let dataDir = '';
 let tenantToken = '';
+let platToken = '';
 
 async function req(p, opts = {}) {
   const r = await fetch(BASE + p, {
@@ -126,6 +127,11 @@ test.before(async () => {
   const r = await req('/api/register', { method: 'POST', body: { companyName: '兑换测试企业', username: 'redeem1', password: 'Kx9!mP4#qL7$vR' } });
   assert.equal(r.j.code, 200, '注册失败: ' + JSON.stringify(r.j));
   tenantToken = r.data.token;
+  // 生卡已限定平台超管（2026-12-08 堵白嫖口子）：制卡改用平台账号，商家只兑换
+  const lg = await req('/api/login', { method: 'POST', body: { username: 'admin', password: '123456' } });
+  assert.equal(lg.j.code, 200, '平台登录失败: ' + JSON.stringify(lg.j));
+  platToken = lg.data.token;
+  await req('/api/change-password', { method: 'POST', token: platToken, body: { oldPassword: '123456', newPassword: 'Zx9#Qw7!mK2$vL' } });
 });
 
 test.after(() => {
@@ -145,7 +151,7 @@ test('集成 P1-4：未登录拉兑换记录应 401，空库 total 为 0', async
 
 test('集成 P1-4：制卡 → 兑换 → 记录含时间、+到账、兑换前后余额', async () => {
   const gen = await req('/api/action/generateCardKeys', {
-    method: 'POST', token: tenantToken,
+    method: 'POST', token: platToken,
     body: { product: '直播时长', quota: 10, count: 1, batch: 'P1-4测试' },
   });
   assert.equal(gen.j.code, 200, '制卡失败: ' + JSON.stringify(gen.j));
