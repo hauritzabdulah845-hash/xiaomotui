@@ -268,14 +268,26 @@
     if (!host) return;
     host.innerHTML = '<div class="app-toast">' + esc(msg) + '</div>';
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { host.innerHTML = ''; }, 2600);
+    // 长提示（如带麦克风诊断）多留一会儿，用户才来得及看清/截图
+    toastTimer = setTimeout(() => { host.innerHTML = ''; }, String(msg || '').length > 60 ? 6000 : 2600);
   }
 
   // 麦克风错误统一转中文提示（录音复刻、真人避让共用；别再直接显示 e.message 英文原文）
+  // 权限被拒时带上壳诊断（系统权限/AppOps/包名/版本，只显示不上报），一次定位卡在哪层：
+  // 系统已授权但仍被拒，多半是 ROM 第二层开关（AppOps 忽略）或授权的不是正在用的包。
   function micErrText(e, fallbackAction) {
     const tail = fallbackAction ? '，或改用「' + fallbackAction + '」' : '';
+    let diag = '';
+    if (e && e.name === 'NotAllowedError') {
+      try {
+        if (window.ZX_SHELL && typeof window.ZX_SHELL.micDiagText === 'function') {
+          const t = window.ZX_SHELL.micDiagText();
+          if (t) diag = '（' + t + '）';
+        }
+      } catch (err) { /* 旧壳无诊断，降级原提示 */ }
+    }
     return {
-      NotAllowedError: '麦克风权限被拒绝。请到系统设置→应用→智讯云播→权限，允许「麦克风」后重试' + tail,
+      NotAllowedError: '麦克风权限被拒绝。请到系统设置→应用→智讯云播→权限，允许「麦克风」后重试' + tail + diag,
       NotFoundError: '未检测到可用麦克风，请检查设备' + tail,
       OverconstrainedError: '未检测到可用麦克风，请检查设备' + tail,
       NotReadableError: '麦克风被其他应用占用，请关闭占用后重试' + tail,
@@ -506,7 +518,18 @@
    *   3) 通知壳「正在直播」，壳可以据此挂通知栏 / 浮窗
    * 没有壳时自动降级为浏览器能力，不报错。
    */
+  let micEnsureAsked = false;
   function enterLiveShell(task) {
+    // 进直播页先让壳在原生层申请一次麦克风（已授权静默/未授权弹系统框/永久拒绝引导设置），
+    // 别等点「开启避让」getUserMedia 才触发；每会话只主动问一次，避免反复打扰。
+    if (!micEnsureAsked) {
+      micEnsureAsked = true;
+      try {
+        if (window.ZX_SHELL && typeof window.ZX_SHELL.ensureMicPermission === 'function') {
+          window.ZX_SHELL.ensureMicPermission();
+        }
+      } catch (e) { /* 旧壳忽略 */ }
+    }
     try {
       if (window.ZX_SHELL && window.ZX_SHELL.enterLive) {
         window.ZX_SHELL.enterLive({

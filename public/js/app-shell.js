@@ -175,6 +175,7 @@
 
   let actionHandler = null;
   let resumeHandler = null;
+  let micHandler = null;
   /** 悬浮球是否真的可用：仅 Android 原生壳（window.ZhixunShell + postMessage）。
    * iOS 壳 / PWA / 普通浏览器都没有 FloatingControlService，入口不得出现。 */
   function supportsFloatingBall() {
@@ -212,6 +213,46 @@
     });
   }
 
+  /* ---------------- 麦克风权限诊断与主动申请 ---------------- */
+
+  /**
+   * 读壳的麦克风诊断（包名/版本/运行时权限/AppOps 状态）。
+   * 只用于失败时显示给用户定位卡在哪一层，不上报服务器。
+   * 旧壳没有 getMicDiagnostics 时返回 null，调用方降级为原提示。
+   */
+  function getMicDiagnostics() {
+    try {
+      if (global.ZhixunShell && typeof global.ZhixunShell.getMicDiagnostics === 'function') {
+        const raw = global.ZhixunShell.getMicDiagnostics();
+        const o = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        return o && typeof o === 'object' ? o : null;
+      }
+    } catch (e) { /* 壳未就绪 */ }
+    return null;
+  }
+
+  /** 诊断转一行中文，如「系统权限：已授权；AppOps：忽略；包名 com.x；版本 2.4.1(130)」 */
+  function micDiagText() {
+    const d = getMicDiagnostics();
+    if (!d || !d.packageName) return '';
+    const appOps = { allowed: '允许', ignored: '忽略', errored: '报错', default: '默认' }[d.appOpsMode] || '未知';
+    return '诊断：系统权限' + (d.recordAudioGranted ? '已授权' : '未授权')
+      + '，AppOps ' + appOps
+      + '，包名 ' + d.packageName
+      + '，版本 ' + (d.versionName || '?') + '(' + (d.versionCode || '?') + ')'
+      + (d.webViewVersion ? '，WebView ' + d.webViewVersion : '');
+  }
+
+  /**
+   * 进直播页时让壳在原生层主动申请一次麦克风：
+   * 已授权静默，未授权弹系统框，永久拒绝由壳引导去应用设置页。
+   * 没壳（浏览器/iOS）返回 false，靠 getUserMedia 自身触发。
+   */
+  function ensureMicPermission() {
+    if (!supportsFloatingBall()) return false;
+    return post('ensureMicPermission', {});
+  }
+
   /* ---------------- 对外 API ---------------- */
 
   const api = {
@@ -228,8 +269,12 @@
     canNativeUpdate,
     checkUpdate,
     startUpdate,
+    getMicDiagnostics,
+    micDiagText,
+    ensureMicPermission,
     onAction(fn) { actionHandler = typeof fn === 'function' ? fn : null; },
     onResume(fn) { resumeHandler = typeof fn === 'function' ? fn : null; },
+    onMicPermission(fn) { micHandler = typeof fn === 'function' ? fn : null; },
     /** 进入直播中：常亮 + 后台保活一起打开 */
     enterLive(payload) {
       const a = acquireWakeLock();
@@ -267,6 +312,10 @@
       if (o.type === 'resume') {
         if (wantAwake) acquireWakeLock();
         if (typeof resumeHandler === 'function') { try { resumeHandler(); } catch (e) { /* ignore */ } }
+        return 'true';
+      }
+      if (o.type === 'micPermission') {
+        if (typeof micHandler === 'function') { try { micHandler(!!o.granted, o); } catch (e) { /* ignore */ } }
         return 'true';
       }
       if (o.type === 'floatAction' && typeof actionHandler === 'function') {

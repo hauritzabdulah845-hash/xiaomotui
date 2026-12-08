@@ -10,8 +10,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <!-- Android 13+ 通知权限（不申请则通知栏不显示，但 Service 仍能保活） -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- 录音克隆音色 -->
+    <!-- 录音克隆音色 / 真人避让监听 -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- 部分 ROM 的 WebView 音频采集还要求此声明，缺了会直接 NotAllowedError -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- APP 升级：下载 APK 后调起系统安装 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- 可选：悬浮窗（本骨架未实现浮窗，权限先声明，后续要用再申请） -->
