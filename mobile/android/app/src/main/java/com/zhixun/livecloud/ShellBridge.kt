@@ -95,6 +95,11 @@ class ShellBridge(
                     }
                 }
 
+                // 进直播页主动在原生层申请麦克风（已授权静默，永久拒绝引导去设置）
+                "ensureMicPermission" -> {
+                    if (context is MainActivity) context.ensureMicPermission()
+                }
+
                 // 前后台标记：目前只打印，后续可用于埋点
                 "visibility" -> {
                     val st = o.optString("state")
@@ -113,6 +118,14 @@ class ShellBridge(
     /** 前端读壳内部版本号（递增整数），用于精确比对是否需要升级 APK */
     @JavascriptInterface
     fun getVersionCode(): Int = ShellConfig.SHELL_VERSION_CODE
+
+    /**
+     * 麦克风诊断 JSON（包名/版本/运行时权限/AppOps 状态），只供 H5 显示给用户定位问题，
+     * 不上报服务器。旧壳没有此方法，H5 侧做存在性判断后降级。
+     */
+    @JavascriptInterface
+    fun getMicDiagnostics(): String =
+        if (context is MainActivity) context.micDiagnosticsJson() else "{}"
 
     /** 前端要个 Toast（免得自己实现一套） */
     @JavascriptInterface

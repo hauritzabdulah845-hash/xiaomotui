@@ -1,6 +1,7 @@
 package com.zhixun.livecloud
 
 import android.Manifest
+import android.app.AppOpsManager
 import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -18,6 +19,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
+import org.json.JSONObject
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
@@ -35,12 +37,17 @@ import androidx.core.content.ContextCompat
 class MainActivity : AppCompatActivity() {
 
     private lateinit var web: WebView
-    private var pendingAudioPermission: PermissionRequest? = null
+    // WebView 麦克风请求队列：快速连点/多处同时 getUserMedia 时逐个 grant/deny，
+    // 不再用单槽位互相覆盖（覆盖会让先到的请求永远等不到结果）。
+    private val pendingAudioPermissions = mutableListOf<PermissionRequest>()
+    private var audioPermissionRequestInFlight = false
+    private var micSettingsGuided = false
     private var floatActionReceiver: BroadcastReceiver? = null
     private var pendingFloatText: String? = null
 
     private val REQ_AUDIO = 2001
     private val REQ_OVERLAY = 2003
+    private val REQ_AUDIO_PROACTIVE = 2004
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -101,29 +108,29 @@ class MainActivity : AppCompatActivity() {
         }
 
         web.webChromeClient = object : WebChromeClient() {
-            /** 录音克隆音色：把 WebView 的麦克风请求接到系统权限 */
+            /** 录音克隆音色/真人避让：把 WebView 的麦克风请求接到系统权限 */
             override fun onPermissionRequest(request: PermissionRequest) {
                 val wantsAudio = request.resources.any { it == PermissionRequest.RESOURCE_AUDIO_CAPTURE }
                 if (!wantsAudio) { request.deny(); return }
 
-                val granted = ContextCompat.checkSelfPermission(
-                    this@MainActivity, Manifest.permission.RECORD_AUDIO
-                ) == PackageManager.PERMISSION_GRANTED
-
-                if (granted) {
-                    request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+                if (micGranted()) {
+                    // grant 请求的全部资源：部分 ROM 对只 grant 子集处理异常，会仍报 NotAllowedError
+                    request.grant(request.resources)
                 } else {
-                    pendingAudioPermission = request
-                    ActivityCompat.requestPermissions(
-                        this@MainActivity,
-                        arrayOf(Manifest.permission.RECORD_AUDIO),
-                        REQ_AUDIO
-                    )
+                    if (!pendingAudioPermissions.contains(request)) pendingAudioPermissions.add(request)
+                    if (!audioPermissionRequestInFlight) {
+                        audioPermissionRequestInFlight = true
+                        ActivityCompat.requestPermissions(
+                            this@MainActivity,
+                            arrayOf(Manifest.permission.RECORD_AUDIO),
+                            REQ_AUDIO
+                        )
+                    }
                 }
             }
 
             override fun onPermissionRequestCanceled(request: PermissionRequest) {
-                if (pendingAudioPermission === request) pendingAudioPermission = null
+                pendingAudioPermissions.remove(request)
             }
         }
 
@@ -173,6 +180,100 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
+    private fun micGranted(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+
+    /**
+     * 麦克风诊断（只回给 H5 显示给用户看，不上报服务器）：
+     * 设置里显示允许但 getUserMedia 仍 NotAllowedError 时，靠它区分卡在哪一层——
+     * 运行时权限未生效 / AppOps 被 ROM 第二层开关忽略 / 装的不是以为的那个包。
+     */
+    fun micDiagnosticsJson(): String {
+        val info = try { packageManager.getPackageInfo(packageName, 0) } catch (e: Exception) { null }
+        val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info?.longVersionCode ?: ShellConfig.SHELL_VERSION_CODE.toLong()
+        } else {
+            @Suppress("DEPRECATION") (info?.versionCode ?: ShellConfig.SHELL_VERSION_CODE).toLong()
+        }
+        val appOpsMode = try {
+            val ops = getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+            @Suppress("DEPRECATION")
+            ops.checkOpNoThrow(AppOpsManager.OPSTR_RECORD_AUDIO, android.os.Process.myUid(), packageName)
+        } catch (e: Exception) { -1 }
+        val appOpsText = when (appOpsMode) {
+            AppOpsManager.MODE_ALLOWED -> "allowed"
+            AppOpsManager.MODE_IGNORED -> "ignored"
+            AppOpsManager.MODE_ERRORED -> "errored"
+            AppOpsManager.MODE_DEFAULT -> "default"
+            else -> "unknown"
+        }
+        // WebView 内核包/版本：其他软件原生录音正常、唯独 WebView getUserMedia 被拒时，
+        // 内核版本是关键线索（个别 ROM 内核对音频采集有怪癖）
+        val webViewPkg = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) WebView.getCurrentWebViewPackage() else null
+        } catch (e: Exception) { null }
+        return JSONObject()
+            .put("packageName", packageName)
+            .put("webViewPackage", webViewPkg?.packageName ?: "")
+            .put("webViewVersion", webViewPkg?.versionName ?: "")
+            .put("versionName", info?.versionName ?: ShellConfig.SHELL_VERSION)
+            .put("versionCode", versionCode)
+            .put("recordAudioGranted", micGranted())
+            .put("appOpsMode", appOpsText)
+            .put("shouldShowRationale", ActivityCompat.shouldShowRequestPermissionRationale(
+                this, Manifest.permission.RECORD_AUDIO))
+            .put("sdkInt", Build.VERSION.SDK_INT)
+            .toString()
+    }
+
+    /**
+     * 进直播页时主动在原生层申请一次麦克风（由 ShellBridge 调用）：
+     * 已授权静默；未授权弹系统框，不等 getUserMedia 才触发；
+     * 永久拒绝时明确引导去应用设置页（每进程只自动跳一次，避免反复打扰）。
+     */
+    fun ensureMicPermission() {
+        runOnUiThread {
+            if (micGranted()) return@runOnUiThread
+            val prefs = getSharedPreferences("mic_permission", Context.MODE_PRIVATE)
+            val askedBefore = prefs.getBoolean("proactive_asked", false)
+            val rationale = ActivityCompat.shouldShowRequestPermissionRationale(
+                this, Manifest.permission.RECORD_AUDIO)
+            if (!askedBefore || rationale) {
+                prefs.edit().putBoolean("proactive_asked", true).apply()
+                if (!audioPermissionRequestInFlight) {
+                    audioPermissionRequestInFlight = true
+                    ActivityCompat.requestPermissions(
+                        this, arrayOf(Manifest.permission.RECORD_AUDIO), REQ_AUDIO_PROACTIVE)
+                }
+            } else if (!micSettingsGuided) {
+                micSettingsGuided = true
+                guideToMicSettings()
+            }
+        }
+    }
+
+    private fun guideToMicSettings() {
+        Toast.makeText(
+            this,
+            "麦克风权限已被拒绝，请在设置→应用→智讯云播→权限中开启「麦克风」",
+            Toast.LENGTH_LONG
+        ).show()
+        try {
+            startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.fromParts("package", packageName, null)
+                }
+            )
+        } catch (e: Exception) { /* 无设置页则仅提示 */ }
+    }
+
+    private fun notifyMicPermission(granted: Boolean) {
+        val payload = "{\"type\":\"micPermission\",\"granted\":$granted}"
+        web.evaluateJavascript(
+            "window.ZX_SHELL_CALLBACK && window.ZX_SHELL_CALLBACK('$payload')", null)
+    }
+
     /** 由 ShellBridge 调用 */
     fun setKeepScreenOn(on: Boolean) {
         runOnUiThread {
@@ -208,30 +309,28 @@ class MainActivity : AppCompatActivity() {
 
     override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, perms, results)
-        if (code == REQ_AUDIO) {
-            val req = pendingAudioPermission
-            pendingAudioPermission = null
-            if (req == null) return
-            if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-                req.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
-            } else {
-                req.deny()
-                // 永久拒绝（不再询问）时系统不会再弹窗，直接引导到应用设置页手动开启
-                val permanent = !ActivityCompat.shouldShowRequestPermissionRationale(
-                    this, Manifest.permission.RECORD_AUDIO
-                )
-                if (permanent) {
-                    Toast.makeText(this, "麦克风权限已被拒绝，请在设置中开启", Toast.LENGTH_LONG).show()
-                    try {
-                        startActivity(
-                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                data = Uri.fromParts("package", packageName, null)
-                            }
-                        )
-                    } catch (e: Exception) { /* 无设置页则仅提示 */ }
-                } else {
-                    Toast.makeText(this, "需要麦克风权限才能录制音色样本", Toast.LENGTH_LONG).show()
+        if (code != REQ_AUDIO && code != REQ_AUDIO_PROACTIVE) return
+        audioPermissionRequestInFlight = false
+        val granted = results.firstOrNull() == PackageManager.PERMISSION_GRANTED
+        // 队列里所有等待的 WebView 请求一起结算（grant 全部资源），不丢任何一个
+        val pending = pendingAudioPermissions.toList()
+        pendingAudioPermissions.clear()
+        pending.forEach { req ->
+            if (granted) req.grant(req.resources) else req.deny()
+        }
+        notifyMicPermission(granted)
+        if (!granted) {
+            // 永久拒绝（不再询问）时系统不会再弹窗，直接引导到应用设置页手动开启
+            val permanent = !ActivityCompat.shouldShowRequestPermissionRationale(
+                this, Manifest.permission.RECORD_AUDIO
+            )
+            if (permanent) {
+                if (!micSettingsGuided) {
+                    micSettingsGuided = true
+                    guideToMicSettings()
                 }
+            } else {
+                Toast.makeText(this, "需要麦克风权限才能开启真人避让和录制音色样本", Toast.LENGTH_LONG).show()
             }
         }
     }
