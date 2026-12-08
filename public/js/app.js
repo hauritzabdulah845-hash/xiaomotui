@@ -54,13 +54,28 @@ async function loadPublicBrand() {
   } catch (e) { /* ignore */ }
 }
 
-async function api(url, method, data) {
-  const r = await fetch(url, {
-    method: method || 'GET',
-    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + TOKEN },
-    body: data ? JSON.stringify(data) : undefined
-  });
-  const j = await r.json().catch(() => ({ code: 500, msg: '返回格式错误' }));
+async function api(url, method, data, opts) {
+  const verb = method || 'GET';
+  const timeoutMs = opts && Number.isFinite(opts.timeoutMs) ? opts.timeoutMs : (verb === 'GET' ? 30000 : 120000);
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctrl && timeoutMs > 0 ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+  let j;
+  try {
+    const r = await fetch(url, {
+      method: verb,
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + TOKEN },
+      body: data ? JSON.stringify(data) : undefined,
+      signal: ctrl ? ctrl.signal : undefined
+    });
+    j = await r.json().catch(() => ({ code: 500, msg: '返回格式错误' }));
+  } catch (e) {
+    if (e && e.name === 'AbortError') {
+      throw new Error('请求超时（' + Math.round(timeoutMs / 1000) + ' 秒无响应），请检查网络或稍后重试');
+    }
+    throw new Error('网络请求失败，请检查连接后重试');
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
   if (j.code === 401 && TOKEN) { TOKEN = ''; localStorage.removeItem('og_token'); renderLogin(); throw new Error(j.msg || '登录已失效'); }
   // 4031 = 初始口令未改：后端只放行改密接口，前端直接切到强制改密页
   if (j.code === 4031) { MUST_CHANGE = true; renderForceChange(); throw new Error(j.msg || '请先修改初始密码'); }
@@ -3945,11 +3960,12 @@ async function loadClients() {
       '<div class="panel box"><h3>' + esc(g.scene) + '</h3><ol style="padding-left:18px;margin:8px 0">' +
       (g.steps || []).map(s => '<li style="margin:6px 0">' + esc(s) + '</li>').join('') + '</ol></div>'
     ).join('');
+    if (!$('#clientsBody')) return;
     $('#clientsBody').innerHTML =
       '<div class="tip" style="margin-bottom:14px">当前品牌：<b>' + esc(d.brandName) + '</b> · 云端播控入口：<code>' + esc(d.h5Url) + '</code> · 浏览器播放器：<code>' + esc(d.playerUrl) + '</code>（亦可在服务端运行 <code>node scripts/package-client.js --base-url=' + esc(d.baseUrl) + '</code> 批量导出打包包）。</div>' +
       '<div class="grid2" style="margin-bottom:16px">' + cards + '</div>' +
       '<div class="grid2">' + guides + '</div>';
-  } catch (e) { $('#clientsBody').innerHTML = '<div class="empty">加载失败：' + esc(e.message) + '</div>'; }
+  } catch (e) { const b = $('#clientsBody'); if (b) b.innerHTML = '<div class="empty">加载失败：' + esc(e.message) + '</div>'; }
 }
 
 /* ---------------- 平台控制台：OEM 品牌与支付配置 ---------------- */
@@ -3974,6 +3990,7 @@ async function loadOem() {
         (isCustom ? '<button data-edit-brand="' + esc(b.id) + '">编辑</button><button class="danger" data-del-brand="' + esc(b.id) + '" data-name="' + esc(b.name) + '">删除</button>' : '<span class="muted">内置默认</span>') +
         '</td></tr>';
     }).join('');
+    if (!$('#oemBody')) return;
     $('#oemBody').innerHTML =
       '<div class="toolbar"><button class="btn primary" id="btnNewBrand">+ 新增 OEM 白标品牌</button></div>' +
       '<div class="panel table-wrap" style="margin-bottom:18px"><table><thead><tr><th>品牌 / 域名</th><th>主题色</th><th>新用户试用配额</th><th>状态</th><th class="ops">操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
@@ -4085,7 +4102,7 @@ async function loadOem() {
         await loadOem();
       } catch (e) { toast(e.message); }
     };
-  } catch (e) { $('#oemBody').innerHTML = '<div class="empty">加载失败：' + esc(e.message) + '</div>'; }
+  } catch (e) { const b = $('#oemBody'); if (b) b.innerHTML = '<div class="empty">加载失败：' + esc(e.message) + '</div>'; }
 }
 
 function openBrandModal(existing) {
@@ -4204,9 +4221,10 @@ async function loadTenants() {
   try {
     const d = await api('/api/platform/overview');
     PLATFORM = d;
+    if (!$('#tenantsBody')) return;
     renderTenants();
     await loadRealNameReviews();
-  } catch (e) { $('#tenantsBody').innerHTML = '<div class="empty">加载失败：' + esc(e.message) + '</div>'; }
+  } catch (e) { const b = $('#tenantsBody'); if (b) b.innerHTML = '<div class="empty">加载失败：' + esc(e.message) + '</div>'; }
 }
 function renderTenants() {
     $('#tenantsBody').innerHTML = tenantsBodyHTML(PLATFORM);
@@ -4416,7 +4434,7 @@ async function exitImpersonate() {
 function auditHTML() {
   return platformAuditHTML();
 }
-function bindAudit() { loadPlatformAudit(); }
+function bindAudit() { bindPlatformAudit(); }
 
 let PLATFORM = { tenants: [] };
 let TENANT_EXPIRY_FILTER = 'all'; // 租户到期筛选：all 全部 | soon 7天内到期 | expired 已过期
