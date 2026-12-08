@@ -109,6 +109,20 @@ class ShellBridge(
                     if (context is MainActivity) context.stopMicLevel()
                 }
 
+                // 音色克隆原生录音：绕开 WebView getUserMedia，WAV 分片经
+                // ZX_SHELL_CALLBACK（cloneRecordChunk/cloneRecordDone）回 H5
+                "startCloneRecord" -> {
+                    if (context is MainActivity) {
+                        context.startCloneRecord(o.optInt("maxSeconds", 45))
+                    }
+                }
+                "stopCloneRecord" -> {
+                    if (context is MainActivity) context.stopCloneRecord()
+                }
+                "cancelCloneRecord" -> {
+                    if (context is MainActivity) context.cancelCloneRecord()
+                }
+
                 // 前后台标记：目前只打印，后续可用于埋点
                 "visibility" -> {
                     val st = o.optString("state")
@@ -142,6 +156,13 @@ class ShellBridge(
      */
     @JavascriptInterface
     fun hasNativeMicLevel(): Boolean = true
+
+    /**
+     * 能力探测：本壳支持克隆原生录音。旧壳没有此方法，H5 据此降级回 getUserMedia，
+     * 不能只看 postMessage 存在就发 startCloneRecord（旧壳会静默忽略未知消息）。
+     */
+    @JavascriptInterface
+    fun hasNativeCloneRecord(): Boolean = true
 
     /** 前端要个 Toast（免得自己实现一套） */
     @JavascriptInterface

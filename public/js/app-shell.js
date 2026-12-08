@@ -281,6 +281,106 @@
     return post('stopMicLevel', {});
   }
 
+  /* ---------------- 音色克隆原生录音 ---------------- */
+
+  /**
+   * 壳是否支持克隆原生录音（绕开 WebView getUserMedia）。
+   * 必须探测 hasNativeCloneRecord 能力方法：旧壳会静默忽略未知 postMessage，
+   * 只看桥存在就发 startCloneRecord 会假装在录、实际没录。
+   */
+  function supportsNativeRecord() {
+    try {
+      return !!(ENV.android && global.ZhixunShell
+        && typeof global.ZhixunShell.postMessage === 'function'
+        && typeof global.ZhixunShell.hasNativeCloneRecord === 'function'
+        && global.ZhixunShell.hasNativeCloneRecord());
+    } catch (e) { return false; }
+  }
+
+  let recordPending = null; // { resolve, reject, onTick, chunks: [], total }
+
+  /**
+   * 原生录一段克隆样本：壳 AudioRecord 录 WAV，base64 分片回传后在此拼回 dataUrl。
+   * opts: { maxSeconds, onTick(elapsedMs, pct) }
+   * resolve { dataUrl, ext:'wav', seconds }；reject Error（name='NativeMicError'，message 已说清原因）。
+   */
+  function recordSample(opts) {
+    const o = opts || {};
+    if (!supportsNativeRecord()) {
+      const err = new Error('当前壳不支持原生录音');
+      err.name = 'NativeMicError';
+      return Promise.reject(err);
+    }
+    if (recordPending) {
+      const err = new Error('正在录音，请先停止');
+      err.name = 'NativeMicError';
+      return Promise.reject(err);
+    }
+    return new Promise((resolve, reject) => {
+      recordPending = {
+        resolve, reject,
+        onTick: typeof o.onTick === 'function' ? o.onTick : null,
+        chunks: [], total: 0,
+      };
+      const maxSeconds = Math.min(120, Math.max(5, Math.trunc(Number(o.maxSeconds) || 45)));
+      if (!post('startCloneRecord', { maxSeconds })) {
+        recordPending = null;
+        const err = new Error('原生录音启动失败，请改用上传音频');
+        err.name = 'NativeMicError';
+        reject(err);
+      }
+    });
+  }
+
+  /** 停止原生录音并回传（recordSample 的 Promise 随之 resolve） */
+  function stopRecordSample() {
+    if (!supportsNativeRecord()) return false;
+    return post('stopCloneRecord', {});
+  }
+
+  /** 取消原生录音，不回传音频（recordSample 的 Promise reject cancelled） */
+  function cancelRecordSample() {
+    if (!supportsNativeRecord()) return false;
+    return post('cancelCloneRecord', {});
+  }
+
+  function handleCloneRecordEvent(o) {
+    const p = recordPending;
+    if (!p) return;
+    if (o.type === 'cloneRecordLevel') {
+      if (p.onTick) { try { p.onTick(Number(o.elapsedMs) || 0, Number(o.pct) || 0); } catch (e) { /* ignore */ } }
+      return;
+    }
+    if (o.type === 'cloneRecordChunk') {
+      p.total = Number(o.total) || p.total;
+      p.chunks[Number(o.seq) || 0] = String(o.data || '');
+      return;
+    }
+    if (o.type === 'cloneRecordDone') {
+      recordPending = null;
+      const b64 = p.chunks.join('');
+      if (!b64 || (p.total && p.chunks.filter(Boolean).length < p.total)) {
+        const err = new Error('录音回传不完整，请重新录制');
+        err.name = 'NativeMicError';
+        p.reject(err);
+        return;
+      }
+      p.resolve({
+        dataUrl: 'data:' + (o.mime || 'audio/wav') + ';base64,' + b64,
+        ext: o.ext || 'wav',
+        seconds: Math.max(1, Math.trunc(Number(o.seconds) || 0)),
+      });
+      return;
+    }
+    if (o.type === 'cloneRecordState' && (o.state === 'error' || o.state === 'cancelled')) {
+      recordPending = null;
+      const err = new Error(o.message || (o.state === 'cancelled' ? '录音已取消' : '原生录音失败，请重试'));
+      err.name = 'NativeMicError';
+      err.reason = o.reason || o.state;
+      p.reject(err);
+    }
+  }
+
   /* ---------------- 对外 API ---------------- */
 
   const api = {
@@ -303,6 +403,10 @@
     supportsNativeMicLevel,
     startMicLevel,
     stopMicLevel,
+    supportsNativeRecord,
+    recordSample,
+    stopRecordSample,
+    cancelRecordSample,
     onAction(fn) { actionHandler = typeof fn === 'function' ? fn : null; },
     onResume(fn) { resumeHandler = typeof fn === 'function' ? fn : null; },
     onMicPermission(fn) { micHandler = typeof fn === 'function' ? fn : null; },
@@ -353,6 +457,11 @@
       }
       if (o.type === 'micLevel' || o.type === 'micLevelState') {
         if (typeof micLevelHandler === 'function') { try { micLevelHandler(o); } catch (e) { /* ignore */ } }
+        return 'true';
+      }
+      if (o.type === 'cloneRecordLevel' || o.type === 'cloneRecordChunk'
+        || o.type === 'cloneRecordDone' || o.type === 'cloneRecordState') {
+        handleCloneRecordEvent(o);
         return 'true';
       }
       if (o.type === 'floatAction' && typeof actionHandler === 'function') {
