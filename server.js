@@ -1211,7 +1211,7 @@ function blankTenantData(companyName, adminUser, brand) {
   base.users = adminUser ? [adminUser] : [];
   base.ledgers = brandLib.trialLedgersFor(b, uid, now());
   const trialHours = Math.max(1, Math.round((b.trial && b.trial.liveHours) || 2));
-  const trialChars = (b.trial && b.trial.ttsChars) || 130000;
+  const trialChars = (b.trial && b.trial.ttsChars) || 30000;
 
   if (companyName !== '平台控制台') {
     base.voiceClones = [
@@ -1224,8 +1224,9 @@ function blankTenantData(companyName, adminUser, brand) {
       {
         id: uid(), name: '1号直播机位（试用）', platform: '抖音', accountName: '待绑定直播间',
         // 试用席位开箱即是「已激活」：时长已经在 trialLedgersFor 里发过一次，
-        // 再点「激活」绝不能二次发放（见 activateSeat 的幂等保护）。
-        status: '空闲', origin: 'preset', grantedLedgerId: null, activatedAt: null,
+        // 所以 settledAt 直接落章，再点「激活」走 activateSeat 幂等保护，绝不二次发放。
+        // （以前 status='空闲' 且未落章，管理页会冒出「立即激活」，点了白送一倍时长。）
+        status: '已激活', origin: 'preset', grantedLedgerId: null, activatedAt: now(), settledAt: now(), grantedHours: 0,
         hours: trialHours, expiry: new Date(Date.now() + ((b.trial && b.trial.days) || 14) * 86400000).toISOString().slice(0, 10), createdAt: now()
       }
     ];

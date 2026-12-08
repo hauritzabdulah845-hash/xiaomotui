@@ -99,7 +99,7 @@ test('hero 静态图文件存在且为 webp', () => {
 
 /* ---------------- 集成：槽位三格数据与购买联动 ---------------- */
 
-let child, dataDir, tenantToken;
+let child, dataDir, tenantToken, tenantId, adminToken;
 
 async function req(p, opts = {}) {
   const r = await fetch(BASE + p, {
@@ -134,6 +134,15 @@ test.before(async () => {
   const reg = await req('/api/register', { method: 'POST', body: { companyName: '表面升级测试企业', username: 'surfacetenant1', password: 'Hg8@Rt5!pN3#wQ' } });
   assert.equal(reg.j.code, 200, '注册失败: ' + JSON.stringify(reg.j));
   tenantToken = reg.data.token;
+  tenantId = reg.data.tenant.id;
+  const adm = await req('/api/login', { method: 'POST', body: { username: 'admin', password: '123456' } });
+  assert.equal(adm.j.code, 200, 'admin 登录失败: ' + JSON.stringify(adm.j));
+  adminToken = adm.data.token;
+  if (adm.data.mustChangePassword) {
+    await req('/api/change-password', { method: 'POST', token: adminToken, body: { oldPassword: '123456', newPassword: 'Adm!n2026xYz9' } });
+    const relogin = await req('/api/login', { method: 'POST', body: { username: 'admin', password: 'Adm!n2026xYz9' } });
+    adminToken = relogin.data.token;
+  }
 });
 
 test.after(() => {
@@ -156,6 +165,9 @@ test('集成：bootstrap 下发 voiceSlots 三格（试用套餐含 1）与品�
 });
 
 test('集成：购买 2 个槽位后三格联动（总数 3 / 剩余 3），且扣 100 算力', async () => {
+  // 试用只送 50 算力，先由平台补 100（模拟充值后购买槽位）
+  const grant = await req('/api/platform/grant', { method: 'POST', token: adminToken, body: { tenantId, grants: { compute: 100 }, reason: '回归测试补算力' } });
+  assert.equal(grant.j.code, 200, '平台补算力失败: ' + JSON.stringify(grant.j));
   const before = await req('/api/bootstrap', { token: tenantToken });
   const balBefore = before.data.__ctx.balances['算力'];
   const buy = await req('/api/action/purchaseVoiceSlot', { method: 'POST', token: tenantToken, body: { slots: 2 } });

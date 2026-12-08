@@ -272,7 +272,7 @@ function renderLogin() {
   const draw = () => {
     const bName = (BRAND && BRAND.name) || '智讯云播';
     const bSlogan = (BRAND && BRAND.slogan) || '智讯网络科技 · 直播语音中控';
-    const tr = (BRAND && BRAND.trial) || { days: 14, liveHours: 10, ttsChars: 130000 };
+    const tr = (BRAND && BRAND.trial) || { days: 14, liveHours: 2, ttsChars: 30000 };
     const brandCode = (BRAND && BRAND.code) || new URLSearchParams(location.search).get('brand') || '';
     /*
      * 平台开关「允许自助注册试用」默认关（人工模式，账号由平台开通）。
@@ -302,7 +302,7 @@ function renderLogin() {
           '<div class="field"><label>登录账号 <i>*</i></label><input id="ru" placeholder="4-20 位字母、数字或下划线"></div>' +
           '<div class="field"><label>密码 <i>*</i></label><input id="rw" type="password" placeholder="至少 6 位，可用数字"></div>' +
           '<button class="btn primary" id="regBtn">开通试用（' + (tr.days || 14) + ' 天）</button>') +
-      '<div class="tip">' + (tab === 'login' ? ('忘记密码请联系企业管理员' + (BRAND && BRAND.supportContact ? (' · 客服 ' + esc(BRAND.supportContact)) : '或平台客服。')) : ('开通即送 ' + (tr.liveHours || 10) + ' 小时直播时长 + ' + (tr.ttsChars || 130000) + ' 合成字符，' + (tr.days || 14) + ' 天免费体验。')) + '</div>' +
+      '<div class="tip">' + (tab === 'login' ? ('忘记密码请联系企业管理员' + (BRAND && BRAND.supportContact ? (' · 客服 ' + esc(BRAND.supportContact)) : '或平台客服。')) : ('开通即送 ' + (tr.liveHours || 2) + ' 小时直播时长 + ' + (tr.ttsChars || 30000) + ' 合成字符，' + (tr.days || 14) + ' 天免费体验。')) + '</div>' +
       '<div style="margin-top:14px;padding-top:12px;border-top:1px dashed var(--line);text-align:center">' +
         '<a href="/app.html' + (brandCode ? ('?brand=' + encodeURIComponent(brandCode)) : '') + '" style="font-size:13px;font-weight:600;color:var(--brand)">📱 进入移动端 APP (H5) 预览台 →</a>' +
       '</div>' +
@@ -3984,7 +3984,7 @@ async function loadOem() {
       return '<tr>' +
         '<td><b>' + esc(b.name) + '</b><div class="muted mono">' + esc(b.code) + (b.domain ? (' · ' + esc(b.domain)) : '') + '</div></td>' +
         '<td><span style="display:inline-block;width:14px;height:14px;border-radius:4px;vertical-align:middle;background:' + esc(b.primaryColor || '#2f6bff') + '"></span> <span class="mono">' + esc(b.primaryColor || '#2f6bff') + '</span></td>' +
-        '<td>' + (tr.days || 14) + '天 / ' + (tr.liveHours || 10) + 'h / ' + (tr.ttsChars || 130000) + '字</td>' +
+        '<td>' + (tr.days || 14) + '天 / ' + (tr.liveHours || 2) + 'h / ' + (tr.ttsChars || 30000) + '字</td>' +
         '<td>' + badge(b.status || '启用') + '</td>' +
         '<td class="ops"><a class="btn mini" href="/?brand=' + encodeURIComponent(b.code) + '" target="_blank">预览入口</a>' +
         (isCustom ? '<button data-edit-brand="' + esc(b.id) + '">编辑</button><button class="danger" data-del-brand="' + esc(b.id) + '" data-name="' + esc(b.name) + '">删除</button>' : '<span class="muted">内置默认</span>') +
@@ -4132,7 +4132,7 @@ function openBrandModal(existing) {
     supportQrUrl: b.supportQrUrl || '',
     trialDays: tr.days != null ? tr.days : 3,
     trialHours: tr.liveHours != null ? tr.liveHours : 2,
-    trialChars: tr.ttsChars != null ? tr.ttsChars : 130000,
+    trialChars: tr.ttsChars != null ? tr.ttsChars : 30000,
     androidApkUrl: dl.androidApkUrl || '',
     iosTestflightUrl: dl.iosTestflightUrl || '',
     windowsClientUrl: dl.windowsClientUrl || '',
@@ -4141,7 +4141,7 @@ function openBrandModal(existing) {
       code: v.code, name: v.name, slogan: v.slogan, domain: v.domain,
       primaryColor: v.primaryColor, heroImageUrl: v.heroImageUrl,
       supportContact: v.supportContact, supportQrUrl: v.supportQrUrl,
-      trial: { days: v.trialDays, liveHours: v.trialHours, ttsChars: v.trialChars, compute: 500, points: 100 },
+      trial: { days: v.trialDays, liveHours: v.trialHours, ttsChars: v.trialChars, compute: tr.compute != null ? tr.compute : 50, points: tr.points != null ? tr.points : 100 },
       downloadLinks: { androidApkUrl: v.androidApkUrl, iosTestflightUrl: v.iosTestflightUrl, windowsClientUrl: v.windowsClientUrl },
     };
     if (existing) await api('/api/platform/brands/' + encodeURIComponent(existing.id), 'PATCH', payload);
@@ -4395,7 +4395,7 @@ function openTenantForm() {
       name: v.name.trim(), adminName: v.adminName, adminUsername: v.adminUsername.trim(),
       adminPassword: v.adminPassword, plan: v.plan || '试用',
       days: Number(v.days) || 3, brandId: hitBrand ? hitBrand.id : '',
-      demo: String(v.demo).indexOf('演示') === 0
+      demo: String(v.demo).indexOf('带演示数据') === 0
     });
     await loadTenants();
     setTimeout(() => openModal('企业已开通', '<div class="result">企业：' + esc(r.name) + '\n登录地址：' + location.origin + (v.brandCode ? ('?brand=' + v.brandCode) : '') + '\n管理员账号：' + esc(v.adminUsername) + '\n初始密码：' + esc(v.adminPassword) + '\n\n请把以上信息交给客户，并提醒首次登录后立即修改密码。</div>',
