@@ -39,7 +39,7 @@ assert.equal(voicePresets.filterVoices(list, { style: '方言音色'}).length, 1
 assert.equal(voicePresets.filterVoices(list, { source: 'clone'}).length, 0);
 // 映射：有映射的返回厂商音色，无映射返回空（待通道映射）
 const dhF1 = voicePresets.PRESET_BY_ID.get('pv-dh-f-01');
-assert.equal(voicePresets.mappedVoiceId(dhF1, 'aliyun'), 'longxiaochun');
+assert.equal(voicePresets.mappedVoiceId(dhF1, 'aliyun'), 'longxiaochun_v3');
 const gdF = voicePresets.PRESET_BY_ID.get('pv-dy-gd-f');
 assert.equal(voicePresets.mappedVoiceId(gdF, 'aliyun'), '');
 assert.equal(voicePresets.isMapped(gdF), false);
