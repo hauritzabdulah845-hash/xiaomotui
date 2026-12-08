@@ -2905,11 +2905,11 @@ function systemHTML() {
       [['','未配置（纯文本降级）'],['aliyun','阿里 DashScope · CosyVoice'],['volc','火山引擎 · 语音合成'],['openai','OpenAI 兼容接口'],['custom','自建 TTS 服务']]
         .map(function(o){ return '<option value="'+o[0]+'"'+((s.ttsProvider||'')===o[0]?' selected':'')+'>'+o[1]+'</option>'; }).join('') +
     '</select></div>' +
-    '<div class="field"><label>模型 / AppID</label><input id="ttsModel" value="' + esc(s.ttsModel || '') + '" placeholder="cosyvoice-v3.5-flash / volc appid"' + dis + '></div>' +
+    '<div class="field"><label>系统音色合成模型 / AppID</label><input id="ttsModel" value="' + esc(s.ttsModel || '') + '" placeholder="cosyvoice-v3-flash / volc appid"' + dis + '></div>' +
     '<div class="field"><label>接口地址（可选）</label><input id="ttsBaseUrl" value="' + esc(s.ttsBaseUrl || '') + '" placeholder="留空用官方默认"' + dis + '></div>' +
     '<div class="field"><label>API Key</label><input id="ttsApiKey" type="password" value="' + esc(s.ttsApiKey ? '******' : '') + '" placeholder="留空则不修改"' + dis + '></div>' +
-    '<div class="field"><label>默认音色</label><input id="ttsVoice" value="' + esc(s.ttsVoice || '') + '" placeholder="longxiaochun / alloy"' + dis + '></div>' +
-    '<div class="field"><label>复刻目标模型</label><input id="voiceCloneTargetModel" value="' + esc(s.voiceCloneTargetModel || 'cosyvoice-v3.5-flash') + '" placeholder="cosyvoice-v3.5-flash"' + dis + '></div>' +
+    '<div class="field"><label>默认音色</label><input id="ttsVoice" value="' + esc(s.ttsVoice || '') + '" placeholder="longxiaochun_v3 / alloy"' + dis + '></div>' +
+    '<div class="field"><label>复刻目标模型（克隆合成同模型）</label><input id="voiceCloneTargetModel" value="' + esc(s.voiceCloneTargetModel || 'cosyvoice-v3.5-flash') + '" placeholder="cosyvoice-v3.5-flash（克隆走便宜模型）"' + dis + '></div>' +
     '</div><div style="margin-top:16px"><button class="btn primary" id="saveTts"' + dis + '>保存语音配置</button><button class="btn" id="testTts" style="margin-left:8px">测试合成</button></div>' +
     '<div class="tip" id="ttsStatus">当前生效来源：' + (ttsLocked ? '平台统一提供（已锁定，按合成字数扣算力分）' : (CTX && CTX.ttsSourceMode === 'tenant') ? '本企业自有配置' : (CTX && CTX.ttsSourceMode === 'platform') ? '平台托管算力池（本企业未填 Key 时自动兜底，按合成字数扣费）' : '未配置 —— 播控与话术照常可用') + '。接口地址留空用官方默认；火山填域名也会自动补全 /api/v1/tts。</div></div>' +
     '<div class="panel box" style="grid-column:1/-1"><h3>AI 引擎</h3>' +
@@ -2953,11 +2953,11 @@ function bindSystem() {
   const ttsProvSel = $('#ttsProvider');
   if (ttsProvSel) {
     const TTS_EXAMPLES = {
-      aliyun: { url: '留空用官方默认（dashscope.aliyuncs.com）', model: 'cosyvoice-v3.5-flash', voice: 'longxiaochun' },
+      aliyun: { url: '留空用官方默认（dashscope.aliyuncs.com）', model: 'cosyvoice-v3-flash', voice: 'longxiaochun_v3' },
       volc: { url: '留空用官方默认；填域名会自动补全 /api/v1/tts', model: '火山 AppID（控制台应用 ID）', voice: 'BV001_streaming' },
       openai: { url: 'https://api.openai.com/v1（填到 /v1 即可）', model: 'tts-1', voice: 'alloy' },
       custom: { url: '自建服务完整地址，如 https://tts.example.com/synth', model: '（按自建服务约定）', voice: '（按自建服务约定）' },
-      '': { url: '留空用官方默认', model: 'cosyvoice-v3.5-flash / volc appid', voice: 'longxiaochun / alloy' }
+      '': { url: '留空用官方默认', model: 'cosyvoice-v3-flash / volc appid', voice: 'longxiaochun_v3 / alloy' }
     };
     const applyTtsExamples = () => {
       const ex = TTS_EXAMPLES[ttsProvSel.value] || TTS_EXAMPLES[''];
@@ -4064,11 +4064,11 @@ async function loadOem() {
       '<div class="field"><label>AI 模型</label><input id="hkAiModel" value="' + esc(hRes.aiModel || '') + '" placeholder="gpt-4o-mini"></div>' +
       '<div class="field"><label>AI API Key（****** 表示已配置，留空或保持不变）</label><input id="hkAiKey" type="password" value="' + esc(hRes.aiApiKey || '') + '"></div>' +
       '<div class="field"><label>TTS 提供方</label><select id="hkTtsProv"><option value="aliyun"' + ((hRes.ttsProvider || 'aliyun') === 'aliyun' ? ' selected' : '') + '>aliyun (DashScope CosyVoice)</option><option value="openai"' + (hRes.ttsProvider === 'openai' ? ' selected' : '') + '>openai</option><option value="volc"' + (hRes.ttsProvider === 'volc' ? ' selected' : '') + '>volc</option><option value="custom"' + (hRes.ttsProvider === 'custom' ? ' selected' : '') + '>custom</option></select></div>' +
-      '<div class="field"><label>TTS 模型</label><input id="hkTtsModel" value="' + esc(hRes.ttsModel || '') + '" placeholder="cosyvoice-v3.5-flash"></div>' +
+      '<div class="field"><label>TTS 系统音色模型</label><input id="hkTtsModel" value="' + esc(hRes.ttsModel || '') + '" placeholder="cosyvoice-v3-flash"></div>' +
       '<div class="field"><label>TTS 接口地址</label><input id="hkTtsUrl" value="' + esc(hRes.ttsBaseUrl || '') + '"></div>' +
       '<div class="field"><label>TTS API Key（****** 表示已配置）</label><input id="hkTtsKey" type="password" value="' + esc(hRes.ttsApiKey || '') + '"></div>' +
       '<div class="field"><label>默认兜底音色</label><input id="hkTtsVoice" value="' + esc(hRes.ttsVoice || '') + '"></div>' +
-      '<div class="field"><label>复刻目标模型</label><input id="hkVcModel" value="' + esc(hRes.voiceCloneTargetModel || 'cosyvoice-v3.5-flash') + '"></div>' +
+      '<div class="field"><label>复刻目标模型（克隆合成同模型）</label><input id="hkVcModel" placeholder="cosyvoice-v3.5-flash" value="' + esc(hRes.voiceCloneTargetModel || 'cosyvoice-v3.5-flash') + '"></div>' +
       '<div class="field"><label>允许租户自配 TTS Key</label><select id="hkAllowTenantTtsKey"><option value="0"' + (hRes.allowTenantTtsKey === true ? '' : ' selected') + '>关闭（默认 · 强制走平台池，按合成字数扣算力分）</option><option value="1"' + (hRes.allowTenantTtsKey === true ? ' selected' : '') + '>开启（租户可自配，自配不扣平台算力）</option></select></div>' +
       '<div class="field"><label>允许自助注册试用</label><select id="hkAllowSelfRegister"><option value="0"' + (hRes.allowSelfRegister === true ? '' : ' selected') + '>关闭（默认 · 人工模式，账号由平台开通）</option><option value="1"' + (hRes.allowSelfRegister === true ? ' selected' : '') + '>开启（任何人可自助注册试用租户）</option></select></div>' +
       '</div><div style="margin-top:14px"><button class="btn primary" id="saveHostedKeys">保存平台托管密钥池</button></div>' +

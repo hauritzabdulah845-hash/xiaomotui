@@ -233,7 +233,7 @@ function seed() {
       { id: uid(), name: '直播位-02', phone: '13800000000', status: '未激活', expiry: '', hours: 0, remark: '' }
     ],
     voiceClones: [
-      { id: uid(), name: '主播-晓雅', role: '主播', gender: '女声', language: '中文', dialect: '普通话', duration: '8秒', engine: '系统内置', scope: '私密', mode: 'builtin', provider: '', providerVoiceId: '', providerVoices: { aliyun: 'longxiaochun', openai: 'nova' }, status: '训练完成', createdAt: now() }
+      { id: uid(), name: '主播-晓雅', role: '主播', gender: '女声', language: '中文', dialect: '普通话', duration: '8秒', engine: '系统内置', scope: '私密', mode: 'builtin', provider: '', providerVoiceId: '', providerVoices: { aliyun: 'longxiaochun_v3', openai: 'nova' }, status: '训练完成', createdAt: now() }
     ],
     audioFragments: [],
     orders: [],
@@ -509,7 +509,7 @@ function ensureLiveCollections() {
     }
     // 老租户补 TTS / 声音复刻字段：不补的话前端设置页读不到 key 是否已配置
     if (DB.settings && DB.settings.ttsFormat === undefined) { DB.settings.ttsFormat = 'mp3'; changed = true; }
-    if (DB.settings && DB.settings.voiceCloneTargetModel === undefined) { DB.settings.voiceCloneTargetModel = tts.DEFAULT_ALIYUN_MODEL; changed = true; }
+    if (DB.settings && DB.settings.voiceCloneTargetModel === undefined) { DB.settings.voiceCloneTargetModel = tts.DEFAULT_ALIYUN_CLONE_MODEL; changed = true; }
     // 老用户补安全字段：没有「改过密」记录的，一律要求下次登录改密
     for (const u of (DB.users || [])) {
       if (u.pwdMustChange === undefined) { u.pwdMustChange = !u.pwdChangedAt; changed = true; }
@@ -552,7 +552,7 @@ function getPlatformHostedSettings() {
     ttsModel: ps.ttsModel || process.env.ZX_TTS_MODEL || '',
     ttsVoice: ps.ttsVoice || process.env.ZX_TTS_VOICE || '',
     ttsFormat: ps.ttsFormat || process.env.ZX_TTS_FORMAT || 'mp3',
-    voiceCloneTargetModel: ps.voiceCloneTargetModel || process.env.ZX_VOICE_CLONE_TARGET_MODEL || tts.DEFAULT_ALIYUN_MODEL,
+    voiceCloneTargetModel: ps.voiceCloneTargetModel || process.env.ZX_VOICE_CLONE_TARGET_MODEL || tts.DEFAULT_ALIYUN_CLONE_MODEL,
     // 平台开关：允许租户自配 TTS Key（默认关，平台统一扣分口径；env ZX_ALLOW_TENANT_TTS_KEY=1 可兜底打开）
     allowTenantTtsKey: ps.allowTenantTtsKey === true || process.env.ZX_ALLOW_TENANT_TTS_KEY === '1',
     // 平台开关：允许自助注册试用（默认关，人工模式口径；env ZX_ALLOW_SELF_REGISTER=1 可兜底打开）
@@ -628,20 +628,32 @@ function resolveTenantTtsSettings(rawSettings, opts) {
   const s = Object.assign({}, rawSettings || {});
   const ps = getPlatformHostedSettings();
   const locked = !ps.allowTenantTtsKey;
+  // 分流语义：ttsModel=系统音色合成模型，voiceCloneTargetModel=克隆目标/克隆音色合成模型。
+  // 存量配置把 ttsModel 填成 v3.5（不支持系统音色）时纠正为 v3-flash，避免部署后试听仍被拒。
+  const normalizeSplit = (cfg) => {
+    const out = Object.assign({}, cfg);
+    if (String(out.ttsProvider || '').toLowerCase() === 'aliyun' && /^cosyvoice-v3\.5-(flash|plus)$/i.test(String(out.ttsModel || ''))) {
+      out.ttsModel = tts.DEFAULT_ALIYUN_MODEL;
+    }
+    if (!out.voiceCloneTargetModel) out.voiceCloneTargetModel = tts.DEFAULT_ALIYUN_CLONE_MODEL;
+    return out;
+  };
   if (!locked && tts.configured(s)) {
-    return Object.assign({}, s, { _ttsSourceMode: 'tenant', _ttsTenantKeyLocked: false });
+    return Object.assign(normalizeSplit(s), { _ttsSourceMode: 'tenant', _ttsTenantKeyLocked: false });
   }
   const allowPool = s.allowPlatformKeyPool !== false && !(opts && opts.noFallback);
   if (!allowPool) return Object.assign({}, s, { _ttsSourceMode: 'none', _ttsTenantKeyLocked: locked });
   if (tts.configured(ps)) {
-    return Object.assign({}, s, {
+    return Object.assign(normalizeSplit(Object.assign({}, s, {
       ttsProvider: ps.ttsProvider,
       ttsBaseUrl: ps.ttsBaseUrl,
       ttsApiKey: ps.ttsApiKey,
       ttsModel: ps.ttsModel,
       ttsVoice: s.ttsVoice || ps.ttsVoice,
       ttsFormat: s.ttsFormat || ps.ttsFormat || 'mp3',
-      voiceCloneTargetModel: s.voiceCloneTargetModel || ps.voiceCloneTargetModel,
+      // 平台池模式下克隆目标以平台池为准，不让租户旧值（如 cosyvoice-v2）覆盖分流口径
+      voiceCloneTargetModel: ps.voiceCloneTargetModel,
+    })), {
       _ttsSourceMode: 'platform',
       _ttsTenantKeyLocked: locked,
     });
@@ -728,6 +740,8 @@ async function synthesizeFor(text, opts) {
   const tid = o.tenantId || PLATFORM_TENANT;
   let settings = {};
   let voice = o.voice;
+  let voiceKind = 'system';
+  let cloneRecordModel = '';
   let unmappedPreset = false;
   let cloneNotReady = false;
   try {
@@ -740,7 +754,11 @@ async function synthesizeFor(text, opts) {
        */
       if (voice) {
         const vc = (DB.voiceClones || []).find((x) => x.id === voice || x.providerVoiceId === voice);
-        if (vc && vc.providerVoiceId) voice = vc.providerVoiceId;
+        if (vc && vc.providerVoiceId) {
+          voice = vc.providerVoiceId;
+          voiceKind = 'clone';
+          cloneRecordModel = vc.providerModel || vc.cloneTargetModel || vc.targetModel || '';
+        }
         else if (vc && vc.providerVoices) {
           // 系统预置音色：按当前 TTS 服务商取映射的厂商音色 ID；无映射不发本地 id
           //（厂商必然 400 拒绝、静默无声），也不拿别的音色冒充，直接降级并给出原因。
@@ -756,6 +774,17 @@ async function synthesizeFor(text, opts) {
   if (unmappedPreset) return { ok: false, reason: '该音色暂不可试听' };
   if (cloneNotReady) return { ok: false, reason: '克隆音色尚未就绪，请稍后再试或换一个音色' };
   if (!tts.configured(settings)) return ttsFail('TTS 未配置 tenant=' + tid, '平台池与租户自配均无可用 TTS Key（sourceMode=' + (settings._ttsSourceMode || 'none') + '）');
+  // 双模型分流（仅 aliyun）：系统音色 v3-flash，克隆音色按记录/推断/历史配置走其克隆模型（默认 v3.5-flash）
+  let synthesisModel = '';
+  if (tts.pickConfig(settings).provider === 'aliyun') {
+    synthesisModel = tts.resolveAliyunSynthesisModel({
+      voiceKind,
+      voiceId: voice,
+      recordModel: cloneRecordModel,
+      cloneTargetModel: settings.voiceCloneTargetModel,
+    });
+    settings = Object.assign({}, settings, { ttsModel: synthesisModel });
+  }
   const ext = String(settings.ttsFormat || 'mp3').replace(/^\./, '') || 'mp3';
 
   const r = await tts.synthesize({
@@ -806,6 +835,8 @@ async function synthesizeFor(text, opts) {
     ok: true,
     url: '/api/live/audio/' + encodeURIComponent(fname) + '?sig=' + sampleSig(fname),
     provider: r.provider || '',
+    model: r.model || synthesisModel || '',
+    voiceKind,
     file: fname,
     cached: !!r.cached,
     billableChars: Number(r.billableChars) || 0,
@@ -1216,8 +1247,8 @@ function blankTenantData(companyName, adminUser, brand) {
 
   if (companyName !== '平台控制台') {
     base.voiceClones = [
-      { id: uid(), name: '晓雅（甜美女主播）', role: '主播', gender: '女声', language: '中文', dialect: '普通话', engine: '系统内置', scope: '私密', duration: '系统内置', status: '训练完成', mode: 'builtin', providerVoices: { aliyun: 'longxiaochun', openai: 'nova' }, createdAt: now() },
-      { id: uid(), name: '沉稳男助播', role: '助播', gender: '男声', language: '中文', dialect: '普通话', engine: '系统内置', scope: '私密', duration: '系统内置', status: '训练完成', mode: 'builtin', providerVoices: { aliyun: 'longshu', openai: 'onyx' }, createdAt: now() }
+      { id: uid(), name: '晓雅（甜美女主播）', role: '主播', gender: '女声', language: '中文', dialect: '普通话', engine: '系统内置', scope: '私密', duration: '系统内置', status: '训练完成', mode: 'builtin', providerVoices: { aliyun: 'longxiaochun_v3', openai: 'nova' }, createdAt: now() },
+      { id: uid(), name: '沉稳男助播', role: '助播', gender: '男声', language: '中文', dialect: '普通话', engine: '系统内置', scope: '私密', duration: '系统内置', status: '训练完成', mode: 'builtin', providerVoices: { aliyun: 'longshu_v3', openai: 'onyx' }, createdAt: now() }
     ];
     // 系统预置音色目录（带货/普通话/方言/多语种/特色），新租户开箱即有
     voicePresets.ensurePresets(base.voiceClones, uid, now);
@@ -2657,7 +2688,7 @@ async function handleAction(action, p, req) {
         engine: sampleFile ? '声音克隆' : '系统内置', scope: p.scope || '私密',
         duration: p.duration || (sampleBytes ? Math.round(sampleBytes / 16000) + '秒' : '8秒'),
         sampleFile, sampleSeconds: Number(p.sampleSeconds) || 0,
-        provider: '', providerVoiceId: '', requestId: '',
+        provider: '', providerVoiceId: '', providerModel: '', requestId: '',
         mode: cap.mode, status: '训练中', statusMessage: '', failReason: '',
         trainCount: 0, samples: sampleFile ? [{ file: sampleFile, seconds: Number(p.sampleSeconds) || 0, addedAt: now() }] : [],
         createdAt: now(), trainedAt: '',
@@ -2670,12 +2701,13 @@ async function handleAction(action, p, req) {
         sampleFile, dataDir: DATA_DIR,
         sampleSeconds: item.sampleSeconds,
         denoise: p.denoise !== false,
-        targetModel: settings.voiceCloneTargetModel || '',
+        targetModel: settings.voiceCloneTargetModel || tts.DEFAULT_ALIYUN_CLONE_MODEL,
         settings,
       });
 
       item.mode = r.mode;
       item.provider = r.provider || '';
+      item.providerModel = r.targetModel || settings.voiceCloneTargetModel || tts.DEFAULT_ALIYUN_CLONE_MODEL;
       item.requestId = r.requestId || '';
       if (r.ok) {
         item.providerVoiceId = r.providerVoiceId || r.voiceId || '';
@@ -2739,7 +2771,7 @@ async function handleAction(action, p, req) {
         sampleFile: up.file, dataDir: DATA_DIR,
         sampleSeconds: Number(p.sampleSeconds) || 0,
         denoise: p.denoise !== false,
-        targetModel: settings.voiceCloneTargetModel || '',
+        targetModel: settings.voiceCloneTargetModel || tts.DEFAULT_ALIYUN_CLONE_MODEL,
         settings,
       });
 
@@ -2751,6 +2783,7 @@ async function handleAction(action, p, req) {
       item.lastRetrainAt = now();
       item.mode = r.mode || item.mode;
       item.provider = r.provider || item.provider;
+      if (r.mode === 'real') item.providerModel = r.targetModel || settings.voiceCloneTargetModel || tts.DEFAULT_ALIYUN_CLONE_MODEL;
       item.requestId = r.requestId || item.requestId;
       if (r.ok && r.mode === 'real') {
         if (r.providerVoiceId || r.voiceId) item.providerVoiceId = r.providerVoiceId || r.voiceId;
@@ -2807,7 +2840,7 @@ async function handleAction(action, p, req) {
       const mapped = !isPreset || !!mappedId;
       const hasRealTts = String(resolved.ttsProvider || resolved.provider || '').trim() && String(resolved.ttsApiKey || resolved.apiKey || '').trim();
       let voice = item ? (item.providerVoiceId || mappedId || item.id) : String((DB.settings || {}).ttsVoice || '');
-      if (isPreset && !mappedId && !item.providerVoiceId && hasRealTts) voice = String(resolved.ttsVoice || (DB.settings || {}).ttsVoice || 'longxiaochun');
+      if (isPreset && !mappedId && !item.providerVoiceId && hasRealTts) voice = String(resolved.ttsVoice || (DB.settings || {}).ttsVoice || 'longxiaochun_v3');
       const cur = store.context() || {};
       const r = (isPreset && !mappedId && !item.providerVoiceId && !hasRealTts) ? null : await synthesizeFor(text, {
         voice,
@@ -6556,7 +6589,7 @@ const server = http.createServer(async (req, res) => {
             ttsVoice: s.ttsVoice || '',
             ttsFormat: s.ttsFormat || 'mp3',
             ttsApiKey: s.ttsApiKey ? '******' : '',
-            voiceCloneTargetModel: s.voiceCloneTargetModel || tts.DEFAULT_ALIYUN_MODEL,
+            voiceCloneTargetModel: s.voiceCloneTargetModel || tts.DEFAULT_ALIYUN_CLONE_MODEL,
             ttsReady: tts.configured(s),
             allowTenantTtsKey: s.allowTenantTtsKey === true,
             allowSelfRegister: s.allowSelfRegister === true,

@@ -17,10 +17,11 @@ function makeTmpDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'zx-tts-'));
 }
 
-test('tts: 默认百炼模型为 cosyvoice-v3.5-flash 且多音字规则替换准确', () => {
-  assert.equal(tts.DEFAULT_ALIYUN_MODEL, 'cosyvoice-v3.5-flash');
+test('tts: 默认百炼模型为 cosyvoice-v3-flash（支持系统音色）且多音字规则替换准确', () => {
+  assert.equal(tts.DEFAULT_ALIYUN_MODEL, 'cosyvoice-v3-flash');
+  assert.equal(tts.DEFAULT_ALIYUN_VOICE, 'longxiaochun_v3');
   const d = tts.describe({ ttsProvider: 'aliyun', ttsApiKey: 'sk-test' });
-  assert.equal(d.model, 'cosyvoice-v3.5-flash');
+  assert.equal(d.model, 'cosyvoice-v3-flash');
 
   const r = tts.applyPolyphoneRules('重要活动今天重新开场，行业领先', '重=chong2, 行=hang2');
   assert.equal(r.applied, 2);
@@ -66,7 +67,7 @@ test('tts: synthesize 透传方言 instruction、支持两步音频下载，并�
     });
   };
 
-  const cfg = { ttsProvider: 'aliyun', ttsApiKey: 'sk-test', ttsVoice: 'longxiaochun', ttsRetries: 0 };
+  const cfg = { ttsProvider: 'aliyun', ttsApiKey: 'sk-test', ttsVoice: 'longxiaochun_v3', ttsRetries: 0 };
   const r1 = await tts.synthesize({
     text: '欢迎来到直播间',
     dialect: '四川',
@@ -80,7 +81,9 @@ test('tts: synthesize 透传方言 instruction、支持两步音频下载，并�
   assert.ok(r1.billableChars > 0);
   assert.equal(r1.appliedPolyphone, 1);
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].body.model, 'cosyvoice-v3.5-flash');
+  assert.equal(calls[0].body.model, 'cosyvoice-v3-flash');
+  assert.equal(calls[0].url, 'https://dashscope.aliyuncs.com/api/v1/services/audio/tts/SpeechSynthesizer');
+  assert.equal(calls[0].body.input.voice, 'longxiaochun_v3');
   assert.match(calls[0].body.input.instruction, /四川/);
   assert.equal(calls[0].body.input.language_hints, undefined, '中文默认不强制传 language_hints');
 

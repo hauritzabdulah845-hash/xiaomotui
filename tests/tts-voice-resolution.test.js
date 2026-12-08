@@ -33,7 +33,7 @@ function tinyWav() {
   return buf;
 }
 const WAV = tinyWav();
-const VALID_VOICES = ['longxiaochun', 'longxiaoxia', 'longshu', 'longyichen', 'nova', 'onyx'];
+const VALID_VOICES = ['longxiaochun_v3', 'longxiaoxia_v3', 'longshu_v3', 'longyichen_v3', 'nova', 'onyx'];
 const mockHits = [];
 
 let mock = null;
@@ -66,7 +66,7 @@ async function setPoolKey(key) {
     body: {
       aiProvider: 'local', aiBaseUrl: '', aiModel: '', aiApiKey: '',
       ttsProvider: 'aliyun', ttsBaseUrl: MOCK, ttsApiKey: key,
-      ttsModel: 'cosyvoice-v3.5-flash', ttsVoice: 'longxiaochun', voiceCloneTargetModel: 'cosyvoice-v2',
+      ttsModel: 'cosyvoice-v3-flash', ttsVoice: 'longxiaochun_v3', voiceCloneTargetModel: 'cosyvoice-v3-flash',
     },
   });
 }
@@ -78,7 +78,7 @@ test.before(async () => {
       res.writeHead(200, { 'Content-Type': 'audio/wav', 'Content-Length': WAV.length });
       return res.end(WAV);
     }
-    if (req2.method === 'POST' && u.pathname === '/api/v1/services/aigc/multimodal-generation/generation') {
+    if (req2.method === 'POST' && u.pathname === '/api/v1/services/audio/tts/SpeechSynthesizer') {
       let body = '';
       req2.on('data', (c) => { body += c; });
       req2.on('end', () => {
