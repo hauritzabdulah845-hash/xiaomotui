@@ -297,6 +297,86 @@
     }[e && e.name] || ('无法访问麦克风：' + ((e && e.message) || '未知错误') + (fallbackAction ? '。可改用「' + fallbackAction + '」' : ''));
   }
 
+  /**
+   * 克隆样本录音控制器（克隆新声音/替换已有/克隆弹窗三处共用）：
+   * 壳内优先原生录音（AudioRecord 录 WAV 回传，绕开 WebView getUserMedia
+   * 在部分机型系统已授权仍 NotAllowedError 的问题），浏览器/旧壳保留
+   * getUserMedia + MediaRecorder 兜底。录好经 onSample({dataUrl,ext,seconds}) 交回。
+   */
+  function attachSampleRecorder({ btn, idleText, setState, tickSuffix, onSample }) {
+    let webRec = null, chunks = [], timer = null, startedAt = 0, nativeOn = false;
+    const setBtn = (t) => { if (btn) btn.textContent = t; };
+    const tickText = (sec) => '录音中… ' + sec + 's' + (tickSuffix ? tickSuffix(sec) : '');
+    function stop() {
+      if (timer) { clearInterval(timer); timer = null; }
+      if (nativeOn) {
+        nativeOn = false;
+        try { window.ZX_SHELL.stopRecordSample(); } catch (e) { /* 旧壳无此接口 */ }
+      }
+      if (webRec && webRec.state === 'recording') webRec.stop();
+      setBtn('● 重新录音');
+    }
+    function cancel() {
+      if (timer) { clearInterval(timer); timer = null; }
+      if (nativeOn) {
+        nativeOn = false;
+        try { window.ZX_SHELL.cancelRecordSample(); } catch (e) { /* 旧壳无此接口 */ }
+      }
+      if (webRec && webRec.state === 'recording') webRec.stop();
+    }
+    async function toggle() {
+      if (nativeOn || (webRec && webRec.state === 'recording')) { stop(); return; }
+      if (window.ZX_SHELL && typeof window.ZX_SHELL.supportsNativeRecord === 'function'
+        && window.ZX_SHELL.supportsNativeRecord()) {
+        nativeOn = true;
+        startedAt = Date.now();
+        setBtn('■ 停止录音');
+        setState(tickText(0));
+        try {
+          const sample = await window.ZX_SHELL.recordSample({
+            maxSeconds: 45,
+            onTick: (ms) => { if (nativeOn) setState(tickText(Math.round(ms / 1000))); },
+          });
+          nativeOn = false;
+          setBtn('● 重新录音');
+          onSample(sample);
+        } catch (e) {
+          nativeOn = false;
+          setBtn(idleText);
+          if (!(e && e.reason === 'cancelled')) toast(micErrText(e, '上传音频'));
+        }
+        return;
+      }
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        return toast('当前环境不支持录音，请点击上方上传音频');
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+        chunks = [];
+        webRec = new MediaRecorder(stream);
+        webRec.ondataavailable = (ev) => { if (ev.data && ev.data.size) chunks.push(ev.data); };
+        webRec.onstop = async () => {
+          stream.getTracks().forEach((tr) => tr.stop());
+          const blob = new Blob(chunks, { type: webRec.mimeType || 'audio/webm' });
+          const dataUrl = await blobToDataUrl(blob);
+          const secs = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+          onSample({ dataUrl, ext: blob.type.includes('mp4') ? 'm4a' : 'mp3', seconds: secs });
+        };
+        webRec.start();
+        startedAt = Date.now();
+        setBtn('■ 停止录音');
+        setState(tickText(0));
+        timer = setInterval(() => {
+          const sec = Math.round((Date.now() - startedAt) / 1000);
+          setState(tickText(sec));
+          if (sec >= 45) stop();
+        }, 500);
+      } catch (e) { toast(micErrText(e, '上传音频')); }
+    }
+    if (btn) btn.onclick = toggle;
+    return { stop, cancel, isRecording: () => nativeOn || !!(webRec && webRec.state === 'recording') };
+  }
+
   let sheetLocked = false;
   function openSheet(title, bodyHTML, footHTML, onMount, opts) {
     sheetLocked = !!(opts && opts.locked);
@@ -4452,7 +4532,6 @@
 
       if (clonedVoices.length) {
         let repSample = null;
-        let repRecorder = null, repChunks = [], repTimer = null, repStart = 0;
         const sel = $('#repVoiceSel');
         const subBtn = $('#repSubmitBtn');
         sel.onchange = () => {
@@ -4471,40 +4550,17 @@
           $('#repDropTitle').textContent = '已选择：' + f.name;
           $('#repPreview').innerHTML = `<audio controls src="${dataUrl}" style="width:100%;height:34px"></audio>`;
         };
-        const stopRepRec = () => {
-          if (repTimer) { clearInterval(repTimer); repTimer = null; }
-          if (repRecorder && repRecorder.state === 'recording') repRecorder.stop();
-          if ($('#repRecBtn')) $('#repRecBtn').textContent = '● 重新录音';
-        };
-        $('#repRecBtn').onclick = async () => {
-          if (repRecorder && repRecorder.state === 'recording') { stopRepRec(); return; }
-          if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return toast('当前环境不支持录音，请点击上方上传音频');
-          try {
-            const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
-            repChunks = [];
-            repRecorder = new MediaRecorder(stream);
-            repRecorder.ondataavailable = (ev) => { if (ev.data && ev.data.size) repChunks.push(ev.data); };
-            repRecorder.onstop = async () => {
-              stream.getTracks().forEach((tr) => tr.stop());
-              const blob = new Blob(repChunks, { type: repRecorder.mimeType || 'audio/webm' });
-              const dataUrl = await blobToDataUrl(blob);
-              const secs = Math.max(1, Math.round((Date.now() - repStart) / 1000));
-              repSample = { dataUrl, ext: blob.type.includes('mp4') ? 'm4a' : 'mp3', seconds: secs };
-              $('#repRecState').textContent = '已录制 ' + secs + ' 秒';
-              $('#repDropTitle').textContent = '已录制麦克风人声（' + secs + ' 秒）';
-              $('#repPreview').innerHTML = `<audio controls src="${dataUrl}" style="width:100%;height:34px"></audio>`;
-            };
-            repRecorder.start();
-            repStart = Date.now();
-            $('#repRecBtn').textContent = '■ 停止录音';
-            $('#repRecState').textContent = '录音中… 0s';
-            repTimer = setInterval(() => {
-              const sec = Math.round((Date.now() - repStart) / 1000);
-              if ($('#repRecState')) $('#repRecState').textContent = '录音中… ' + sec + 's';
-              if (sec >= 45) stopRepRec();
-            }, 500);
-          } catch (e) { toast(micErrText(e, '上传音频')); }
-        };
+        attachSampleRecorder({
+          btn: $('#repRecBtn'),
+          idleText: '● 直接麦克风录音',
+          setState: (t) => { if ($('#repRecState')) $('#repRecState').textContent = t; },
+          onSample: (s) => {
+            repSample = s;
+            if ($('#repRecState')) $('#repRecState').textContent = '已录制 ' + s.seconds + ' 秒';
+            if ($('#repDropTitle')) $('#repDropTitle').textContent = '已录制麦克风人声（' + s.seconds + ' 秒）';
+            if ($('#repPreview')) $('#repPreview').innerHTML = `<audio controls src="${s.dataUrl}" style="width:100%;height:34px"></audio>`;
+          },
+        });
         subBtn.onclick = async () => {
           if (!repSample) return toast('请先上传或录制新的人声样本');
           subBtn.disabled = true; subBtn.textContent = '提交替换中…';
@@ -4601,7 +4657,6 @@
 
     let chosenGender = '男声';
     let sample = null;
-    let recorder = null, chunks = [], timer = null, startedAt = 0;
 
     $$('[data-vctab]', box).forEach((b) => {
       b.onclick = () => { STATE.voiceCloneTab = b.dataset.vctab; renderStudioTab(); };
@@ -4635,43 +4690,18 @@
       $('#vciPreview').innerHTML = `<audio controls src="${dataUrl}" style="width:100%;height:34px"></audio>`;
     };
 
-    const stopRec = () => {
-      if (timer) { clearInterval(timer); timer = null; }
-      if (recorder && recorder.state === 'recording') recorder.stop();
-      if ($('#vciRecBtn')) $('#vciRecBtn').textContent = '● 重新录音';
-    };
-
-    $('#vciRecBtn').onclick = async () => {
-      if (recorder && recorder.state === 'recording') { stopRec(); return; }
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        return toast('当前环境不支持录音，请点击上方上传音频');
-      }
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
-        chunks = [];
-        recorder = new MediaRecorder(stream);
-        recorder.ondataavailable = (ev) => { if (ev.data && ev.data.size) chunks.push(ev.data); };
-        recorder.onstop = async () => {
-          stream.getTracks().forEach((tr) => tr.stop());
-          const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
-          const dataUrl = await blobToDataUrl(blob);
-          const secs = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
-          sample = { dataUrl, ext: blob.type.includes('mp4') ? 'm4a' : 'mp3', seconds: secs };
-          $('#vciRecState').textContent = '已录制 ' + secs + ' 秒';
-          $('#vciDropTitle').textContent = '已录制麦克风人声（' + secs + ' 秒）';
-          $('#vciPreview').innerHTML = `<audio controls src="${dataUrl}" style="width:100%;height:34px"></audio>`;
-        };
-        recorder.start();
-        startedAt = Date.now();
-        $('#vciRecBtn').textContent = '■ 停止录音';
-        $('#vciRecState').textContent = '录音中… 0s';
-        timer = setInterval(() => {
-          const sec = Math.round((Date.now() - startedAt) / 1000);
-          if ($('#vciRecState')) $('#vciRecState').textContent = '录音中… ' + sec + 's' + (sec > 30 ? '（建议 10~15 秒）' : '');
-          if (sec >= 45) stopRec();
-        }, 500);
-      } catch (e) { toast(micErrText(e, '上传音频')); }
-    };
+    attachSampleRecorder({
+      btn: $('#vciRecBtn'),
+      idleText: '● 直接麦克风录音',
+      setState: (t) => { if ($('#vciRecState')) $('#vciRecState').textContent = t; },
+      tickSuffix: (sec) => (sec > 30 ? '（建议 10~15 秒）' : ''),
+      onSample: (s) => {
+        sample = s;
+        if ($('#vciRecState')) $('#vciRecState').textContent = '已录制 ' + s.seconds + ' 秒';
+        if ($('#vciDropTitle')) $('#vciDropTitle').textContent = '已录制麦克风人声（' + s.seconds + ' 秒）';
+        if ($('#vciPreview')) $('#vciPreview').innerHTML = `<audio controls src="${s.dataUrl}" style="width:100%;height:34px"></audio>`;
+      },
+    });
 
     $('#vciSubmitBtn').onclick = async () => {
       const name = $('#vciName').value.trim();
@@ -4816,47 +4846,20 @@
       `<button class="m-btn block" id="vcCancel">取消</button><button class="m-btn primary block" id="vcOk">提交复刻</button>`,
       () => {
         let sample = null;      // { dataUrl, ext, seconds }
-        let recorder = null, chunks = [], timer = null, startedAt = 0;
 
-        $('#vcCancel').onclick = () => { stopRec(); closeSheet(); };
+        const recCtrl = attachSampleRecorder({
+          btn: $('#vcRec'),
+          idleText: '● 开始录音',
+          setState: (t) => { if ($('#vcRecState')) $('#vcRecState').textContent = t; },
+          tickSuffix: (sec) => (sec > 30 ? '（超长，建议 10s 左右）' : ''),
+          onSample: (s) => {
+            sample = s;
+            if ($('#vcRecState')) $('#vcRecState').textContent = '已录制 ' + s.seconds + ' 秒';
+            if ($('#vcPreview')) $('#vcPreview').innerHTML = `<audio controls src="${s.dataUrl}" style="width:100%;height:34px"></audio>`;
+          },
+        });
 
-        $('#vcRec').onclick = async () => {
-          if (recorder && recorder.state === 'recording') { stopRec(); return; }
-          if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-            toast('当前环境不支持录音，请改用「上传音频」'); return;
-          }
-          try {
-            const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
-            chunks = [];
-            recorder = new MediaRecorder(stream);
-            recorder.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
-            recorder.onstop = async () => {
-              stream.getTracks().forEach((t) => t.stop());
-              const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
-              const dataUrl = await blobToDataUrl(blob);
-              sample = { dataUrl, ext: (blob.type.includes('mp4') ? 'm4a' : 'mp3'), seconds: Math.round((Date.now() - startedAt) / 1000) };
-              $('#vcRecState').textContent = '已录制 ' + sample.seconds + ' 秒';
-              $('#vcPreview').innerHTML = `<audio controls src="${dataUrl}" style="width:100%;height:34px"></audio>`;
-            };
-            recorder.start();
-            startedAt = Date.now();
-            $('#vcRec').textContent = '■ 停止录音';
-            $('#vcRecState').textContent = '录音中… 0s';
-            timer = setInterval(() => {
-              const sec = Math.round((Date.now() - startedAt) / 1000);
-              $('#vcRecState').textContent = '录音中… ' + sec + 's' + (sec > 30 ? '（超长，建议 10s 左右）' : '');
-              if (sec >= 45) stopRec();
-            }, 500);
-          } catch (e) {
-            toast(micErrText(e, '上传音频'));
-          }
-        };
-
-        function stopRec() {
-          if (timer) { clearInterval(timer); timer = null; }
-          if (recorder && recorder.state === 'recording') recorder.stop();
-          $('#vcRec').textContent = '● 重新录音';
-        }
+        $('#vcCancel').onclick = () => { recCtrl.cancel(); closeSheet(); };
 
         $('#vcUpload').onclick = () => $('#vcFile').click();
         $('#vcFile').onchange = async (e) => {

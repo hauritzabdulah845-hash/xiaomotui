@@ -14,6 +14,7 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.WindowManager
 import android.webkit.PermissionRequest
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -44,12 +45,29 @@ class MainActivity : AppCompatActivity() {
     private var micSettingsGuided = false
     // 点「开启避让」时权限未授：先申请，授权回来自动启动原生电平采集
     private var pendingMicStart = false
+    // 克隆原生录音：权限未授时先申请，授权回来自动开始录
+    private var pendingCloneRecord = false
+    private var pendingCloneMaxSeconds = 45
+    private val cloneRecorder by lazy {
+        CloneRecorder(this) { payload ->
+            runOnUiThread {
+                web.evaluateJavascript(
+                    "window.ZX_SHELL_CALLBACK && window.ZX_SHELL_CALLBACK(" +
+                        JSONObject.quote(payload.toString()) + ")",
+                    null
+                )
+            }
+        }
+    }
+    // H5 file input 的回调：onShowFileChooser 存下，onActivityResult 回填/取消
+    private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var floatActionReceiver: BroadcastReceiver? = null
     private var pendingFloatText: String? = null
 
     private val REQ_AUDIO = 2001
     private val REQ_OVERLAY = 2003
     private val REQ_AUDIO_PROACTIVE = 2004
+    private val REQ_FILE_CHOOSER = 2005
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -144,6 +162,43 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPermissionRequestCanceled(request: PermissionRequest) {
                 pendingAudioPermissions.remove(request)
+            }
+
+            /**
+             * H5 file input（克隆上传样本/营业执照/商品图/碎音频等）：
+             * 不实现这个回调，WebView 里点上传按钮毫无反应（真机实测）。
+             * 按 accept 类型拉系统文件选择，选完回传 Uri 列表，取消回传 null。
+             */
+            override fun onShowFileChooser(
+                webView: WebView,
+                filePathCallback: ValueCallback<Array<Uri>>,
+                fileChooserParams: FileChooserParams
+            ): Boolean {
+                // 上一次还没结算的回调先取消，避免 H5 侧 file input 卡死
+                this@MainActivity.filePathCallback?.onReceiveValue(null)
+                this@MainActivity.filePathCallback = filePathCallback
+                val acceptTypes = fileChooserParams.acceptTypes
+                    .map { it.trim() }.filter { it.isNotEmpty() }
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    // 单一类型（如 audio/*、image/*）直接作 type；多类型用 EXTRA_MIME_TYPES 过滤
+                    type = if (acceptTypes.size == 1) acceptTypes[0] else "*/*"
+                    if (acceptTypes.size > 1) {
+                        putExtra(Intent.EXTRA_MIME_TYPES, acceptTypes.toTypedArray())
+                    }
+                    if (fileChooserParams.mode == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    }
+                }
+                return try {
+                    startActivityForResult(intent, REQ_FILE_CHOOSER)
+                    true
+                } catch (e: Exception) {
+                    this@MainActivity.filePathCallback = null
+                    filePathCallback.onReceiveValue(null)
+                    Toast.makeText(this@MainActivity, "无法打开文件选择，请检查系统文件管理器", Toast.LENGTH_LONG).show()
+                    true
+                }
             }
         }
 
@@ -295,6 +350,51 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Exception) { /* Service 未运行则本就没在采集 */ }
     }
 
+    /**
+     * 音色克隆原生录音（由 ShellBridge 调用）：绕开 WebView getUserMedia，
+     * AudioRecord 录 WAV 分片回 H5。未授权先弹系统申请，授权回来自动开始，
+     * 被拒经 cloneRecordState error 把原因说清回给 H5。
+     */
+    fun startCloneRecord(maxSeconds: Int) {
+        runOnUiThread {
+            if (micGranted()) {
+                cloneRecorder.start(maxSeconds)
+            } else {
+                pendingCloneRecord = true
+                pendingCloneMaxSeconds = maxSeconds
+                if (!audioPermissionRequestInFlight) {
+                    audioPermissionRequestInFlight = true
+                    ActivityCompat.requestPermissions(
+                        this, arrayOf(Manifest.permission.RECORD_AUDIO), REQ_AUDIO_PROACTIVE)
+                }
+            }
+        }
+    }
+
+    fun stopCloneRecord() {
+        pendingCloneRecord = false
+        cloneRecorder.stop()
+    }
+
+    fun cancelCloneRecord() {
+        pendingCloneRecord = false
+        cloneRecorder.cancel()
+    }
+
+    private fun notifyCloneRecordError(reason: String, message: String) {
+        val payload = JSONObject()
+            .put("type", "cloneRecordState")
+            .put("state", "error")
+            .put("reason", reason)
+            .put("message", message)
+            .toString()
+        web.evaluateJavascript(
+            "window.ZX_SHELL_CALLBACK && window.ZX_SHELL_CALLBACK(" +
+                JSONObject.quote(payload) + ")",
+            null
+        )
+    }
+
     private fun startMicService() {
         val intent = Intent(this, LiveService::class.java).apply {
             action = LiveService.ACTION_MIC_START
@@ -397,6 +497,17 @@ class MainActivity : AppCompatActivity() {
                 )
             }
         }
+        if (pendingCloneRecord) {
+            pendingCloneRecord = false
+            if (granted) {
+                cloneRecorder.start(pendingCloneMaxSeconds)
+            } else {
+                notifyCloneRecordError(
+                    "permission",
+                    "麦克风权限未授权，请到系统设置→应用→智讯云播→权限，允许「麦克风」后重试，或改用上传音频"
+                )
+            }
+        }
         if (!granted) {
             // 永久拒绝（不再询问）时系统不会再弹窗，直接引导到应用设置页手动开启
             val permanent = !ActivityCompat.shouldShowRequestPermissionRationale(
@@ -416,6 +527,18 @@ class MainActivity : AppCompatActivity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_FILE_CHOOSER) {
+            // 文件选择结果回填 H5 file input；取消/无结果回传 null，input 才能再次触发
+            val callback = filePathCallback
+            filePathCallback = null
+            val uris = if (resultCode == RESULT_OK) {
+                WebChromeClient.FileChooserParams.parseResult(resultCode, data)
+            } else {
+                null
+            }
+            callback?.onReceiveValue(uris)
+            return
+        }
         if (requestCode != REQ_OVERLAY) return
         // 悬浮窗权限刚授予：自动把之前用户点的悬浮球补开，否则用户授权回来球也没出现
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && Settings.canDrawOverlays(this)) {
@@ -450,6 +573,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        cloneRecorder.cancel()
+        filePathCallback?.onReceiveValue(null)
+        filePathCallback = null
         LiveService.micEventListener = null
         AppUpdater.cleanup(this)
         floatActionReceiver?.let { unregisterReceiver(it) }
