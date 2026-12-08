@@ -19,6 +19,46 @@
     return String(iso).replace('T', ' ').slice(0, 16);
   };
 
+  /* 密码框眼睛按钮：只切换当前输入内容的显示/隐藏；已保存密码是哈希，无法查看明文。 */
+  function enhancePasswordFields(root) {
+    const scope = root && root.querySelectorAll ? root : document;
+    const inputs = [];
+    if (scope.matches && scope.matches('input[type="password"]')) inputs.push(scope);
+    scope.querySelectorAll('input[type="password"]').forEach((el) => inputs.push(el));
+    inputs.forEach((input) => {
+      if (!input.parentNode || input.dataset.passwordEye === '1') return;
+      input.dataset.passwordEye = '1';
+      const wrap = document.createElement('span');
+      wrap.className = 'password-wrap';
+      input.parentNode.insertBefore(wrap, input);
+      wrap.appendChild(input);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'password-eye';
+      btn.textContent = '显示';
+      btn.setAttribute('aria-label', '显示密码');
+      btn.setAttribute('aria-pressed', 'false');
+      btn.onclick = () => {
+        const show = input.type === 'password';
+        input.type = show ? 'text' : 'password';
+        btn.textContent = show ? '隐藏' : '显示';
+        btn.setAttribute('aria-label', show ? '隐藏密码' : '显示密码');
+        btn.setAttribute('aria-pressed', show ? 'true' : 'false');
+        input.focus();
+      };
+      wrap.appendChild(btn);
+    });
+  }
+  if (typeof MutationObserver !== 'undefined') {
+    const passwordEyeObserver = new MutationObserver((records) => {
+      records.forEach((record) => record.addedNodes.forEach((node) => {
+        if (node && node.nodeType === 1) enhancePasswordFields(node);
+      }));
+    });
+    passwordEyeObserver.observe(document.documentElement, { childList: true, subtree: true });
+  }
+  document.addEventListener('DOMContentLoaded', () => enhancePasswordFields(document));
+
   /* 线性 SVG 图标集（同线宽 1.8、同圆角，替代 emoji 功能图标） */
   const ic = (p) => '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + p + '</svg>';
   const IC = {
@@ -987,11 +1027,16 @@
           <label>新密码</label>
           <input class="form-input" id="fcNew" type="password" placeholder="${strict ? '如：XmLive@2026#99' : '如：258036（好记的数字即可）'}">
         </div>
+        <div class="form-field">
+          <label>再输一次</label>
+          <input class="form-input" id="fcNew2" type="password" placeholder="再次输入新密码">
+        </div>
         <button class="m-btn primary block" id="fcSubmitBtn">保存新密码并进入</button>
         <button class="m-btn block" id="fcLogoutBtn" style="margin-top:10px">切换其他账号</button>
       </div>
     `;
     $('#fcSubmitBtn').onclick = async () => {
+      if ($('#fcNew').value !== $('#fcNew2').value) return toast('两次输入的新密码不一致');
       try {
         const r = await api('/api/change-password', 'POST', {
           oldPassword: $('#fcOld').value,
@@ -6953,13 +6998,15 @@
       `
         <div class="form-field"><label>当前密码</label><input class="form-input" id="cpOld" type="password"></div>
         <div class="form-field"><label>新密码（${strict ? '至少 12 位，含三类字符' : '至少 6 位，可用数字'}）</label><input class="form-input" id="cpNew" type="password" placeholder="${strict ? '如：XmLive@2026#88' : '如：258036（好记的数字即可）'}"></div>
+        <div class="form-field"><label>再输一次</label><input class="form-input" id="cpNew2" type="password" placeholder="再次输入新密码"></div>
       `,
       `<button class="m-btn block" id="cpCancel">取消</button><button class="m-btn primary block" id="cpSave">更新密码</button>`,
       () => {
         $('#cpCancel').onclick = closeSheet;
         $('#cpSave').onclick = async () => {
+          if ($('#cpNew').value !== $('#cpNew2').value) return toast('两次输入的新密码不一致');
           try {
-            const r = await api('/api/action/changeOwnPassword', 'POST', {
+            const r = await api('/api/change-password', 'POST', {
               oldPassword: $('#cpOld').value,
               newPassword: $('#cpNew').value,
             });
@@ -7010,7 +7057,7 @@
           <div class="form-field"><label>管理员账号 *</label><input class="form-input" id="ntUser" placeholder="4-20位字母数字"></div>
           <div class="form-field"><label>套餐版本</label><select class="form-select" id="ntPlan"><option>标准</option><option>旗舰</option><option>试用</option></select></div>
         </div>
-        <div class="form-field"><label>初始密码 *（至少 6 位，可用数字）</label><input class="form-input" id="ntPass" value="Live@2026init"></div>
+        <div class="form-field"><label>初始密码 *（至少 6 位，可用数字）</label><input class="form-input" id="ntPass" type="password" value="Live@2026init"></div>
       `,
       `<button class="m-btn block" id="ntCancel">取消</button><button class="m-btn primary block" id="ntOk">立即开通</button>`,
       () => {

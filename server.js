@@ -50,6 +50,7 @@ const legalDocs = require('./lib/legal-docs');
 const barrageCol = require('./lib/barrage-collector');
 const liveSchedule = require('./lib/live-schedule');
 const fileLog = require('./lib/file-logger');
+const { redactAuditValue } = require('./lib/audit-redact');
 
 /** 声音槽位单价（算力/个）：purchaseVoiceSlot 扣费与前端展示共用一处口径 */
 const VOICE_SLOT_PRICE = 50;
@@ -3588,22 +3589,28 @@ async function handleAction(action, p, req) {
     case 'changeOwnPassword': {
       // 只能改自己的密码：以前这里在找不到 userId 时会退化成 DB.users[0]，
       // 等于给了一个「改掉超级管理员密码」的越权口子。
+      // 账号归属看 ctx.tenantId，不看当前正在查看的 dataTenant：平台超管
+      // 代入租户时 DB 指向被代入租户，若按 DB.users 找人会失败，甚至误改商户账号。
       const ctx0 = store.context() || {};
-      const u = DB.users.find(x => x.id === ctx0.userId);
-      if (!u) throw new Error('当前登录用户不存在，请重新登录');
-      if (!checkPwd(p.oldPassword || '', u.password)) throw new Error('原密码不正确');
-      const chk = pol.analyzePassword(p.newPassword, {
-        username: u.username, role: u.role, oldPassword: p.oldPassword,
-        brand: (DB.settings || {}).platformName || ''
-      });
-      if (!chk.ok) throw new Error('新密码不符合要求：' + pol.explain(chk));
-      u.password = hashPwd(p.newPassword);
-      u.pwdChangedAt = now();
-      u.pwdMustChange = false;
-      // 保留当前设备，其它设备全部失效：改密的常见动机就是「怀疑被盗」
-      const kicked = store.deleteUserSessions(u.id, ctx0.token || '');
-      saveDB();
-      return { ok: true, kicked, level: chk.level, msg: '密码已更新' + (kicked ? '，已在 ' + kicked + ' 台其它设备退出登录' : '') };
+      const accountTenant = ctx0.tenantId || ctx0.dataTenant;
+      if (!accountTenant || !ctx0.userId) throw new Error('当前登录用户不存在，请重新登录');
+      return withTenant(accountTenant, () => {
+        const u = (DB.users || []).find(x => x.id === ctx0.userId);
+        if (!u) throw new Error('当前登录用户不存在，请重新登录');
+        if (!checkPwd(p.oldPassword || '', u.password)) throw new Error('原密码不正确');
+        const chk = pol.analyzePassword(p.newPassword, {
+          username: u.username, role: u.role, oldPassword: p.oldPassword,
+          brand: (DB.settings || {}).platformName || ''
+        });
+        if (!chk.ok) throw new Error('新密码不符合要求：' + pol.explain(chk));
+        u.password = hashPwd(p.newPassword);
+        u.pwdChangedAt = now();
+        u.pwdMustChange = false;
+        // 保留当前设备，其它设备全部失效：改密的常见动机就是「怀疑被盗」
+        const kicked = store.deleteUserSessions(u.id, ctx0.token || '');
+        saveDB();
+        return { ok: true, kicked, level: chk.level, msg: '密码已更新' + (kicked ? '，已在 ' + kicked + ' 台其它设备退出登录' : '') };
+      }, { userId: ctx0.userId, username: ctx0.username, role: ctx0.role });
     }
     case 'platformCaps': {
       const rows = caps.listPlatforms();
@@ -4565,7 +4572,10 @@ function clientMeta(req) {
   const t = store.getTenant(ctx.dataTenant);
   const daysLeft = t && t.trialEndsAt ? Math.ceil((new Date(t.trialEndsAt) - Date.now()) / 86400000) : null;
   const trialExpired = !!(t && t.plan === '试用' && t.trialEndsAt && new Date(t.trialEndsAt) < new Date());
-  const me = (DB.users || []).find(x => x.id === ctx.userId);
+  const me = withTenant(ctx.tenantId, () => {
+    const hit = (DB.users || []).find(x => x.id === ctx.userId);
+    return hit ? JSON.parse(JSON.stringify(hit)) : null;
+  }, { userId: ctx.userId, username: ctx.username, role: ctx.role });
   const brand = brandWithPlatformFlags(req, { tenantId: ctx.dataTenant });
   return {
     tenant: t ? {
@@ -6725,7 +6735,7 @@ const server = http.createServer(async (req, res) => {
             ['name', 'plan', 'status', 'brandId', 'trialEndsAt', 'expireAt', 'note', 'contact'].forEach(k => { if (k in data) patch[k] = data[k]; });
             if (tid === PLATFORM_TENANT && 'status' in patch && patch.status !== '正常') throw new Error('平台租户不可停用');
             const out = store.updateTenant(tid, patch);
-            store.audit(ctx, '平台', '调整租户', out.name, JSON.stringify(patch).slice(0, 200), ctx.ip);
+            store.audit(ctx, '平台', '调整租户', out.name, JSON.stringify(redactAuditValue(patch)).slice(0, 200), ctx.ip);
             return json(res, 200, { code: 200, msg: '已更新', data: out });
           }
           if (!sub && req.method === 'DELETE') {
@@ -6960,7 +6970,7 @@ const server = http.createServer(async (req, res) => {
             return json(res, 403, { code: 403, msg: '生成卡密/派发直播位卡仅平台超管可执行，商家请兑换平台发放的卡密' });
           }
           const out = await handleAction(name, data, req);
-          store.audit(ctx, '动作', name, String(data.id || data.title || data.word || ''), JSON.stringify(data).slice(0, 300), ctx.ip);
+          store.audit(ctx, '动作', name, String(data.id || data.title || data.word || ''), JSON.stringify(redactAuditValue(data)).slice(0, 300), ctx.ip);
           return json(res, 200, { code: 200, data: out });
         }
 

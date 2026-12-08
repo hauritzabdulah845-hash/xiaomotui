@@ -97,6 +97,63 @@ function toast(msg) {
   const d = document.createElement('div'); d.className = 'toast'; d.textContent = msg;
   document.body.appendChild(d); setTimeout(() => d.remove(), 2600);
 }
+
+/* 密码框眼睛按钮：只切换当前输入内容的显示/隐藏；已保存密码是哈希，无法查看明文。 */
+function enhancePasswordFields(root) {
+  const scope = root && root.querySelectorAll ? root : document;
+  const inputs = [];
+  if (scope.matches && scope.matches('input[type="password"]')) inputs.push(scope);
+  scope.querySelectorAll('input[type="password"]').forEach((el) => inputs.push(el));
+  inputs.forEach((input) => {
+    if (!input.parentNode || input.dataset.passwordEye === '1') return;
+    input.dataset.passwordEye = '1';
+    const wrap = document.createElement('span');
+    wrap.className = 'password-wrap';
+    input.parentNode.insertBefore(wrap, input);
+    wrap.appendChild(input);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'password-eye';
+    btn.textContent = '显示';
+    btn.setAttribute('aria-label', '显示密码');
+    btn.setAttribute('aria-pressed', 'false');
+    btn.onclick = () => {
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      btn.textContent = show ? '隐藏' : '显示';
+      btn.setAttribute('aria-label', show ? '隐藏密码' : '显示密码');
+      btn.setAttribute('aria-pressed', show ? 'true' : 'false');
+      input.focus();
+    };
+    wrap.appendChild(btn);
+  });
+}
+if (typeof MutationObserver !== 'undefined') {
+  const passwordEyeObserver = new MutationObserver((records) => {
+    records.forEach((record) => record.addedNodes.forEach((node) => {
+      if (node && node.nodeType === 1) enhancePasswordFields(node);
+    }));
+  });
+  passwordEyeObserver.observe(document.documentElement, { childList: true, subtree: true });
+}
+document.addEventListener('DOMContentLoaded', () => enhancePasswordFields(document));
+
+function openChangePasswordModal() {
+  openForm('修改当前账号密码', [
+    F('oldPassword', '原密码', 'password', [], true),
+    F('newPassword', '新密码', 'password', [], true),
+    F('confirmPassword', '再输一次', 'password', [], true),
+  ], {}, async (v) => {
+    if (v.newPassword !== v.confirmPassword) throw new Error('两次输入的新密码不一致');
+    const d = await api('/api/change-password', 'POST', {
+      oldPassword: v.oldPassword,
+      newPassword: v.newPassword,
+    });
+    MUST_CHANGE = false;
+    toast((d && d.msg) || '密码已修改，其它设备已退出登录');
+    await reload();
+  });
+}
 function badge(v) {
   const s = String(v || '');
   const cls = /完成|成功|已收录|已激活|可用|启用|已发布|高意向|新线索/.test(s) ? 'ok'
@@ -494,6 +551,7 @@ async function doLogout() {
   toast('已退出登录');
 }
 $('#logoutBtn').onclick = doLogout;
+if ($('#changePasswordBtn')) $('#changePasswordBtn').onclick = openChangePasswordModal;
 
 /* ---------------- 全局音频试听 / 5秒复刻 / 实时 VU 电平表 ---------------- */
 let ACTIVE_AUDIO = null;
@@ -2656,10 +2714,10 @@ function usersHTML() {
     '<div class="panel table-wrap"><table><thead><tr><th>账号</th><th>姓名</th><th>角色</th><th>状态</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
 }
 function bindUsers() {
-  $('#addUser').onclick = () => openForm('新建用户', [F('username','账号'),F('password','初始密码'),F('name','姓名'),F('role','角色','select',['超级管理员','运营管理员','普通用户','仅查看'])], {}, async v => { await api('/api/action/createUser', 'POST', v); toast('用户已创建'); await reload(); });
-  $('#changePwd').onclick = () => openForm('修改密码', [F('oldPassword','原密码'),F('newPassword','新密码')], {}, async v => { await api('/api/action/changeOwnPassword', 'POST', v); toast('密码已修改，其它设备已退出登录'); });
+  $('#addUser').onclick = () => openForm('新建用户', [F('username','账号'),F('password','初始密码','password'),F('name','姓名'),F('role','角色','select',['超级管理员','运营管理员','普通用户','仅查看'])], {}, async v => { await api('/api/action/createUser', 'POST', v); toast('用户已创建'); await reload(); });
+  $('#changePwd').onclick = openChangePasswordModal;
   document.querySelectorAll('[data-toggle-user]').forEach(b => b.onclick = async () => { await api('/api/action/toggleUser', 'POST', { id: b.dataset.toggleUser }); await reload(); });
-  document.querySelectorAll('[data-pwd-user]').forEach(b => b.onclick = () => openForm('重置密码', [F('password','新密码')], {}, async v => { await api('/api/action/resetUserPassword', 'POST', Object.assign({ id: b.dataset.pwdUser }, v)); toast('密码已重置'); }));
+  document.querySelectorAll('[data-pwd-user]').forEach(b => b.onclick = () => openForm('重置密码', [F('password','新密码','password')], {}, async v => { await api('/api/action/resetUserPassword', 'POST', Object.assign({ id: b.dataset.pwdUser }, v)); toast('密码已重置'); }));
 }
 
 /* ---------------- 对账报表 ---------------- */
