@@ -138,6 +138,8 @@ assert.equal(draft.stream.length, 0);
 let child = null;
 let dataDir = '';
 let tenantToken = '';
+let tenantId = '';
+let adminToken = '';
 
 async function req(p, opts = {}) {
 const r = await fetch(BASE + p, {
@@ -169,9 +171,19 @@ stdio: ['ignore', 'pipe', 'pipe'],
 });
 child.stderr.on('data', () => {});
 await waitHealth();
+// 平台超管登录（首登改密），后面给测试租户补算力买第二个直播位
+const adm = await req('/api/login', { method: 'POST', body: { username: 'admin', password: '123456'}});
+assert.equal(adm.j.code, 200, 'admin 登录失败: ' + JSON.stringify(adm.j));
+adminToken = adm.data.token;
+if (adm.data.mustChangePassword) {
+await req('/api/change-password', { method: 'POST', token: adminToken, body: { oldPassword: '123456', newPassword: 'Adm!n2026xYz9'}});
+const relogin = await req('/api/login', { method: 'POST', body: { username: 'admin', password: 'Adm!n2026xYz9'}});
+adminToken = relogin.data.token;
+}
 const r = await req('/api/register', { method: 'POST', body: { companyName: '复制任务测试企业', username: 'copytask1', password: 'Kx9!mP4#qL7$vR'}});
 assert.equal(r.j.code, 200, '注册失败: ' + JSON.stringify(r.j));
 tenantToken = r.data.token;
+tenantId = r.data.tenant.id;
 });
 
 test.after(() => {
@@ -208,7 +220,9 @@ assert.equal(source.seatId, seatA.id, '源任务应落在直播位 A');
 assert.equal(source.status, '未开播');
 assert.equal(source.liveType, '团购');
 
-// 再买一个直播位作为复制目标（1000 算力 -> 500）
+// 再买一个直播位作为复制目标：试用只送 50 算力，先由平台补 500（模拟充值后购买）
+const grant = await req('/api/platform/grant', { method: 'POST', token: adminToken, body: { tenantId, grants: { compute: 500}, reason: '回归测试补算力'}});
+assert.equal(grant.j.code, 200, '平台补算力失败: ' + JSON.stringify(grant.j));
 const buy = await req('/api/action/purchaseLiveSeat', { method: 'POST', token: tenantToken, body: { count: 1}});
 assert.equal(buy.j.code, 200, '直购直播位失败: ' + JSON.stringify(buy.j));
 const seatB = buy.data.item;

@@ -846,7 +846,7 @@
     const br = STATE.brand || {};
     const bName = br.name || '智讯云播 · 直播语音';
     const bSlogan = br.slogan || '一人控多场 · AI 助播 · 8 种音频编排 · 实时弹幕场控';
-    const tr = br.trial || { days: 14, liveHours: 10, ttsChars: 130000 };
+    const tr = br.trial || { days: 14, liveHours: 2, ttsChars: 30000 };
     const brandCode = br.code || new URLSearchParams(location.search).get('brand') || '';
     /*
      * 平台开关「允许自助注册试用」默认关（人工模式，账号由平台开通）。
@@ -7012,7 +7012,7 @@
         </div>
         <div class="form-field"><label>初始密码 *（至少 6 位，可用数字）</label><input class="form-input" id="ntPass" value="Live@2026init"></div>
       `,
-      `<button class="m-btn block" id="ntCancel">取消</button><button class="m-btn primary block" id="ntOk">立即开通并带演示数据</button>`,
+      `<button class="m-btn block" id="ntCancel">取消</button><button class="m-btn primary block" id="ntOk">立即开通</button>`,
       () => {
         $('#ntCancel').onclick = closeSheet;
         $('#ntOk').onclick = async () => {
@@ -7022,7 +7022,6 @@
               adminUsername: $('#ntUser').value.trim(),
               adminPassword: $('#ntPass').value,
               plan: $('#ntPlan').value,
-              demo: true,
             });
             closeSheet();
             toast('新租户已开通！可直接点击进入租户端');

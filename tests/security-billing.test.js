@@ -67,6 +67,7 @@ let tenantToken = '';
 let tenant2Token = '';
 let staffToken = '';
 let registerTrial = null;
+let tenantId = '';
 
 test.before(async () => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'xmt-sec-test-'));
@@ -86,6 +87,7 @@ test.before(async () => {
   const reg = await req('/api/register', { method: 'POST', body: { companyName: '回归测试企业甲', username: 'tenantadmin1', password: PW_TENANT } });
   assert.equal(reg.j.code, 200, '注册失败: ' + JSON.stringify(reg.j));
   tenantToken = reg.data.token;
+  tenantId = reg.data.tenant.id;
   registerTrial = reg.data.trial;
   const reg2 = await req('/api/register', { method: 'POST', body: { companyName: '回归测试企业乙', username: 'tenantadmin2', password: PW_TENANT2 } });
   assert.equal(reg2.j.code, 200, '注册2失败: ' + JSON.stringify(reg2.j));
@@ -103,20 +105,30 @@ test.after(() => {
   if (dataDir) fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
-test('试用口径：新租户发放 14 天 / 10 小时 / 13 万字 / 1000 算力 / 100 点数', async () => {
+test('试用口径：新租户发放 14 天 / 2 小时 / 3 万字 / 50 算力 / 100 点数 + 1 个已激活试用直播位', async () => {
   const boot = await req('/api/bootstrap', { token: tenantToken });
   assert.equal(boot.j.code, 200);
   const ledgers = boot.data.ledgers;
-  assert.equal(balanceOf(ledgers, '算力'), 1000);
-  assert.equal(balanceOf(ledgers, '直播时长'), 10);
-  assert.equal(balanceOf(ledgers, '合成字数'), 130000);
+  assert.equal(balanceOf(ledgers, '算力'), 50, '试用算力只够克隆 1 个音色');
+  assert.equal(balanceOf(ledgers, '直播时长'), 2);
+  assert.equal(balanceOf(ledgers, '合成字数'), 30000);
   assert.equal(balanceOf(ledgers, '点数'), 100);
   const me = await req('/api/me', { token: tenantToken });
   assert.ok(me.data.tenant.daysLeft >= 13 && me.data.tenant.daysLeft <= 14, 'daysLeft=' + me.data.tenant.daysLeft);
   assert.deepEqual(
     { days: registerTrial.days, liveHours: registerTrial.liveHours, ttsChars: registerTrial.ttsChars, compute: registerTrial.compute, points: registerTrial.points },
-    { days: 14, liveHours: 10, ttsChars: 130000, compute: 1000, points: 100 }
+    { days: 14, liveHours: 2, ttsChars: 30000, compute: 50, points: 100 }
   );
+  // 开通自带 1 个直播位且开箱已激活；再点激活不能二次发放时长（试用时长只发一次）
+  const seats = boot.data.liveSeats || [];
+  assert.equal(seats.length, 1, '新租户应自带 1 个直播位');
+  assert.equal(seats[0].status, '已激活', '试用直播位开箱即已激活，不用再花算力买');
+  const act = await req('/api/action/activateSeat', { method: 'POST', token: tenantToken, body: { id: seats[0].id } });
+  assert.equal(act.j.code, 200);
+  assert.equal(act.data.activated, false, '试用席位重复激活应幂等');
+  assert.equal(act.data.grantedHours, 0, '试用席位重复激活不得二次发放时长');
+  const boot2 = await req('/api/bootstrap', { token: tenantToken });
+  assert.equal(balanceOf(boot2.data.ledgers, '直播时长'), 2, '激活后试用时长仍是 2 小时，没有翻倍');
 });
 
 test('exportAll：普通用户 403，管理员导出已脱敏', async () => {
@@ -149,16 +161,19 @@ test('exchangeBalance：余额不足拒绝、rate 真实折算、非法参数拒
   const badType = await req('/api/action/exchangeBalance', { method: 'POST', token: tenantToken, body: { from: '比特币', to: '余额', amount: 1 } });
   assert.notEqual(badType.j.code, 200);
 
-  const ok = await req('/api/action/exchangeBalance', { method: 'POST', token: tenantToken, body: { from: '算力', to: '余额', amount: 100, rate: 0.5 } });
+  const ok = await req('/api/action/exchangeBalance', { method: 'POST', token: tenantToken, body: { from: '算力', to: '余额', amount: 40, rate: 0.5 } });
   assert.equal(ok.j.code, 200, JSON.stringify(ok.j));
-  assert.equal(ok.data.credited, 50);
+  assert.equal(ok.data.credited, 20);
 
   const boot = await req('/api/bootstrap', { token: tenantToken });
-  assert.equal(balanceOf(boot.data.ledgers, '算力'), 900);
-  assert.equal(balanceOf(boot.data.ledgers, '余额'), 50);
+  assert.equal(balanceOf(boot.data.ledgers, '算力'), 10); // 试用 50 - 兑换 40
+  assert.equal(balanceOf(boot.data.ledgers, '余额'), 20);
 });
 
 test('purchaseVoiceSlot：超上限与余额不足拒绝，正常购买扣费', async () => {
+  // 试用算力只剩 10，先由平台补 1000（模拟充值后购买音色槽位）
+  const grant = await req('/api/platform/grant', { method: 'POST', token: platToken, body: { tenantId, grants: { compute: 1000 }, reason: '回归测试补算力' } });
+  assert.equal(grant.j.code, 200, '平台补算力失败: ' + JSON.stringify(grant.j));
   const cap = await req('/api/action/purchaseVoiceSlot', { method: 'POST', token: tenantToken, body: { slots: 101 } });
   assert.notEqual(cap.j.code, 200);
   assert.match(cap.j.msg || '', /最多/);
@@ -173,7 +188,7 @@ test('purchaseVoiceSlot：超上限与余额不足拒绝，正常购买扣费', 
   assert.equal(ok.data.slots, 2);
 
   const boot = await req('/api/bootstrap', { token: tenantToken });
-  assert.equal(balanceOf(boot.data.ledgers, '算力'), 800);
+  assert.equal(balanceOf(boot.data.ledgers, '算力'), 910); // 10 + 平台补 1000 - 2 个槽位 100
 });
 
 test('卡密跨租户：平台生成的卡商户可兑换、入账正确、不可重复兑换', async () => {
@@ -186,7 +201,7 @@ test('卡密跨租户：平台生成的卡商户可兑换、入账正确、不�
   assert.equal(redeem.j.code, 200, '跨租户兑换失败: ' + JSON.stringify(redeem.j));
 
   const boot = await req('/api/bootstrap', { token: tenantToken });
-  assert.equal(balanceOf(boot.data.ledgers, '直播时长'), 15); // 试用 10 + 卡密 5
+  assert.equal(balanceOf(boot.data.ledgers, '直播时长'), 7); // 试用 2 + 卡密 5
 
   const again = await req('/api/action/redeemCard', { method: 'POST', token: tenantToken, body: { code } });
   assert.notEqual(again.j.code, 200);

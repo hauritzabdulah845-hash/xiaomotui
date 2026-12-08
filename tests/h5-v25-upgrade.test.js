@@ -165,6 +165,8 @@ let dataDir = '';
 let adminToken = '';
 let tenant1Token = '';
 let tenant2Token = '';
+let tenant1Id = '';
+let tenant2Id = '';
 
 async function loginFresh(username, initialPassword, newPassword) {
   const login = await req('/api/login', { method: 'POST', body: { username, password: initialPassword } });
@@ -205,10 +207,12 @@ test.before(async () => {
   const r1 = await req('/api/register', { method: 'POST', body: { companyName: '直播位直购企业A', username: 'seata1', password: 'Kx9!mP4#qL7$vR' } });
   assert.equal(r1.j.code, 200, '注册企业A失败: ' + JSON.stringify(r1.j));
   tenant1Token = r1.data.token;
+  tenant1Id = r1.data.tenant.id;
 
   const r2 = await req('/api/register', { method: 'POST', body: { companyName: '直播位直购企业B', username: 'seatb1', password: 'Kx9!mP4#qL7$vR' } });
   assert.equal(r2.j.code, 200, '注册企业B失败: ' + JSON.stringify(r2.j));
   tenant2Token = r2.data.token;
+  tenant2Id = r2.data.tenant.id;
 });
 
 test.after(() => {
@@ -222,7 +226,9 @@ test('集成：bootstrap 下发 seatPrice=500 与 supportQrUrl 字段', async ()
   assert.equal(boot.data.__ctx.seatPrice, 500);
   assert.ok('supportQrUrl' in boot.data.__ctx.brand);
   assert.equal(boot.data.__ctx.brand.supportQrUrl, '');
-  assert.equal(boot.data.__ctx.balances['算力'], 1000, '试用新企业初始应有 1000 算力');
+  assert.equal(boot.data.__ctx.balances['算力'], 50, '试用新企业初始应有 50 算力（只够克隆 1 个音色）');
+  assert.equal((boot.data.liveSeats || []).length, 1, '试用新企业应自带 1 个直播位');
+  assert.equal(boot.data.liveSeats[0].status, '已激活', '试用直播位开箱已激活');
 });
 
 test('集成：purchaseLiveSeat 参数校验（0 / -1 / 11 / 非数字）拒绝且不扣费', async () => {
@@ -233,11 +239,14 @@ test('集成：purchaseLiveSeat 参数校验（0 / -1 / 11 / 非数字）拒绝�
     assert.notEqual(r.j.code, 200, '非法 count=' + bad + ' 应被拒绝');
   }
   const after = await req('/api/bootstrap', { token: tenant1Token });
-  assert.equal(after.data.__ctx.balances['算力'], 1000);
+  assert.equal(after.data.__ctx.balances['算力'], 50);
   assert.equal((after.data.liveSeats || []).length, seatsBefore);
 });
 
 test('集成：purchaseLiveSeat 扣 500 算力、永久激活、顺延命名、余额不足原子回滚、activateSeat 幂等', async () => {
+  // 试用只送 50 算力，买直播位前先由平台调额度补到 1000（模拟充值后购买）
+  const grant = await req('/api/platform/grant', { method: 'POST', token: adminToken, body: { tenantId: tenant1Id, grants: { compute: 950 }, reason: '回归测试补算力' } });
+  assert.equal(grant.j.code, 200, '平台补算力失败: ' + JSON.stringify(grant.j));
   const b0 = await req('/api/bootstrap', { token: tenant1Token });
   const initSeats = b0.data.liveSeats || [];
   const initCount = initSeats.length;
@@ -283,6 +292,8 @@ test('集成：purchaseLiveSeat 扣 500 算力、永久激活、顺延命名、�
 });
 
 test('集成：purchaseLiveSeat 批量购买 count=2 一次扣 1000 并顺延命名', async () => {
+  const grant = await req('/api/platform/grant', { method: 'POST', token: adminToken, body: { tenantId: tenant2Id, grants: { compute: 950 }, reason: '回归测试补算力' } });
+  assert.equal(grant.j.code, 200, '平台补算力失败: ' + JSON.stringify(grant.j));
   const b0 = await req('/api/bootstrap', { token: tenant2Token });
   const initLen = (b0.data.liveSeats || []).length;
   const r = await req('/api/action/purchaseLiveSeat', { method: 'POST', token: tenant2Token, body: { count: 2, remark: '双机位测试' } });
