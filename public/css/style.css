@@ -226,3 +226,8 @@ td.ops button.danger:hover{background:#fdf1f1}
 .effect-demo-tag.src{background:#eef2ff;color:#5b6b82}
 .effect-demo-tag.dst{background:var(--brand);color:#fff}
 .effect-demo code{font-family:inherit;color:#7c3aed;background:rgba(124,58,237,.08);border-radius:4px;padding:0 3px}
+
+.password-wrap{position:relative;display:block;width:100%}
+.password-wrap>input{width:100%;padding-right:58px!important}
+.password-eye{position:absolute;right:6px;top:50%;transform:translateY(-50%);border:0;background:transparent;color:var(--brand);font-size:12px;padding:5px 6px;line-height:1}
+.password-eye:hover{text-decoration:underline}

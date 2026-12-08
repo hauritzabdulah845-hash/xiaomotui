@@ -3306,3 +3306,13 @@ html[data-theme="light"] .mode-option.selected {
   background: rgba(79, 124, 255, 0.12);
   border-color: var(--brand);
 }
+
+
+/* 密码显示/隐藏眼睛按钮 */
+.password-wrap { position: relative; display: block; width: 100%; }
+.password-wrap > input { width: 100%; padding-right: 58px !important; }
+.password-eye {
+  position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+  border: 0; background: transparent; color: var(--brand);
+  font-size: 12px; padding: 6px; line-height: 1;
+}
