@@ -100,6 +100,15 @@ class ShellBridge(
                     if (context is MainActivity) context.ensureMicPermission()
                 }
 
+                // 真人避让原生电平检测：绕开 WebView getUserMedia，
+                // AudioRecord 在 LiveService 里只算音量，电平经 ZX_SHELL_CALLBACK 回 H5
+                "startMicLevel" -> {
+                    if (context is MainActivity) context.startMicLevel()
+                }
+                "stopMicLevel" -> {
+                    if (context is MainActivity) context.stopMicLevel()
+                }
+
                 // 前后台标记：目前只打印，后续可用于埋点
                 "visibility" -> {
                     val st = o.optString("state")
@@ -126,6 +135,13 @@ class ShellBridge(
     @JavascriptInterface
     fun getMicDiagnostics(): String =
         if (context is MainActivity) context.micDiagnosticsJson() else "{}"
+
+    /**
+     * 能力探测：本壳支持原生电平检测。旧壳没有此方法，H5 据此降级回 getUserMedia，
+     * 不能只看 postMessage 存在就发 startMicLevel（旧壳会静默忽略未知消息）。
+     */
+    @JavascriptInterface
+    fun hasNativeMicLevel(): Boolean = true
 
     /** 前端要个 Toast（免得自己实现一套） */
     @JavascriptInterface

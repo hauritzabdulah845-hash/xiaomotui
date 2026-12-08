@@ -176,6 +176,7 @@
   let actionHandler = null;
   let resumeHandler = null;
   let micHandler = null;
+  let micLevelHandler = null;
   /** 悬浮球是否真的可用：仅 Android 原生壳（window.ZhixunShell + postMessage）。
    * iOS 壳 / PWA / 普通浏览器都没有 FloatingControlService，入口不得出现。 */
   function supportsFloatingBall() {
@@ -253,6 +254,33 @@
     return post('ensureMicPermission', {});
   }
 
+  /* ---------------- 真人避让原生电平检测 ---------------- */
+
+  /**
+   * 壳是否支持原生 AudioRecord 电平检测（绕开 WebView getUserMedia）。
+   * 必须探测 hasNativeMicLevel 能力方法：旧壳会静默忽略未知 postMessage，
+   * 只看桥存在就发 startMicLevel 会假装已开启、实际没监听。
+   */
+  function supportsNativeMicLevel() {
+    try {
+      return !!(ENV.android && global.ZhixunShell
+        && typeof global.ZhixunShell.postMessage === 'function'
+        && typeof global.ZhixunShell.hasNativeMicLevel === 'function'
+        && global.ZhixunShell.hasNativeMicLevel());
+    } catch (e) { return false; }
+  }
+
+  /** 启动原生电平采集；电平/状态经 onMicLevel 回调（micLevel / micLevelState 事件） */
+  function startMicLevel() {
+    if (!supportsNativeMicLevel()) return false;
+    return post('startMicLevel', {});
+  }
+
+  function stopMicLevel() {
+    if (!supportsNativeMicLevel()) return false;
+    return post('stopMicLevel', {});
+  }
+
   /* ---------------- 对外 API ---------------- */
 
   const api = {
@@ -272,9 +300,13 @@
     getMicDiagnostics,
     micDiagText,
     ensureMicPermission,
+    supportsNativeMicLevel,
+    startMicLevel,
+    stopMicLevel,
     onAction(fn) { actionHandler = typeof fn === 'function' ? fn : null; },
     onResume(fn) { resumeHandler = typeof fn === 'function' ? fn : null; },
     onMicPermission(fn) { micHandler = typeof fn === 'function' ? fn : null; },
+    onMicLevel(fn) { micLevelHandler = typeof fn === 'function' ? fn : null; },
     /** 进入直播中：常亮 + 后台保活一起打开 */
     enterLive(payload) {
       const a = acquireWakeLock();
@@ -286,6 +318,7 @@
     exitLive() {
       releaseWakeLock();
       stopKeepAlive();
+      stopMicLevel();
       reportLive({ playing: false });
       return { ok: true };
     },
@@ -316,6 +349,10 @@
       }
       if (o.type === 'micPermission') {
         if (typeof micHandler === 'function') { try { micHandler(!!o.granted, o); } catch (e) { /* ignore */ } }
+        return 'true';
+      }
+      if (o.type === 'micLevel' || o.type === 'micLevelState') {
+        if (typeof micLevelHandler === 'function') { try { micLevelHandler(o); } catch (e) { /* ignore */ } }
         return 'true';
       }
       if (o.type === 'floatAction' && typeof actionHandler === 'function') {

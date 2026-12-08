@@ -31,9 +31,14 @@
     let lastVoiceAt = 0;
     let lastDb = -100;
     let rampTimer = null;
+    // 原生电平源（Android 壳 AudioRecord）：壳内优先，绕开 WebView getUserMedia；
+    // 浏览器/旧壳没有此能力时降级回下面的 getUserMedia 路径。
+    let nativeMode = false;
+    let pendingNativeStart = null;
 
     const onLevel = typeof o.onLevel === 'function' ? o.onLevel : function () {};
     const onState = typeof o.onState === 'function' ? o.onState : function () {};
+    const onError = typeof o.onError === 'function' ? o.onError : function () {};
 
     function applyVolume(target) {
       if (!audioEl) return;
@@ -62,6 +67,19 @@
       onState({ enabled, ducked, db: lastDb, thresholdDb, duckVolume });
     }
 
+    // 电平判定（阈值/保持/压低）两条采集路径共用，口径不变
+    function applyLevel(db, rms, pct, silent) {
+      lastDb = db;
+      const now = Date.now();
+      if (db >= thresholdDb) {
+        lastVoiceAt = now;
+        if (!ducked) setDuckState(true);
+      } else if (ducked && now - lastVoiceAt >= holdMs) {
+        setDuckState(false);
+      }
+      onLevel({ rms, pct, db, ducked, thresholdDb, active: enabled, silent: !!silent, source: nativeMode ? 'native' : 'web' });
+    }
+
     function sample() {
       if (!enabled || !analyser || !dataArr) return;
       analyser.getByteTimeDomainData(dataArr);
@@ -73,19 +91,100 @@
       const rms = Math.sqrt(sum / dataArr.length);
       const db = rms > 1e-6 ? Math.max(-96, Math.round(20 * Math.log10(rms))) : -96;
       const pct = Math.max(0, Math.min(100, Math.round(((db + 60) / 54) * 100)));
-      lastDb = db;
-      const now = Date.now();
-      if (db >= thresholdDb) {
-        lastVoiceAt = now;
-        if (!ducked) setDuckState(true);
-      } else if (ducked && now - lastVoiceAt >= holdMs) {
-        setDuckState(false);
+      applyLevel(db, rms, pct, false);
+    }
+
+    function nativeShell() {
+      const sh = global.ZX_SHELL;
+      return sh && typeof sh.supportsNativeMicLevel === 'function' && sh.supportsNativeMicLevel()
+        ? sh : null;
+    }
+
+    function nativeError(message) {
+      const e = new Error(message || '原生麦克风启动失败，请重试');
+      e.name = 'NativeMicError';
+      return e;
+    }
+
+    function onNativeMicEvent(ev) {
+      if (!ev) return;
+      if (ev.type === 'micLevel') {
+        if (!enabled || !nativeMode) return;
+        const db = Number.isFinite(Number(ev.db)) ? Number(ev.db) : -96;
+        const rms = Number.isFinite(Number(ev.rms)) ? Number(ev.rms) : 0;
+        const pct = Number.isFinite(Number(ev.pct))
+          ? Math.max(0, Math.min(100, Math.round(Number(ev.pct))))
+          : Math.max(0, Math.min(100, Math.round(((db + 60) / 54) * 100)));
+        applyLevel(db, rms, pct, !!ev.silent);
+        return;
       }
-      onLevel({ rms, pct, db, ducked, thresholdDb, active: enabled });
+      if (ev.type !== 'micLevelState') return;
+      if (ev.state === 'started') {
+        if (pendingNativeStart) {
+          const p = pendingNativeStart;
+          pendingNativeStart = null;
+          clearTimeout(p.timer);
+          p.resolve({ ok: true, source: 'native' });
+        }
+      } else if (ev.state === 'error') {
+        const err = nativeError(ev.message);
+        if (pendingNativeStart) {
+          const p = pendingNativeStart;
+          pendingNativeStart = null;
+          clearTimeout(p.timer);
+          enabled = false;
+          nativeMode = false;
+          onState({ enabled: false, ducked: false, db: -96, thresholdDb, duckVolume });
+          p.reject(err);
+        } else if (enabled && nativeMode) {
+          // 运行中被动中断（读取错误等）：复位开关并把原因告诉用户，别假装还在监听
+          stop();
+          onError(err);
+        }
+      } else if (ev.state === 'stopped') {
+        // 主动 stop() 已处理；这里只处理原生侧被动停止时开关复位
+        if (enabled && nativeMode && !pendingNativeStart) {
+          enabled = false;
+          nativeMode = false;
+          setDuckState(false);
+          onState({ enabled: false, ducked: false, db: -96, thresholdDb, duckVolume });
+        }
+      }
+    }
+
+    function startNative(sh) {
+      return new Promise(function (resolve, reject) {
+        nativeMode = true;
+        enabled = true;
+        ducked = false;
+        sh.onMicLevel(onNativeMicEvent);
+        const timer2 = setTimeout(function () {
+          if (!pendingNativeStart) return;
+          pendingNativeStart = null;
+          enabled = false;
+          nativeMode = false;
+          onState({ enabled: false, ducked: false, db: -96, thresholdDb, duckVolume });
+          try { sh.stopMicLevel(); } catch (e) { /* ignore */ }
+          reject(nativeError('原生麦克风启动超时，请确认麦克风权限已开启后重试'));
+        }, 4000);
+        pendingNativeStart = { resolve, reject, timer: timer2 };
+        if (!sh.startMicLevel()) {
+          clearTimeout(timer2);
+          pendingNativeStart = null;
+          enabled = false;
+          nativeMode = false;
+          reject(nativeError('原生麦克风启动失败，请升级 APP 后重试'));
+          return;
+        }
+        onState({ enabled: true, ducked: false, db: -96, thresholdDb, duckVolume });
+      });
     }
 
     async function start() {
       if (enabled) return { ok: true };
+      // 壳内优先原生电平检测：WebView getUserMedia 在部分真机上系统已授权仍被拒
+      const sh = nativeShell();
+      if (sh) return startNative(sh);
       if (!global.navigator || !global.navigator.mediaDevices || !global.navigator.mediaDevices.getUserMedia) {
         throw new Error('当前浏览器不支持麦克风接入');
       }
@@ -112,6 +211,17 @@
 
     function stop() {
       enabled = false;
+      if (pendingNativeStart) {
+        clearTimeout(pendingNativeStart.timer);
+        pendingNativeStart = null;
+      }
+      if (nativeMode) {
+        nativeMode = false;
+        const sh = global.ZX_SHELL;
+        if (sh && typeof sh.stopMicLevel === 'function') {
+          try { sh.stopMicLevel(); } catch (e) { /* ignore */ }
+        }
+      }
       if (timer) { clearInterval(timer); timer = null; }
       if (rampTimer) { clearInterval(rampTimer); rampTimer = null; }
       setDuckState(false);
@@ -140,7 +250,7 @@
         if (ducked) applyVolume(duckVolume);
       },
       setHoldMs: function (ms) { holdMs = clamp(ms, 200, 5000); },
-      getState: function () { return { enabled, ducked, db: lastDb, thresholdDb, duckVolume, holdMs }; },
+      getState: function () { return { enabled, ducked, db: lastDb, thresholdDb, duckVolume, holdMs, source: nativeMode ? 'native' : 'web' }; },
     };
   }
 
