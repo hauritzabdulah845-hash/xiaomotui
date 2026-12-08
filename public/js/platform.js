@@ -26,6 +26,67 @@ const PD = {
   analytics: { data: null, months: 6 },
 };
 
+/* ---------------- 首次加载守卫（2026-12-08 修复） ----------------
+   背景：8 个平台页 bind 时不触发 load，永远停在「加载中…」；审计页 bind 无条件
+   load，load 完 render 又 bind，形成无限请求循环；快速切页时旧响应还会覆盖当前页。
+   规则：bind 只调 pdEnsureLoad——无数据或数据过期（>30 秒）且无在途请求才真正加载；
+   load 内部用 pdTrackLoad 登记在途请求与序号，render/报错前用 pdIsCurrent 确认
+   仍停留在本页且没有更新的请求，旧响应只更新缓存、不动界面。 */
+const PD_FRESH_MS = 30000;
+const PD_LOAD_STATE = {};
+function pdLoadState(key) {
+  return PD_LOAD_STATE[key] || (PD_LOAD_STATE[key] = { inflight: null, loadedAt: 0, seq: 0 });
+}
+function pdEnsureLoad(key, hasData, loader) {
+  const st = pdLoadState(key);
+  if (st.inflight) return st.inflight;
+  if (hasData && Date.now() - st.loadedAt < PD_FRESH_MS) return null;
+  return loader();
+}
+function pdTrackLoad(key, run) {
+  const st = pdLoadState(key);
+  const seq = ++st.seq;
+  const p = (async () => run(seq))();
+  st.inflight = p;
+  const done = () => { if (st.inflight === p) st.inflight = null; };
+  p.then(() => { st.loadedAt = Date.now(); done(); }, done);
+  return p;
+}
+function pdIsCurrent(key, seq, pageId) {
+  return CURRENT === pageId && pdLoadState(key).seq === seq;
+}
+function pdLoadErrorHTML(title, key, e) {
+  return '<div class="page-head"><h1>' + esc(title) + '</h1></div>' +
+    '<div class="empty">加载失败：' + esc((e && e.message) || e) +
+    '<div style="margin-top:12px"><button class="btn primary" data-pd-retry="' + esc(key) + '">重试</button></div></div>';
+}
+const PD_RETRY_LOADERS = {
+  pdash: () => loadPlatformDash(true),
+  porders: () => loadPlatformOrders(),
+  pbilling: () => loadPlatformBilling(),
+  announce: () => loadPlatformAnn(),
+  audit: () => loadPlatformAudit(),
+  padmins: () => loadPlatformAdmins(),
+  psessions: () => loadPlatformSessions(),
+  pops: () => loadPlatformOps(),
+  analytics: () => loadPlatformAnalytics(true),
+};
+function pdRetryLoad(key) {
+  const fn = PD_RETRY_LOADERS[key];
+  return fn ? fn() : null;
+}
+if (typeof document !== 'undefined' && document.addEventListener) {
+  document.addEventListener('click', (ev) => {
+    const b = ev.target && ev.target.closest ? ev.target.closest('[data-pd-retry]') : null;
+    if (b) pdRetryLoad(b.dataset.pdRetry);
+  });
+}
+/** 查询/刷新按钮加载中禁用，避免连点重复请求（render 后按钮会重建为可用态） */
+async function pdBusy(btn, fn) {
+  if (btn) btn.disabled = true;
+  try { return await fn(); } finally { if (btn) btn.disabled = false; }
+}
+
 /* 权限判断：perms 来自后端 /api/me 的 authz（平台超管为全部）。
    注意这只是「按钮显不显示」，真正的闸门在服务端 requirePerm。 */
 const pdCan = (perm) => {
@@ -207,13 +268,13 @@ function bindPlatformDash() {
   if (q) q.onclick = () => {
     PD.from = ($('#pdFrom') || {}).value || PD.from;
     PD.to = ($('#pdTo') || {}).value || PD.to;
-    loadPlatformDash(true);
+    pdBusy(q, () => loadPlatformDash(true));
   };
   document.querySelectorAll('[data-pd-range]').forEach((b) => {
     b.onclick = () => {
       const n = Number(b.dataset.pdRange);
       PD.from = pdDaysAgo(n - 1); PD.to = pdToday();
-      loadPlatformDash(true);
+      pdBusy(b, () => loadPlatformDash(true));
     };
   });
   document.querySelectorAll('[data-pd-go]').forEach((b) => { b.onclick = () => navigate(b.dataset.pdGo); });
@@ -223,20 +284,32 @@ function bindPlatformDash() {
   document.querySelectorAll('[data-pd-order-tenant]').forEach((b) => {
     b.onclick = () => { PD.orders.tenantId = b.dataset.pdOrderTenant; navigate('porders'); };
   });
+  pdEnsureLoad('pdash', !!PD.data, () => loadPlatformDash());
 }
 
 async function loadPlatformDash(force) {
   if (!PD.from) { PD.from = pdDaysAgo(29); PD.to = pdToday(); }
-  const c = $('#content');
-  // 没有总览权限（如客服只被授予订单只读）→ 直接跳到他有权看的页面
-  if (!pdCan('overview.view')) return navigate(pdFirstAllowed());
-  try {
-    const d = await api('/api/platform/dashboard?from=' + encodeURIComponent(PD.from) + '&to=' + encodeURIComponent(PD.to) + (force ? '&_=' + Date.now() : ''));
-    PD.data = d;
-    render();
-  } catch (e) {
-    if (c) c.innerHTML = '<div class="page-head"><h1>平台总览</h1></div><div class="empty">加载失败：' + esc(e.message) + '</div>';
+  // 没有总览权限（如客服只被授予订单只读）→ 直接跳到他有权看的页面；
+  // 一个平台页都没权限时停在本页提示，不能 navigate 回 pdash 造成 bind 循环
+  if (!pdCan('overview.view')) {
+    const target = pdFirstAllowed();
+    if (target !== 'pdash') return navigate(target);
+    const c = $('#content');
+    if (c && CURRENT === 'pdash') {
+      c.innerHTML = '<div class="page-head"><h1>平台总览</h1></div><div class="empty">当前账号没有平台页面权限，请联系平台超管授权。</div>';
+    }
+    return;
   }
+  return pdTrackLoad('pdash', async (seq) => {
+    try {
+      const d = await api('/api/platform/dashboard?from=' + encodeURIComponent(PD.from) + '&to=' + encodeURIComponent(PD.to) + (force ? '&_=' + Date.now() : ''));
+      PD.data = d;
+      if (pdIsCurrent('pdash', seq, 'pdash')) render();
+    } catch (e) {
+      const c = $('#content');
+      if (c && pdIsCurrent('pdash', seq, 'pdash')) c.innerHTML = pdLoadErrorHTML('平台总览', 'pdash', e);
+    }
+  });
 }
 
 /* 子管理员的落地页：按第一个有权限的模块跳转 */
@@ -382,13 +455,13 @@ function bindPlatformOrders() {
     PD.orders.from = (($('#poFrom') || {}).value || '');
     PD.orders.to = (($('#poTo') || {}).value || '');
     PD.orders.all = false;
-    await loadPlatformOrders();
+    await pdBusy($('#poQuery'), () => loadPlatformOrders());
   };
   if ($('#poQuery')) $('#poQuery').onclick = go;
   if ($('#poQ')) $('#poQ').onkeydown = (e) => { if (e.key === 'Enter') go(); };
   if ($('#poAll')) $('#poAll').onclick = async () => {
     PD.orders.from = ''; PD.orders.to = ''; PD.orders.all = true;
-    await loadPlatformOrders();
+    await pdBusy($('#poAll'), () => loadPlatformOrders());
   };
   if ($('#poExport')) $('#poExport').onclick = () => pdDownload('/api/platform/orders/export.csv?' + pdOrderQuery()).catch(() => {});
   document.querySelectorAll('[data-po-tenant]').forEach((b) => { b.onclick = () => enterTenant(b.dataset.poTenant, ''); });
@@ -406,6 +479,7 @@ function bindPlatformOrders() {
       await loadPlatformOrders();
     });
   });
+  pdEnsureLoad('porders', !!PD.orders.data, () => loadPlatformOrders());
 }
 
 function pdOrderQuery() {
@@ -421,22 +495,30 @@ function pdOrderQuery() {
 }
 
 async function loadPlatformOrders() {
-  const c = $('#content');
-  try {
-    if (!PD.tenantOptions) await loadTenantOptions();
-    PD.orders.data = await api('/api/platform/orders?' + pdOrderQuery());
-    render();
-  } catch (e) {
-    if (c) c.innerHTML = '<div class="page-head"><h1>全站订单</h1></div><div class="empty">加载失败：' + esc(e.message) + '</div>';
-  }
+  return pdTrackLoad('porders', async (seq) => {
+    try {
+      if (!PD.tenantOptions) await loadTenantOptions();
+      PD.orders.data = await api('/api/platform/orders?' + pdOrderQuery());
+      if (pdIsCurrent('porders', seq, 'porders')) render();
+    } catch (e) {
+      const c = $('#content');
+      if (c && pdIsCurrent('porders', seq, 'porders')) c.innerHTML = pdLoadErrorHTML('全站订单', 'porders', e);
+    }
+  });
 }
 
+let PD_TENANT_OPTIONS_PROMISE = null;
 async function loadTenantOptions() {
-  try {
-    const d = await api('/api/platform/overview');
-    PLATFORM = d;
-    PD.tenantOptions = (d.tenants || []).filter((t) => t.id !== 'platform');
-  } catch (e) { PD.tenantOptions = PD.tenantOptions || []; }
+  if (PD.tenantOptions) return;
+  if (PD_TENANT_OPTIONS_PROMISE) return PD_TENANT_OPTIONS_PROMISE;
+  PD_TENANT_OPTIONS_PROMISE = (async () => {
+    try {
+      const d = await api('/api/platform/overview');
+      PLATFORM = d;
+      PD.tenantOptions = (d.tenants || []).filter((t) => t.id !== 'platform');
+    } catch (e) { PD.tenantOptions = PD.tenantOptions || []; }
+  })();
+  try { await PD_TENANT_OPTIONS_PROMISE; } finally { PD_TENANT_OPTIONS_PROMISE = null; }
 }
 
 /** 带鉴权头的文件下载（fetch → blob，避免 a[href] 丢 Bearer 头） */
@@ -514,7 +596,7 @@ function bindPlatformBilling() {
     PD.bills.from = (($('#pbFrom') || {}).value || '');
     PD.bills.to = (($('#pbTo') || {}).value || '');
     PD.bills.tenantId = (($('#pbTenant') || {}).value || '');
-    await loadPlatformBilling();
+    await pdBusy($('#pbQuery'), () => loadPlatformBilling());
   };
   if ($('#pbQuery')) $('#pbQuery').onclick = go;
   if ($('#pbExport')) $('#pbExport').onclick = () => pdDownload('/api/platform/billing/export.csv?' + pbBillingQuery()).catch(() => {});
@@ -522,9 +604,10 @@ function bindPlatformBilling() {
     b.onclick = async () => {
       const n = Number(b.dataset.pbRange);
       PD.bills.from = pdDaysAgo(n - 1); PD.bills.to = pdToday();
-      await loadPlatformBilling();
+      await pdBusy(b, () => loadPlatformBilling());
     };
   });
+  pdEnsureLoad('pbilling', !!PD.bills.data, () => loadPlatformBilling());
 }
 
 function pbBillingQuery() {
@@ -537,15 +620,17 @@ function pbBillingQuery() {
 }
 
 async function loadPlatformBilling() {
-  try {
-    if (!PD.bills.from) { PD.bills.from = pdDaysAgo(29); PD.bills.to = pdToday(); }
-    if (!PD.tenantOptions) await loadTenantOptions();
-    PD.bills.data = await api('/api/platform/billing?' + pbBillingQuery());
-    render();
-  } catch (e) {
-    const c = $('#content');
-    if (c) c.innerHTML = '<div class="page-head"><h1>全站账单</h1></div><div class="empty">加载失败：' + esc(e.message) + '</div>';
-  }
+  return pdTrackLoad('pbilling', async (seq) => {
+    try {
+      if (!PD.bills.from) { PD.bills.from = pdDaysAgo(29); PD.bills.to = pdToday(); }
+      if (!PD.tenantOptions) await loadTenantOptions();
+      PD.bills.data = await api('/api/platform/billing?' + pbBillingQuery());
+      if (pdIsCurrent('pbilling', seq, 'pbilling')) render();
+    } catch (e) {
+      const c = $('#content');
+      if (c && pdIsCurrent('pbilling', seq, 'pbilling')) c.innerHTML = pdLoadErrorHTML('全站账单', 'pbilling', e);
+    }
+  });
 }
 
 /* ================================================================== */
@@ -611,17 +696,20 @@ function bindPlatformAnn() {
       catch (e) { toast(e.message); }
     };
   });
+  if (!PD.ann) pdEnsureLoad('announce', false, () => loadPlatformAnn());
 }
 
 async function loadPlatformAnn() {
-  try {
-    if (!PD.tenantOptions) await loadTenantOptions();
-    PD.ann = await api('/api/platform/announcements');
-    render();
-  } catch (e) {
-    const c = $('#content');
-    if (c) c.innerHTML = '<div class="page-head"><h1>公告群发</h1></div><div class="empty">加载失败：' + esc(e.message) + '</div>';
-  }
+  return pdTrackLoad('announce', async (seq) => {
+    try {
+      if (!PD.tenantOptions) await loadTenantOptions();
+      PD.ann = await api('/api/platform/announcements');
+      if (pdIsCurrent('announce', seq, 'announce')) render();
+    } catch (e) {
+      const c = $('#content');
+      if (c && pdIsCurrent('announce', seq, 'announce')) c.innerHTML = pdLoadErrorHTML('公告群发', 'announce', e);
+    }
+  });
 }
 
 /* ================================================================== */
@@ -669,7 +757,7 @@ function bindPlatformAudit() {
     PD.audit.to = (($('#paTo') || {}).value || '');
     PD.audit.tenantId = (($('#paTenant') || {}).value || '');
     PD.audit.offset = offset || 0;
-    await loadPlatformAudit();
+    await pdBusy($('#paQuery'), () => loadPlatformAudit());
   };
   if ($('#paQuery')) $('#paQuery').onclick = () => go(0);
   if ($('#paQ')) $('#paQ').onkeydown = (e) => { if (e.key === 'Enter') go(0); };
@@ -680,6 +768,7 @@ function bindPlatformAudit() {
   if ($('#paExport')) $('#paExport').onclick = () => pdDownload('/api/audit/export.csv?' + pdAuditQuery()).catch(() => {});
   if ($('#paPrev')) $('#paPrev').onclick = () => go(Math.max(0, (PD.audit.data.limit || 300) * Math.floor(PD.audit.offset / (PD.audit.data.limit || 300)) - (PD.audit.data.limit || 300)));
   if ($('#paNext')) $('#paNext').onclick = () => go((PD.audit.offset || 0) + (PD.audit.data.limit || 300));
+  pdEnsureLoad('audit', !!PD.audit.data, () => loadPlatformAudit());
 }
 
 function pdAuditQuery() {
@@ -690,18 +779,20 @@ function pdAuditQuery() {
 }
 
 async function loadPlatformAudit() {
-  try {
-    if (!PD.tenantOptions) await loadTenantOptions();
-    const p = new URLSearchParams(pdAuditQuery());
-    p.set('limit', '300');
-    // 首次进入不传任何筛选，避免一打开页面就带上一堆空条件
-    const qs = p.toString();
-    PD.audit.data = await api('/api/audit' + (qs ? ('?' + qs) : ''));
-    render();
-  } catch (e) {
-    const c = $('#content');
-    if (c) c.innerHTML = '<div class="page-head"><h1>审计日志</h1></div><div class="empty">加载失败：' + esc(e.message) + '</div>';
-  }
+  return pdTrackLoad('audit', async (seq) => {
+    try {
+      if (!PD.tenantOptions) await loadTenantOptions();
+      const p = new URLSearchParams(pdAuditQuery());
+      p.set('limit', '300');
+      // 首次进入不传任何筛选，避免一打开页面就带上一堆空条件
+      const qs = p.toString();
+      PD.audit.data = await api('/api/audit' + (qs ? ('?' + qs) : ''));
+      if (pdIsCurrent('audit', seq, 'audit')) render();
+    } catch (e) {
+      const c = $('#content');
+      if (c && pdIsCurrent('audit', seq, 'audit')) c.innerHTML = pdLoadErrorHTML('审计日志', 'audit', e);
+    }
+  });
 }
 
 /* ================================================================== */
@@ -784,6 +875,7 @@ function bindPlatformAdmins() {
       catch (e) { toast(e.message); }
     };
   });
+  pdEnsureLoad('padmins', !!PD.admins.data, () => loadPlatformAdmins());
 }
 
 function openSubAdminForm(existing) {
@@ -833,13 +925,15 @@ function openSubAdminForm(existing) {
 }
 
 async function loadPlatformAdmins() {
-  try {
-    PD.admins.data = await api('/api/platform/admins');
-    render();
-  } catch (e) {
-    const c = $('#content');
-    if (c) c.innerHTML = '<div class="page-head"><h1>平台管理员</h1></div><div class="empty">加载失败：' + esc(e.message) + '</div>';
-  }
+  return pdTrackLoad('padmins', async (seq) => {
+    try {
+      PD.admins.data = await api('/api/platform/admins');
+      if (pdIsCurrent('padmins', seq, 'padmins')) render();
+    } catch (e) {
+      const c = $('#content');
+      if (c && pdIsCurrent('padmins', seq, 'padmins')) c.innerHTML = pdLoadErrorHTML('平台管理员', 'padmins', e);
+    }
+  });
 }
 
 /* ================================================================== */
@@ -872,7 +966,7 @@ function platformSessionsHTML() {
 }
 
 function bindPlatformSessions() {
-  if ($('#sessRefresh')) $('#sessRefresh').onclick = () => loadPlatformSessions();
+  if ($('#sessRefresh')) $('#sessRefresh').onclick = () => pdBusy($('#sessRefresh'), () => loadPlatformSessions());
   document.querySelectorAll('[data-sess-kick]').forEach((b) => {
     b.onclick = async () => {
       if (!confirm('把「' + b.dataset.name + '」的这个会话踢下线？')) return;
@@ -887,16 +981,19 @@ function bindPlatformSessions() {
       catch (e) { toast(e.message); }
     };
   });
+  pdEnsureLoad('psessions', !!PD.sessions.data, () => loadPlatformSessions());
 }
 
 async function loadPlatformSessions() {
-  try {
-    PD.sessions.data = await api('/api/platform/sessions');
-    render();
-  } catch (e) {
-    const c = $('#content');
-    if (c) c.innerHTML = '<div class="page-head"><h1>在线会话</h1></div><div class="empty">加载失败：' + esc(e.message) + '</div>';
-  }
+  return pdTrackLoad('psessions', async (seq) => {
+    try {
+      PD.sessions.data = await api('/api/platform/sessions');
+      if (pdIsCurrent('psessions', seq, 'psessions')) render();
+    } catch (e) {
+      const c = $('#content');
+      if (c && pdIsCurrent('psessions', seq, 'psessions')) c.innerHTML = pdLoadErrorHTML('在线会话', 'psessions', e);
+    }
+  });
 }
 
 /* ================================================================== */
@@ -984,7 +1081,7 @@ function selfRegHTML() {
 }
 
 function bindPlatformOps() {
-  if ($('#opsRefresh')) $('#opsRefresh').onclick = () => loadPlatformOps();
+  if ($('#opsRefresh')) $('#opsRefresh').onclick = () => pdBusy($('#opsRefresh'), () => loadPlatformOps());
   if ($('#opsBackup')) $('#opsBackup').onclick = async () => {
     const btn = $('#opsBackup');
     btn.disabled = true; btn.textContent = '备份中…';
@@ -1022,19 +1119,22 @@ function bindPlatformOps() {
       await loadPlatformOps();
     } catch (e) { toast(e.message); }
   };
+  pdEnsureLoad('pops', !!PD.ops.data, () => loadPlatformOps());
 }
 
 async function loadPlatformOps() {
-  try {
-    PD.ops.data = await api('/api/platform/ops');
-    // 开关单独一个接口（权限点 ops.register.switch）：没有权限就只显示运维页
-    try { PD.ops.selfReg = await api('/api/platform/register-switch'); }
-    catch (e) { PD.ops.selfReg = null; }
-    render();
-  } catch (e) {
-    const c = $('#content');
-    if (c) c.innerHTML = '<div class="page-head"><h1>系统运维</h1></div><div class="empty">加载失败：' + esc(e.message) + '</div>';
-  }
+  return pdTrackLoad('pops', async (seq) => {
+    try {
+      PD.ops.data = await api('/api/platform/ops');
+      // 开关单独一个接口（权限点 ops.register.switch）：没有权限就只显示运维页
+      try { PD.ops.selfReg = await api('/api/platform/register-switch'); }
+      catch (e) { PD.ops.selfReg = null; }
+      if (pdIsCurrent('pops', seq, 'pops')) render();
+    } catch (e) {
+      const c = $('#content');
+      if (c && pdIsCurrent('pops', seq, 'pops')) c.innerHTML = pdLoadErrorHTML('系统运维', 'pops', e);
+    }
+  });
 }
 
 /* ================================================================== */
@@ -1118,21 +1218,24 @@ function platformAnalyticsHTML() {
 }
 
 function bindPlatformAnalytics() {
-  if ($('#anRefresh')) $('#anRefresh').onclick = () => loadPlatformAnalytics(true);
+  if ($('#anRefresh')) $('#anRefresh').onclick = () => pdBusy($('#anRefresh'), () => loadPlatformAnalytics(true));
   if ($('#anExport')) $('#anExport').onclick = () => pdDownload('/api/platform/analytics/export.csv?months=' + PD.analytics.months).catch(() => {});
   document.querySelectorAll('[data-an-months]').forEach((b) => {
-    b.onclick = () => { PD.analytics.months = Number(b.dataset.anMonths); loadPlatformAnalytics(true); };
+    b.onclick = () => { PD.analytics.months = Number(b.dataset.anMonths); pdBusy(b, () => loadPlatformAnalytics(true)); };
   });
   document.querySelectorAll('[data-an-grant]').forEach((b) => { b.onclick = () => openGrantForm(b.dataset.anGrant, b.dataset.anName); });
   document.querySelectorAll('[data-an-enter]').forEach((b) => { b.onclick = () => enterTenant(b.dataset.anEnter, b.dataset.anName); });
+  pdEnsureLoad('analytics', !!PD.analytics.data, () => loadPlatformAnalytics());
 }
 
 async function loadPlatformAnalytics(force) {
-  try {
-    PD.analytics.data = await api('/api/platform/analytics?months=' + PD.analytics.months + (force ? '&_=' + Date.now() : ''));
-    render();
-  } catch (e) {
-    const c = $('#content');
-    if (c) c.innerHTML = '<div class="page-head"><h1>数据分析</h1></div><div class="empty">加载失败：' + esc(e.message) + '</div>';
-  }
+  return pdTrackLoad('analytics', async (seq) => {
+    try {
+      PD.analytics.data = await api('/api/platform/analytics?months=' + PD.analytics.months + (force ? '&_=' + Date.now() : ''));
+      if (pdIsCurrent('analytics', seq, 'analytics')) render();
+    } catch (e) {
+      const c = $('#content');
+      if (c && pdIsCurrent('analytics', seq, 'analytics')) c.innerHTML = pdLoadErrorHTML('数据分析', 'analytics', e);
+    }
+  });
 }
