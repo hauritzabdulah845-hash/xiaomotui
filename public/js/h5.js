@@ -1846,7 +1846,7 @@
             <span class="pill">${esc(m.name)}</span>
             <span class="pill muted">${esc(t.platform || '抖音')} · ${esc(t.dialect || '普通话')}</span>
           </div>
-          <span style="font-size:12px;color:#a9dccb">余 ${balHours}h</span>
+          <span style="font-size:12px;color:var(--ink-2)">余 ${balHours}h</span>
         </div>
 
         <!-- 音色与 16 柱动态声波 -->
@@ -1854,8 +1854,8 @@
           <div class="voice-chip">
             <span class="voice-avatar">${esc((anchorVoice ? anchorVoice.name : 'AI').slice(0, 1))}</span>
             <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
-              <b style="color:#fff">${esc(anchorVoice ? anchorVoice.name : '默认女声')}</b>
-              <span style="font-size:12px;color:#84bfa9"> · 主播${t.voice && (t.voice.partners || []).length ? ' + ' + t.voice.partners.length + '助播轮换' : ''}</span>
+              <b style="color:var(--ink)">${esc(anchorVoice ? anchorVoice.name : '默认女声')}</b>
+              <span style="font-size:12px;color:var(--ink-3)"> · 主播${t.voice && (t.voice.partners || []).length ? ' + ' + t.voice.partners.length + '助播轮换' : ''}</span>
             </div>
           </div>
           <div class="eq-bars ${speaking ? 'speaking' : ''}">
@@ -1886,7 +1886,7 @@
           const actP = prods.find((x) => x.id === actId) || prods[0];
           return `
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;padding:7px 10px;border-radius:10px;background:rgba(20, 184, 166,0.12);border:1px solid rgba(20, 184, 166,0.28)">
-              <span style="font-size:12.5px;color:#ccfbf1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${IC.bag} 讲解：<b>${esc(actP ? actP.name : '未关联')}</b></span>
+              <span style="font-size:12.5px;color:var(--cut-ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${IC.bag} 讲解：<b>${esc(actP ? actP.name : '未关联')}</b></span>
               <button class="m-btn sm" id="btnSwitchProd" type="button" style="flex-shrink:0">${IC.refresh} 切下一品</button>
             </div>
           `;
@@ -1896,7 +1896,7 @@
         <div class="transport-grid">
           ${!isLive && !isPaused
             ? `<button class="m-btn live-btn" id="btnStartLive">▶ 立即开播</button>`
-            : `<button class="m-btn" style="border-color:rgba(244,63,94,0.5);background:#0e2a23;color:#fda4af" id="btnStopLive">关播结算</button>`}
+            : `<button class="m-btn danger" id="btnStopLive">关播结算</button>`}
           <button class="m-btn" id="btnPauseResume" ${!isLive && !isPaused ? 'disabled' : ''}>
             ${isPaused ? '▶ 继续' : '暂停'}
           </button>
@@ -1904,27 +1904,27 @@
           <button class="m-btn" id="btnForceInsert" ${!isLive ? 'disabled' : ''}>${IC.megaphone} 插话</button>
         </div>
 
-        <div style="margin-top:10px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.08)">
+        <div style="margin-top:10px;padding:8px 10px;border-radius:10px;background:var(--bg-2);border:1px solid var(--line)">
           <div style="display:flex;align-items:center;gap:8px">
             <div style="flex:1;min-width:0">
-              <div id="h5DuckBadge" style="font-size:12.5px;color:${LIVE_WS.duckDucked ? '#fda4af' : '#a9dccb'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
+              <div id="h5DuckBadge" style="font-size:12.5px;color:${LIVE_WS.duckDucked ? 'var(--danger-ink)' : 'var(--ink-2)'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
                 ${LIVE_WS.duckEnabled ? (LIVE_WS.duckDucked ? '检测到真人说话 · AI 已自动压低' : '真人避让监听中') : '真人插话自动压低 AI（未开启）'}
               </div>
-              <div id="h5DuckDb" style="font-family:monospace;font-size:12px;color:#84bfa9;margin-top:2px">${LIVE_WS.duckEnabled ? '-- dB' : '未监听'}</div>
+              <div id="h5DuckDb" style="font-family:monospace;font-size:12px;color:var(--ink-2);margin-top:2px">${LIVE_WS.duckEnabled ? '-- dB' : '未监听'}</div>
             </div>
             <button class="m-btn sm" id="btnToggleDuck" type="button" style="flex-shrink:0;min-height:44px">
               ${LIVE_WS.duckEnabled ? '关闭避让' : '开启避让'}
             </button>
           </div>
-          <div style="font-size:14px;color:#a9dccb;line-height:1.6;margin-top:6px">开启真人避让需允许本 APP 使用麦克风，用于检测真人说话并压低 AI 语音；无需配置 TTS。若未弹出授权窗口，请到手机系统设置中开启麦克风权限后重试。</div>
+          <div style="font-size:14px;color:var(--ink-2);line-height:1.6;margin-top:6px">开启真人避让需允许本 APP 使用麦克风，用于检测真人说话并压低 AI 语音；无需配置 TTS。若未弹出授权窗口，请到手机系统设置中开启麦克风权限后重试。</div>
           <div class="h5-vu-row">
             <div class="h5-vu-bars" id="h5DuckVu">${'<i></i>'.repeat(14)}</div>
           </div>
         </div>
 
-        <div style="margin-top:8px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08)">
+        <div style="margin-top:8px;padding:8px 10px;border-radius:10px;background:var(--bg-2);border:1px solid var(--line)">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px">
-            <span style="font-size:12.5px;color:#a9dccb">${IC.music} 氛围底乐(口播自动压低)</span>
+            <span style="font-size:12.5px;color:var(--ink-2)">${IC.music} 氛围底乐(口播自动压低)</span>
             <button class="m-btn sm ${LIVE_WS.bgmRunning ? 'primary' : ''}" id="btnH5Bgm" type="button">${LIVE_WS.bgmRunning ? '停止底乐' : '▶ 开启底乐'}</button>
           </div>
           <div style="display:flex;gap:5px;flex-wrap:wrap">
@@ -1944,9 +1944,9 @@
             <span style="font-size:12px;color:var(--ink-3)">点一下才插播</span>
           </div>
           ${LIVE_WS.pendingReplies.map((pr) => `
-            <div style="padding:8px;border-radius:8px;background:#0a1f1a;color:#eafff6;margin-bottom:6px;font-size:12px">
+            <div style="padding:8px;border-radius:8px;background:var(--bg-2);color:var(--ink);margin-bottom:6px;font-size:12px">
               <div><b>${esc(pr.nickname || '观众')}</b>：${esc(pr.content || '')}</div>
-              <div style="color:#6ee7b7;margin:4px 0">${esc(pr.text || pr.reply || '')}</div>
+              <div style="color:var(--ok-ink);margin:4px 0">${esc(pr.text || pr.reply || '')}</div>
               <div style="display:flex;gap:6px">
                 <button class="m-btn sm primary" data-h5-prapp="${esc(pr.id)}">${IC.check} 播</button>
                 <button class="m-btn sm" data-h5-prskp="${esc(pr.id)}">略</button>
@@ -1975,7 +1975,7 @@
           ${STATE.feed.length
             ? STATE.feed.slice(0, 25).map((f) => `
                 <div class="feed-item ${esc(f.cls)}">
-                  <span style="color:#84bfa9;font-size:12px;margin-right:4px">${esc(f.ts)}</span>
+                  <span style="color:var(--ink-2);font-size:12px;margin-right:4px">${esc(f.ts)}</span>
                   <b>[${esc(f.tag)}]</b>${esc(f.text)}
                 </div>
               `).join('')
@@ -1995,13 +1995,13 @@
           <button class="card-more" id="btnQuickModePick">切换播报模式</button>
         </div>
         ${(t.stream || []).map((seg, idx) => `
-          <div style="padding:8px 10px;border-radius:10px;background:#0a1f1a;border:1px solid var(--line);margin-bottom:6px;display:flex;align-items:flex-start;justify-content:space-between;gap:8px">
+          <div style="padding:8px 10px;border-radius:10px;background:var(--bg-2);border:1px solid var(--line);margin-bottom:6px;display:flex;align-items:flex-start;justify-content:space-between;gap:8px">
             <div style="min-width:0">
-              <div style="font-size:12px;font-weight:600;color:#fff">
+              <div style="font-size:12px;font-weight:600;color:var(--ink)">
                 #${idx + 1} ${esc(seg.name || '段落')}
                 ${seg.loop ? '<span class="pill ok" style="margin-left:4px;font-size:12px">循环段</span>' : ''}
               </div>
-              <div style="font-size:12.5px;color:#a9dccb;margin-top:2px">${esc(cut(seg.text, 66))}</div>
+              <div style="font-size:12.5px;color:var(--ink-2);margin-top:2px">${esc(cut(seg.text, 66))}</div>
             </div>
             ${isLive ? `<button class="m-btn sm" style="flex-shrink:0;padding:4px 8px;font-size:12px" data-jump-seg="${idx}">播此段</button>` : ''}
           </div>
@@ -2120,7 +2120,7 @@
             const bd = $('#h5DuckBadge');
             const bt = $('#btnToggleDuck');
             if (bd) {
-              bd.style.color = st.ducked ? '#fda4af' : 'var(--ink-2)';
+              bd.style.color = st.ducked ? 'var(--danger-ink)' : 'var(--ink-2)';
               bd.textContent = st.enabled
                 ? (st.ducked ? '检测到真人说话 · AI 已自动压低' : '真人避让监听中')
                 : '真人插话自动压低 AI（未开启）';
