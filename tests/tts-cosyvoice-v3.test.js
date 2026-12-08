@@ -22,17 +22,44 @@ const pricing = require('../lib/pricing');
 
 /* cosyvoice-v3-flash 官方系统音色列表中本目录用到的 ID（2026-12-08 对照官方音色列表核实） */
 const OFFICIAL_V3_FLASH_VOICES = new Set([
-  'longxiaochun_v3', // 龙小淳
-  'longxiaoxia_v3', // 龙小夏
-  'longyue_v3', // 龙悦
-  'longmiao_v3', // 龙妙
-  'longanwen_v3', // 龙安温（longjing 无 v3 对应项，知性女改用此）
-  'longling_v3', // 龙铃
-  'longshu_v3', // 龙书
-  'longyichen_v3', // 龙逸尘
-  'longhan_v3', // 龙寒
-  'longjielidou_v3', // 龙杰力豆
-  'longxiu_v3', // 龙修（longyiyun 无 v3 对应项，儒雅男改用此）
+  'longxiaochun_v3',
+  'longanxuan_v3',
+  'longyue_v3',
+  'longanqin_v3',
+  'longanwen_v3',
+  'longhua_v3',
+  'longfeifei_v3',
+  'longanya_v3',
+  'longxing_v3',
+  'longanhuan_v3',
+  'longwan_v3',
+  'longyingxiao_v3',
+  'longyingmu_v3',
+  'longyan_v3',
+  'longxiaoxia_v3',
+  'longanran_v3',
+  'longjiaxin_v3',
+  'longanmin_v3',
+  'loongava_v3',
+  'loongannie_v3',
+  'loongyuuna_v3',
+  'loongkyong_v3',
+  'longhuhu_v3',
+  'longshu_v3',
+  'longtian_v3',
+  'longsanshu_v3',
+  'longfei_v3',
+  'longanyang',
+  'longxiu_v3',
+  'longanzhi_v3',
+  'longnan_v3',
+  'longcheng_v3',
+  'longanyue_v3',
+  'longshange_v3',
+  'loongdavid_v3',
+  'loongtomoya_v3',
+  'loongjihun_v3',
+  'longniuniu_v3',
 ]);
 
 test('默认模型/兜底音色/成本口径对齐 cosyvoice-v3-flash', () => {
@@ -52,7 +79,7 @@ test('预置 aliyun 映射全部在 v3-flash 官方列表内，无旧无后缀 I
     if (!id) continue;
     mapped++;
     assert.ok(OFFICIAL_V3_FLASH_VOICES.has(id), p.presetId + ' 映射 ' + id + ' 不在官方 v3-flash 列表');
-    assert.match(id, /_v3$/);
+    assert.ok(/_v3$/.test(id) || id === 'longanyang', id + ' 应为 _v3 后缀（longanyang 为官方无后缀标杆音色）');
   }
   assert.ok(mapped >= 10, '应有至少 10 个已映射预置音色，实际 ' + mapped);
 });

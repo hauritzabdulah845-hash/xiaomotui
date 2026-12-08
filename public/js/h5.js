@@ -4099,6 +4099,12 @@
         VOICE_PLAYER.playing = true;
         syncVoicePlayerUI();
         toast('试听中 · ' + VOICE_PLAYER.speed + 'x');
+      } else if (r.mapped === false || !('speechSynthesis' in window)) {
+        // 无映射音色明确暂不可试听；WebView 无本地朗读时也不假装已播放
+        VOICE_PLAYER.mode = 'idle';
+        VOICE_PLAYER.playing = false;
+        syncVoicePlayerUI();
+        toast(r.reason || '该音色暂不可试听');
       } else {
         VOICE_PLAYER.mode = 'speech';
         VOICE_PLAYER.playing = true;
@@ -4119,14 +4125,9 @@
       }
     } catch (e) {
       VOICE_PLAYER.loading = false;
-      VOICE_PLAYER.mode = 'speech';
-      VOICE_PLAYER.playing = true;
+      VOICE_PLAYER.mode = 'idle';
+      VOICE_PLAYER.playing = false;
       syncVoicePlayerUI();
-      speakLocal(text, VOICE_PLAYER.speed, () => {
-        VOICE_PLAYER.playing = false;
-        VOICE_PLAYER.mode = 'idle';
-        syncVoicePlayerUI();
-      });
       toast(e.message || '试听失败');
     }
   }

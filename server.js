@@ -2838,11 +2838,11 @@ async function handleAction(action, p, req) {
       const isPreset = !!(item && item.engine === '系统内置' && item.providerVoices);
       const mappedId = isPreset ? voicePresets.mappedVoiceId(item, provider) : '';
       const mapped = !isPreset || !!mappedId;
-      const hasRealTts = String(resolved.ttsProvider || resolved.provider || '').trim() && String(resolved.ttsApiKey || resolved.apiKey || '').trim();
-      let voice = item ? (item.providerVoiceId || mappedId || item.id) : String((DB.settings || {}).ttsVoice || '');
-      if (isPreset && !mappedId && !item.providerVoiceId && hasRealTts) voice = String(resolved.ttsVoice || (DB.settings || {}).ttsVoice || 'longxiaochun_v3');
+      const voice = item ? (item.providerVoiceId || mappedId || item.id) : String((DB.settings || {}).ttsVoice || '');
       const cur = store.context() || {};
-      const r = (isPreset && !mappedId && !item.providerVoiceId && !hasRealTts) ? null : await synthesizeFor(text, {
+      // 预置音色在当前服务商下无映射：明确暂不可试听，绝不换默认音色合成冒充
+      //（曾把 18 个无映射男声试听成默认女声）；与开播 synthesizeFor 同一口径。
+      const r = (isPreset && !mappedId && !item.providerVoiceId) ? null : await synthesizeFor(text, {
         voice,
         language: p.language || (item && item.language) || '中文',
         dialect: p.dialect || (item && item.dialect) || '普通话',
@@ -2858,7 +2858,7 @@ async function handleAction(action, p, req) {
         mode: ok ? 'audio' : 'text-only',
         mapped,
         reason: ok ? '' : (isPreset && !mapped
-          ? '该音色暂不可试听，以下为参考朗读，不代表该音色实际效果'
+          ? '该音色暂不可试听'
           : ((r && r.reason) || '试听暂时不可用，请稍后再试')),
       };
     }
