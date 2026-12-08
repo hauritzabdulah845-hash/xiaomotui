@@ -276,6 +276,8 @@
   // 权限被拒时带上壳诊断（系统权限/AppOps/包名/版本，只显示不上报），一次定位卡在哪层：
   // 系统已授权但仍被拒，多半是 ROM 第二层开关（AppOps 忽略）或授权的不是正在用的包。
   function micErrText(e, fallbackAction) {
+    // 原生电平检测的错误已由壳说清原因（无权限/初始化失败/被占用），直接透传
+    if (e && e.name === 'NativeMicError') return e.message || '原生麦克风启动失败，请重试';
     const tail = fallbackAction ? '，或改用「' + fallbackAction + '」' : '';
     let diag = '';
     if (e && e.name === 'NotAllowedError') {
@@ -550,6 +552,8 @@
   }
 
   function exitLiveShell() {
+    // 关播同时停避让采集，状态栏麦克风指示随之消失，别关播了还在监听
+    try { if (LIVE_WS.duckCtrl && LIVE_WS.duckCtrl.isEnabled()) LIVE_WS.duckCtrl.stop(); } catch (e) { /* ignore */ }
     try { if (window.ZX_SHELL && window.ZX_SHELL.exitLive) window.ZX_SHELL.exitLive(); } catch (e) { /* ignore */ }
   }
 
@@ -2180,8 +2184,9 @@
               el.className = idx < lit ? (idx >= 11 ? 'hot' : (idx >= 8 ? 'warn' : 'on')) : '';
             });
             const dbEl = $('#h5DuckDb');
-            if (dbEl) dbEl.textContent = lv.active ? (lv.db + ' dB') : '未监听';
+            if (dbEl) dbEl.textContent = lv.active ? (lv.silent ? '未收到声音' : (lv.db + ' dB')) : '未监听';
           },
+          onError: (e) => { toast(micErrText(e)); },
           onState: (st) => {
             LIVE_WS.duckEnabled = !!st.enabled;
             LIVE_WS.duckDucked = !!st.ducked;

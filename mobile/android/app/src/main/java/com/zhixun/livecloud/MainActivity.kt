@@ -42,6 +42,8 @@ class MainActivity : AppCompatActivity() {
     private val pendingAudioPermissions = mutableListOf<PermissionRequest>()
     private var audioPermissionRequestInFlight = false
     private var micSettingsGuided = false
+    // 点「开启避让」时权限未授：先申请，授权回来自动启动原生电平采集
+    private var pendingMicStart = false
     private var floatActionReceiver: BroadcastReceiver? = null
     private var pendingFloatText: String? = null
 
@@ -91,6 +93,17 @@ class MainActivity : AppCompatActivity() {
             }
         }
         web.addJavascriptInterface(bridge, "ZhixunShell")
+
+        // 原生电平/状态事件 → H5（ZX_SHELL_CALLBACK 按 type 分发 micLevel/micLevelState）
+        LiveService.micEventListener = { payload ->
+            runOnUiThread {
+                web.evaluateJavascript(
+                    "window.ZX_SHELL_CALLBACK && window.ZX_SHELL_CALLBACK(" +
+                        JSONObject.quote(payload.toString()) + ")",
+                    null
+                )
+            }
+        }
 
         web.webViewClient = object : WebViewClient() {
             /** 白名单外的链接交给系统浏览器，避免用户在壳里「出不去」 */
@@ -253,6 +266,60 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * 开启真人避让原生电平检测（由 ShellBridge 调用）：
+     * 已授权直接启动 LiveService 采集；未授权先弹系统申请，授权回来自动启动，
+     * 被拒则经 micLevelState error 把原因说清回给 H5，不再黑盒「权限被拒绝」。
+     */
+    fun startMicLevel() {
+        runOnUiThread {
+            if (micGranted()) {
+                startMicService()
+            } else {
+                pendingMicStart = true
+                if (!audioPermissionRequestInFlight) {
+                    audioPermissionRequestInFlight = true
+                    ActivityCompat.requestPermissions(
+                        this, arrayOf(Manifest.permission.RECORD_AUDIO), REQ_AUDIO_PROACTIVE)
+                }
+            }
+        }
+    }
+
+    fun stopMicLevel() {
+        pendingMicStart = false
+        try {
+            startService(Intent(this, LiveService::class.java).apply {
+                action = LiveService.ACTION_MIC_STOP
+            })
+        } catch (e: Exception) { /* Service 未运行则本就没在采集 */ }
+    }
+
+    private fun startMicService() {
+        val intent = Intent(this, LiveService::class.java).apply {
+            action = LiveService.ACTION_MIC_START
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(intent)
+        } else {
+            startService(intent)
+        }
+    }
+
+    private fun notifyMicLevelError(reason: String, message: String) {
+        val payload = JSONObject()
+            .put("type", "micLevelState")
+            .put("state", "error")
+            .put("reason", reason)
+            .put("message", message)
+            .toString()
+        web.evaluateJavascript(
+            "window.ZX_SHELL_CALLBACK && window.ZX_SHELL_CALLBACK(" +
+                JSONObject.quote(payload) + ")",
+            null
+        )
+    }
+
     private fun guideToMicSettings() {
         Toast.makeText(
             this,
@@ -319,6 +386,17 @@ class MainActivity : AppCompatActivity() {
             if (granted) req.grant(req.resources) else req.deny()
         }
         notifyMicPermission(granted)
+        if (pendingMicStart) {
+            pendingMicStart = false
+            if (granted) {
+                startMicService()
+            } else {
+                notifyMicLevelError(
+                    "permission",
+                    "麦克风权限未授权，请到系统设置→应用→智讯云播→权限，允许「麦克风」后重试"
+                )
+            }
+        }
         if (!granted) {
             // 永久拒绝（不再询问）时系统不会再弹窗，直接引导到应用设置页手动开启
             val permanent = !ActivityCompat.shouldShowRequestPermissionRationale(
@@ -372,6 +450,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        LiveService.micEventListener = null
         AppUpdater.cleanup(this)
         floatActionReceiver?.let { unregisterReceiver(it) }
         stopService(Intent(this, FloatingControlService::class.java))
