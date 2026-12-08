@@ -59,6 +59,12 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
+    // 客户端弹幕采集：隐藏 WebView 打开直播间，旁听页面自身的 WSS 帧
+    private val deviceBarrage by lazy {
+        DeviceBarrageCollector(this) { state ->
+            sendToH5(state.toString())
+        }
+    }
     // H5 file input 的回调：onShowFileChooser 存下，onActivityResult 回填/取消
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var floatActionReceiver: BroadcastReceiver? = null
@@ -441,6 +447,47 @@ class MainActivity : AppCompatActivity() {
             "window.ZX_SHELL_CALLBACK && window.ZX_SHELL_CALLBACK('$payload')", null)
     }
 
+    /** 壳 → H5 事件（ZX_SHELL_CALLBACK，参数必须是字符串） */
+    private fun sendToH5(json: String) {
+        runOnUiThread {
+            web.evaluateJavascript(
+                "window.ZX_SHELL_CALLBACK && window.ZX_SHELL_CALLBACK(" +
+                    JSONObject.quote(json) + ")",
+                null
+            )
+        }
+    }
+
+    /** 由 ShellBridge 调用：启动客户端弹幕采集 */
+    fun startDeviceBarrage(
+        shareUrl: String,
+        roomId: String,
+        taskId: String,
+        token: String,
+        ingestUrl: String,
+        mode: String,
+        authToken: String,
+    ) {
+        runOnUiThread {
+            deviceBarrage.start(
+                DeviceBarrageCollector.Config(
+                    taskId = taskId,
+                    shareUrl = shareUrl,
+                    roomId = roomId,
+                    token = token,
+                    ingestUrl = ingestUrl,
+                    mode = mode,
+                    authToken = authToken,
+                )
+            )
+        }
+    }
+
+    /** 由 ShellBridge 调用：停止客户端弹幕采集 */
+    fun stopDeviceBarrage() {
+        runOnUiThread { deviceBarrage.stop() }
+    }
+
     /** 由 ShellBridge 调用 */
     fun setKeepScreenOn(on: Boolean) {
         runOnUiThread {
@@ -558,7 +605,8 @@ class MainActivity : AppCompatActivity() {
         super.onPause()
         // 注意：这里不能 destroy WebView，否则直播队列会断；开启悬浮球时保持 WebView 定时器运行以便跨应用切句
         web.onPause()
-        if (!FloatingControlService.isRunning) {
+        // 弹幕采集依赖隐藏 WebView 的页面定时器（WS 心跳），采集期间不能全局暂停
+        if (!FloatingControlService.isRunning && !deviceBarrage.isActive) {
             web.pauseTimers()   // 省电；音频由前台 Service 维持
         }
     }
@@ -574,6 +622,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         cloneRecorder.cancel()
+        deviceBarrage.stop()
         filePathCallback?.onReceiveValue(null)
         filePathCallback = null
         LiveService.micEventListener = null

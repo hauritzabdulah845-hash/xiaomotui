@@ -2510,6 +2510,24 @@
       `<button class="m-btn" id="h5BarStop">停止采集</button><button class="m-btn primary block" id="h5BarStart">开启直连采集</button>`,
       async () => {
         const box = $('#h5BarInfo');
+        // 壳内直连状态：Android 壳用自己的隐藏 WebView 采集，不装扩展
+        if (window.ZX_SHELL && typeof window.ZX_SHELL.supportsNativeBarrage === 'function'
+          && window.ZX_SHELL.supportsNativeBarrage()) {
+          window.ZX_SHELL.onBarrageState((s) => {
+            const el = $('#h5BarInfo');
+            if (!el) return;
+            const label = {
+              loading: '正在打开直播间…', connecting: '正在建立弹幕连接…', waiting: '等待弹幕连接…',
+              connected: '弹幕已连接',
+              running: '采集运行中', reconnecting: '断线重连中', disconnected: '连接已断开',
+              error: '采集异常', stopped: '已停止',
+            }[s.state] || s.state;
+            el.style.display = 'block';
+            el.innerHTML = `壳内直连 · <b>${esc(label)}</b><br>已收帧 <b>${Number(s.frames) || 0}</b>`
+              + ` · 事件 <b>${Number(s.events) || 0}</b> · 已上报 <b>${Number(s.sent) || 0}</b>`
+              + (s.lastError ? `<br><span style="color:#fca5a5">${esc(s.lastError)}</span>` : '');
+          });
+        }
         try {
           const st = await api('/api/barrage/status?taskId=' + encodeURIComponent(task.id));
           if (st && st.active) {
@@ -2521,6 +2539,9 @@
         } catch (e) {}
         $('#h5BarStop').onclick = async () => {
           try {
+            if (window.ZX_SHELL && typeof window.ZX_SHELL.stopBarrage === 'function') {
+              try { window.ZX_SHELL.stopBarrage(); } catch (e) { /* 旧壳无此接口 */ }
+            }
             await api('/api/barrage/stop', 'POST', { taskId: task.id });
             toast('已停止弹幕直连');
             closeSheet();
@@ -2529,13 +2550,32 @@
         $('#h5BarStart').onclick = async () => {
           const shareUrl = $('#h5BarUrl').value.trim();
           const mode = $('#h5BarMode').value;
+          const nativeShell = window.ZX_SHELL && typeof window.ZX_SHELL.supportsNativeBarrage === 'function'
+            && window.ZX_SHELL.supportsNativeBarrage();
+          // 壳内签名通道：签名脚本由服务端下发、壳内执行，不需要服务端配签名服务，
+          // 所以服务端会话先用 companion 占位，真正的连接在壳内完成。
+          const wantSign = mode === 'sign-wss' && nativeShell;
+          const reqMode = wantSign ? 'companion' : mode;
           try {
-            const r = await api('/api/barrage/start', 'POST', { taskId: task.id, shareUrl, mode });
+            const r = await api('/api/barrage/start', 'POST', { taskId: task.id, shareUrl, mode: reqMode });
             box.style.display = 'block';
             box.innerHTML = `已启动：<b>${esc(r.platformName)}</b>（<code>${esc(r.mode)}</code> · 状态 <b>${esc(r.status)}</b>）`
               + (r.lastError ? `<br><span style="color:#fca5a5">${esc(r.lastError)}</span>` : '')
               + (r.extensionZipUrl ? `<br><a href="${esc(r.extensionZipUrl)}" target="_blank" style="color:var(--brand-2)">下载 Chrome/Edge 扩展包(推荐/防CSP)</a>` : '')
               + (r.companionUrl ? `<br><a href="${esc(r.companionUrl)}" target="_blank" style="color:var(--brand-2)">安装浏览器弹幕伴侣脚本 (v2.0 智能选区)</a>` : '');
+            // 抖音 + Android 壳：直接走壳内隐藏 WebView 直连，无需安装扩展
+            if (nativeShell && (wantSign || String(r.platform || '').indexOf('douyin') === 0)) {
+              const ok = window.ZX_SHELL.startBarrage({
+                taskId: task.id,
+                roomId: r.roomId || '',
+                shareUrl: r.shareUrl || shareUrl,
+                token: r.collectorToken || '',
+                ingestUrl: r.ingestUrl || '',
+                mode: wantSign ? 'sign' : 'hook',
+                authToken: STATE.token || '',
+              });
+              if (ok) toast(wantSign ? '已在壳内启用热更签名直连，无需安装扩展' : '已在壳内直连抖音弹幕，无需安装扩展');
+            }
             addFeed('弹幕直连', `${r.platformName} (${r.mode}) -> ${r.status}`, 'reply');
             toast('已配置直连采集通道');
           } catch (e) { toast(e.message); }

@@ -177,6 +177,7 @@
   let resumeHandler = null;
   let micHandler = null;
   let micLevelHandler = null;
+  let barrageHandler = null;
   /** 悬浮球是否真的可用：仅 Android 原生壳（window.ZhixunShell + postMessage）。
    * iOS 壳 / PWA / 普通浏览器都没有 FloatingControlService，入口不得出现。 */
   function supportsFloatingBall() {
@@ -381,6 +382,47 @@
     }
   }
 
+  /* ---------------- 客户端弹幕采集（隐藏 WebView 旁听直播间 WSS） ---------------- */
+
+  /**
+   * 壳是否支持客户端弹幕采集（签名与连接都在设备侧，对齐小魔推的做法）。
+   * 旧壳会静默忽略未知 postMessage，必须探测 hasNativeBarrage 能力方法。
+   */
+  function supportsNativeBarrage() {
+    try {
+      return !!(ENV.android && global.ZhixunShell
+        && typeof global.ZhixunShell.postMessage === 'function'
+        && typeof global.ZhixunShell.hasNativeBarrage === 'function'
+        && global.ZhixunShell.hasNativeBarrage());
+    } catch (e) { return false; }
+  }
+
+  /**
+   * 启动壳内弹幕采集。
+   * cfg: { taskId, roomId, shareUrl, token, ingestUrl, mode, authToken }
+   * token/ingestUrl 来自 /api/barrage/start 的返回（collectorToken / ingestUrl）。
+   * mode: hook=旁听页面自身 WSS（默认）；sign=执行服务端下发的热更签名脚本。
+   * authToken: 登录态 token，sign 模式拉取签名脚本用。
+   */
+  function startBarrage(cfg) {
+    if (!supportsNativeBarrage()) return false;
+    const o = cfg || {};
+    return post('barrageStart', {
+      taskId: String(o.taskId || ''),
+      roomId: String(o.roomId || ''),
+      shareUrl: String(o.shareUrl || ''),
+      token: String(o.token || ''),
+      ingestUrl: String(o.ingestUrl || ''),
+      mode: String(o.mode || 'hook'),
+      authToken: String(o.authToken || ''),
+    });
+  }
+
+  function stopBarrage() {
+    if (!supportsNativeBarrage()) return false;
+    return post('barrageStop', {});
+  }
+
   /* ---------------- 对外 API ---------------- */
 
   const api = {
@@ -407,10 +449,14 @@
     recordSample,
     stopRecordSample,
     cancelRecordSample,
+    supportsNativeBarrage,
+    startBarrage,
+    stopBarrage,
     onAction(fn) { actionHandler = typeof fn === 'function' ? fn : null; },
     onResume(fn) { resumeHandler = typeof fn === 'function' ? fn : null; },
     onMicPermission(fn) { micHandler = typeof fn === 'function' ? fn : null; },
     onMicLevel(fn) { micLevelHandler = typeof fn === 'function' ? fn : null; },
+    onBarrageState(fn) { barrageHandler = typeof fn === 'function' ? fn : null; },
     /** 进入直播中：常亮 + 后台保活一起打开 */
     enterLive(payload) {
       const a = acquireWakeLock();
@@ -462,6 +508,10 @@
       if (o.type === 'cloneRecordLevel' || o.type === 'cloneRecordChunk'
         || o.type === 'cloneRecordDone' || o.type === 'cloneRecordState') {
         handleCloneRecordEvent(o);
+        return 'true';
+      }
+      if (o.type === 'barrageState') {
+        if (typeof barrageHandler === 'function') { try { barrageHandler(o); } catch (e) { /* ignore */ } }
         return 'true';
       }
       if (o.type === 'floatAction' && typeof actionHandler === 'function') {

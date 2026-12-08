@@ -48,6 +48,7 @@ const clientPackager = require('./lib/client-packager');
 const appVersionLib = require('./lib/app-version');
 const legalDocs = require('./lib/legal-docs');
 const barrageCol = require('./lib/barrage-collector');
+const signScriptStore = require('./lib/sign-script-store');
 const liveSchedule = require('./lib/live-schedule');
 const fileLog = require('./lib/file-logger');
 const { redactAuditValue } = require('./lib/audit-redact');
@@ -6050,6 +6051,22 @@ const server = http.createServer(async (req, res) => {
             tenantId: ctx.dataTenant, taskId, platform: data.platform || 'douyin', events,
           });
           return json(res, 200, { code: 200, data: out });
+        }
+
+        /* -------- 壳内可热更签名脚本（备用通道：脚本服务端下发，壳内执行） -------- */
+        if (p === '/api/shell/sign-script' && req.method === 'GET') {
+          const platform = String(u.searchParams.get('platform') || 'douyin').trim().toLowerCase();
+          const out = signScriptStore.get(DATA_DIR, platform);
+          if (!out) return json(res, 404, { code: 404, msg: '该平台暂未配置签名脚本' });
+          return json(res, 200, { code: 200, data: out });
+        }
+        if (p === '/api/shell/sign-script' && req.method === 'POST') {
+          if (!isAdmin(ctx.role)) return json(res, 403, { code: 403, msg: '仅管理员可更新签名脚本' });
+          const platform = String(data.platform || 'douyin').trim().toLowerCase();
+          const out = signScriptStore.save(DATA_DIR, platform, data.script);
+          if (!out.ok) return json(res, 400, { code: 400, msg: out.error });
+          store.audit(ctx, 'AI直播', '更新壳内签名脚本', platform, `${out.bytes}B sha256=${String(out.sha256).slice(0, 12)}`, ctx.ip);
+          return json(res, 200, { code: 200, msg: '签名脚本已更新，客户端下次启动生效', data: out });
         }
 
         /* -------- 抖音授权 -------- */

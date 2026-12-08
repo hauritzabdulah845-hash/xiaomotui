@@ -123,6 +123,24 @@ class ShellBridge(
                     if (context is MainActivity) context.cancelCloneRecord()
                 }
 
+                // 客户端弹幕采集：hook=旁听页面 WSS；sign=执行服务端下发的热更签名脚本
+                "barrageStart" -> {
+                    if (context is MainActivity) {
+                        context.startDeviceBarrage(
+                            shareUrl = o.optString("shareUrl"),
+                            roomId = o.optString("roomId"),
+                            taskId = o.optString("taskId"),
+                            token = o.optString("token"),
+                            ingestUrl = o.optString("ingestUrl"),
+                            mode = o.optString("mode", "hook"),
+                            authToken = o.optString("authToken"),
+                        )
+                    }
+                }
+                "barrageStop" -> {
+                    if (context is MainActivity) context.stopDeviceBarrage()
+                }
+
                 // 前后台标记：目前只打印，后续可用于埋点
                 "visibility" -> {
                     val st = o.optString("state")
@@ -163,6 +181,13 @@ class ShellBridge(
      */
     @JavascriptInterface
     fun hasNativeCloneRecord(): Boolean = true
+
+    /**
+     * 能力探测：本壳支持客户端弹幕采集（隐藏 WebView 旁听直播间 WSS）。
+     * 旧壳会静默忽略未知消息，H5 必须据此降级到扩展/伴侣脚本。
+     */
+    @JavascriptInterface
+    fun hasNativeBarrage(): Boolean = true
 
     /** 前端要个 Toast（免得自己实现一套） */
     @JavascriptInterface

@@ -64,4 +64,6 @@ dependencies {
     implementation 'androidx.webkit:webkit:1.11.0'
     implementation 'com.google.android.material:material:1.12.0'
     implementation 'androidx.constraintlayout:constraintlayout:2.1.4'
+    // 客户端弹幕采集：抓直播间页 + 批量上报 /api/barrage/ingest
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
 }
