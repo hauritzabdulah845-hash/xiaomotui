@@ -606,7 +606,7 @@ class MainActivity : AppCompatActivity() {
         // 注意：这里不能 destroy WebView，否则直播队列会断；开启悬浮球时保持 WebView 定时器运行以便跨应用切句
         web.onPause()
         // 弹幕采集依赖隐藏 WebView 的页面定时器（WS 心跳），采集期间不能全局暂停
-        if (!FloatingControlService.isRunning && !deviceBarrage.isActive) {
+        if (!FloatingControlService.isRunning && !deviceBarrage.isActive()) {
             web.pauseTimers()   // 省电；音频由前台 Service 维持
         }
     }

@@ -83,7 +83,8 @@ class BarrageIngestClient(
             if (buffer.isEmpty()) return
             batch = ArrayList(buffer)
             buffer.clear()
-        }        if (flushing) {
+        }
+        if (flushing) {
             // 上一次还没回来，先放回去，等下一轮
             synchronized(buffer) { buffer.addAll(0, batch) }
             return
