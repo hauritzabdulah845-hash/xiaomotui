@@ -16,18 +16,18 @@
 
   function report(b64s) {
     try {
-      if (window.__ZX_BARRAGE__ && window.__ZX_BARRAGE__.onFrame) {
-        window.__ZX_BARRAGE__.onFrame(b64s);
+      if (window.ZX_BARRAGE && window.ZX_BARRAGE.onFrame) {
+        window.ZX_BARRAGE.onFrame(b64s);
       }
     } catch (e) {}
   }
 
   function state(name, extra) {
     try {
-      if (window.__ZX_BARRAGE__ && window.__ZX_BARRAGE__.onStatus) {
+      if (window.ZX_BARRAGE && window.ZX_BARRAGE.onStatus) {
         var o = { state: name };
         if (extra) { for (var k in extra) { o[k] = extra[k]; } }
-        window.__ZX_BARRAGE__.onStatus(JSON.stringify(o));
+        window.ZX_BARRAGE.onStatus(JSON.stringify(o));
       }
     } catch (e) {}
   }
