@@ -602,7 +602,9 @@ function getAppVersionSettings() {
 
 /** 计算 H5 核心静态文件指纹（mtimeMs+size 哈希），热部署页面后无需重启也能被前端感知 */
 function computeH5BuildHash() {
-  const files = ['app.html', 'css/h5.css', 'js/h5.js', 'js/app-shell.js'];
+  // Web 热更新指纹：PC 端 index.html 加载 js/app.js，故也纳入指纹，避免 PC 用户
+  // 的「页面已更新」提示与 H5 端不同步（app.html 加载 js/h5.js，分开统计）
+  const files = ['app.html', 'css/h5.css', 'js/h5.js', 'js/app-shell.js', 'js/app.js'];
   const parts = files.map((rel) => {
     try {
       const st = fs.statSync(path.join(PUBLIC, rel));
