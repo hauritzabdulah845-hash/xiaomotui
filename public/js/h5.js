@@ -3530,7 +3530,7 @@
         $('#rvCancel').onclick = closeSheet;
         $('#rvSave').onclick = async () => {
           try {
-            await api('/api/scripts', 'POST', { scene: m.scene || '带货直播', product: m.product || '', content: $('#rvContentH5').value, source: m.source || 'local' });
+            await api('/api/scripts', 'POST', { scene: m.scene || '带货直播', platform: m.platform || '', product: m.product || '', content: $('#rvContentH5').value, source: m.source || 'local' });
             closeSheet();
             toast('已存入话术库');
             await reloadDB();
@@ -3978,31 +3978,54 @@
       `
         ${stepBarHTML(['贴原文', 'AI 改写', '存入话术库'], 0)}
         <div class="form-field">
-          <label>产品 / 主题</label>
-          <input class="form-input" id="rwProd" placeholder="如：颈椎按摩仪">
+          <label>目标平台</label>
+          <select class="form-input" id="rwPlatform"><option>通用</option><option>抖音</option><option>视频号</option><option>快手</option><option>小红书</option><option>美团</option></select>
+          <small style="color:var(--ink-2)">平台规则会调整；AI 会按保守原则改写并提示核实，不代表平台审核保证。</small>
         </div>
         <div class="form-field">
-          <label>粘贴原始商品详情或平铺文案 *</label>
-          <textarea class="form-textarea" id="rwContent" placeholder="粘贴需要改成直播间口播节奏的文字…">本款热敷按摩仪采用脉冲加恒温热敷双模设计，重量仅160克，充一次电可用7天，适合上班族日常舒缓。</textarea>
+          <label>产品 / 主题</label>
+          <input class="form-input" id="rwProd" placeholder="如：家居用品">
+        </div>
+        <div class="form-field">
+          <label>导入话术（支持 .txt）</label>
+          <input class="form-input" id="rwFile" type="file" accept=".txt,text/plain">
+        </div>
+        <div class="form-field">
+          <label>粘贴原始话术或商品详情 *</label>
+          <textarea class="form-textarea" id="rwContent" maxlength="20000" placeholder="粘贴需要重新创作的原稿。请确保产品参数、资质、案例等内容真实可核实…"></textarea>
         </div>
         <div id="rwModelStatus" style="font-size:12px;color:var(--ink-2)">改写模型状态查询中…</div>
       `,
       `<button class="m-btn block" id="rwCancel">取消</button><button class="m-btn primary block" id="rwOk">立即改写</button>`,
       () => {
         $('#rwCancel').onclick = closeSheet;
+        $('#rwFile').onchange = async () => {
+          const file = $('#rwFile').files && $('#rwFile').files[0];
+          if (!file) return;
+          if (file.size > 200000) { toast('TXT 文件不能超过 200 KB'); $('#rwFile').value = ''; return; }
+          try { $('#rwContent').value = await file.text(); }
+          catch (e) { toast('文件读取失败，请尝试复制粘贴'); }
+        };
         api('/api/action/rewriteModelStatus', 'POST', {}).then((st) => {
           const el = $('#rwModelStatus');
           if (el) el.textContent = '改写模型：' + (st.sourceLabel || '本地规则改写（未接模型）') + (st.model ? '（' + st.model + '）' : '');
         }).catch(() => { /* 状态查询失败不阻塞改写 */ });
         $('#rwOk').onclick = async () => {
           try {
-            await api('/api/action/rewriteScript', 'POST', {
+            const content = $('#rwContent').value.trim();
+            if (!content) return toast('请先粘贴或导入原话术');
+            const r = await api('/api/action/rewriteScript', 'POST', {
               product: $('#rwProd').value.trim(),
-              content: $('#rwContent').value.trim(),
+              platform: $('#rwPlatform').value,
+              style: '自然口语',
+              deferSave: true,
+              content,
             });
+            const product = $('#rwProd').value.trim();
+            const platform = $('#rwPlatform').value;
             closeSheet();
-            toast('口播改写完成，已存入话术库');
             await reloadDB();
+            openScriptReviewSheet('平台合规重写结果', r.content || '', (r.notice || '') + (r.source === 'local' ? '\n当前为本地整理，未完成语义级平台合规审核。' : ''), { scene: r.item && r.item.scene, platform, product, source: r.source || 'local' });
           } catch (e) { toast(e.message); }
         };
       }
