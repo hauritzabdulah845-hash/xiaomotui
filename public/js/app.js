@@ -1042,6 +1042,8 @@ let WIZ = {
   productId: '',
   productName: '',
   sellingPoints: '',
+  rules: '',
+  afterSales: '',
   price: '',
   liveType: '带货',
   priceMechanism: '',
@@ -1086,6 +1088,17 @@ function dashboardHTML() {
   const live = tasks.filter(t => t.status === '直播中');
   if (!WIZ.voiceId && voices.length) WIZ.voiceId = voices[0].id;
   if (!WIZ.seatId && seats.length) WIZ.seatId = seats[0].id;
+  // 小魔推式：向导继承当前任务的商品/平台/场景（仅在用户尚未手动选择时生效）
+  const _wizTask = (DB.liveTasks || []).find(t => t.id === LIVE_ID);
+  if (_wizTask) {
+    const _wpId = _wizTask.activeProductId || _wizTask.productId;
+    if (!WIZ.productId && _wpId && prods.some(p => p.id === _wpId)) WIZ.productId = _wpId;
+    if (!WIZ.platformChosen && _wizTask.platform) WIZ.platform = _wizTask.platform;
+    if (!WIZ.sceneChosen && _wizTask.liveType) {
+      const _st = { '带货': '带货直播', '团购': '团购直播', '普通': '普通直播' }[_wizTask.liveType];
+      if (_st) WIZ.scene = _st;
+    }
+  }
   if (!WIZ.productId && prods.length) {
     WIZ.productId = prods[0].id;
     if (!WIZ.productName) WIZ.productName = prods[0].name || '';
@@ -1142,6 +1155,8 @@ function dashboardHTML() {
         (WIZ.liveType !== '普通' ? '<div class="field"><label>主推商品名 / 直播主题</label><input id="wProdName" value="' + esc(WIZ.productName || (curProd ? curProd.name : '夏季冰丝防晒衣')) + '"></div>' : '') +
         (WIZ.liveType !== '普通' ? '<div class="field"><label>核心卖点（用逗号分隔）</label><input id="wSell" value="' + esc(WIZ.sellingPoints || (curProd && curProd.sellingPoints ? curProd.sellingPoints.join('，') : 'UPF50+防晒，凉感透气，今天直降')) + '"></div>' : '') +
         (WIZ.liveType !== '普通' ? '<div class="field"><label>直播间到手价</label><input id="wPrice" value="' + esc(WIZ.price || (curProd ? (curProd.price + '元') : '79元')) + '"></div>' : '') +
+        (WIZ.liveType !== '普通' ? '<div class="field"><label>核销规则</label><input id="wRules" value="' + esc(WIZ.rules || (curProd ? curProd.rules : '') || '') + '" placeholder="如：下单后生成核销码，30 天内有效"></div>' : '') +
+        (WIZ.liveType !== '普通' ? '<div class="field"><label>售后信息</label><input id="wAfter" value="' + esc(WIZ.afterSales || (curProd ? curProd.afterSales : '') || '') + '" placeholder="如：七天无理由，过期自动退"></div>' : '') +
         typeFields +
       '</div>' +
       '<details style="margin-top:10px"><summary style="cursor:pointer;font-size:13px;color:#5b6b82">高级选项（行业 / 口吻 / 场景 / 播报模式 / 语种 / 方言，都有默认值，可不展开）</summary>' +
@@ -1268,6 +1283,8 @@ function bindDashboard() {
     if ($('#wProdName')) WIZ.productName = $('#wProdName').value.trim();
     if ($('#wSell')) WIZ.sellingPoints = $('#wSell').value.trim();
     if ($('#wPrice')) WIZ.price = $('#wPrice').value.trim();
+    if ($('#wRules')) WIZ.rules = $('#wRules').value.trim();
+    if ($('#wAfter')) WIZ.afterSales = $('#wAfter').value.trim();
     if ($('#wIndustry')) WIZ.industry = $('#wIndustry').value;
     if ($('#wStyle')) WIZ.style = $('#wStyle').value;
     if ($('#wScene')) WIZ.scene = $('#wScene').value;
@@ -1296,13 +1313,20 @@ function bindDashboard() {
   document.querySelectorAll('[data-vsample]').forEach(b => b.onclick = () => playVoiceSample(b.dataset.vsample, b.dataset.wave || ''));
   document.querySelectorAll('[data-wselvoice]').forEach(b => b.onclick = () => { WIZ.voiceId = b.dataset.wselvoice; toast('已选定主播音色'); render(); });
 
+  if ($('#wPlat')) $('#wPlat').onchange = () => { WIZ.platformChosen = true; saveWizStepInputs(); };
+  if ($('#wScene')) $('#wScene').onchange = () => { WIZ.sceneChosen = true; saveWizStepInputs(); };
   if ($('#wProdId')) $('#wProdId').onchange = () => {
     WIZ.productId = $('#wProdId').value;
     const hit = (DB.products || []).find(x => x.id === WIZ.productId);
     if (hit) {
       WIZ.productName = hit.name;
       WIZ.sellingPoints = (hit.sellingPoints || []).join('，');
+      WIZ.rules = hit.rules || '';
+      WIZ.afterSales = hit.afterSales || '';
       WIZ.price = String(hit.price || '');
+    } else {
+      WIZ.rules = '';
+      WIZ.afterSales = '';
     }
     render();
   };
@@ -1327,11 +1351,14 @@ function bindDashboard() {
     const btn = $('#wGenScript'); btn.disabled = true; btn.textContent = '生成中…';
     try {
       const r = await api('/api/action/generateScriptPro', 'POST', {
+        taskId: LIVE_ID || '',
         scene: WIZ.scene, platform: WIZ.platform,
         industry: WIZ.industry, style: WIZ.style,
         productId: WIZ.productId || '',
         product: WIZ.productName || '直播主推商品',
         selling: WIZ.sellingPoints,
+        rules: WIZ.rules || '',
+        afterSales: WIZ.afterSales || '',
         price: WIZ.price,
       });
       const v0 = r.versions && r.versions[0];
@@ -2271,6 +2298,7 @@ function openDeepScriptGenModal() {
       { label: '立即生成', cls: 'primary', run: async () => {
         try {
           const r = await api('/api/action/generateScriptPro', 'POST', {
+            taskId: LIVE_ID || '',
             productId: $('#dgProdId').value,
             product: $('#dgProd').value.trim(),
             industry: $('#dgInd').value,
@@ -3120,6 +3148,8 @@ function openProductModal(existing) {
       '<div class="field"><label>上架状态</label><select id="mpStat">' + ['在售', '预售', '下架'].map(s => '<option' + ((p.status || '在售') === s ? ' selected' : '') + '>' + s + '</option>').join('') + '</select></div>' +
       '<div class="field full"><label>核心卖点（每行一条或逗号分隔）</label><textarea id="mpPts" style="min-height:80px" placeholder="原纱防晒水洗不掉&#10;凉感冰丝透气不闷&#10;7天无理由包运费">' + esc(pts) + '</textarea></div>' +
       '<div class="field full"><label>规格参数（尺码/材质/适用人群等）</label><textarea id="mpParams" style="min-height:66px">' + esc(p.params || '') + '</textarea></div>' +
+      '<div class="field full"><label>核销规则（团购/本地场景必填）</label><textarea id="mpRules" style="min-height:54px" placeholder="如：下单后生成核销码，30 天内有效">' + esc(p.rules || '') + '</textarea></div>' +
+      '<div class="field full"><label>售后信息</label><textarea id="mpAfter" style="min-height:54px" placeholder="如：七天无理由，过期自动退">' + esc(p.afterSales || '') + '</textarea></div>' +
       '<div class="field full"><label>备注 / 售后与物流说明（用于 AI 弹幕答疑）</label><textarea id="mpNotes" style="min-height:60px">' + esc(p.notes || '') + '</textarea></div>' +
     '</div>',
     [
@@ -3139,6 +3169,8 @@ function openProductModal(existing) {
             status: $('#mpStat').value,
             sellingPoints: $('#mpPts').value,
             params: $('#mpParams').value.trim(),
+            rules: $('#mpRules').value.trim(),
+            afterSales: $('#mpAfter').value.trim(),
             notes: $('#mpNotes').value.trim(),
           });
           toast(existing ? '商品已更新' : '商品已入库');
@@ -3187,6 +3219,7 @@ function bindProducts() {
     b.disabled = true; b.textContent = '生成中…';
     try {
       const r = await api('/api/action/generateScriptPro', 'POST', {
+        taskId: LIVE_ID || '',
         productId: p.id, product: p.name, scene: '带货直播', industry: '通用电商', count: 2,
       });
       if (r && r.item) SCRIPT_SEL_ID = r.item.id;

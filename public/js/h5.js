@@ -3652,12 +3652,38 @@
       productId: '',
       product: '双人核销火锅团购套餐',
       selling: '鲜切吊龙不限量, 锅底全含, 不用预约随时退',
+      rules: '',
+      afterSales: '',
       price: '128元双人餐',
       count: 3,
       showAdv: false,
       files: [],
       result: null,
+      taskId: '',
+      taskInherited: false,
     };
+
+    // 小魔推式：向导继承当前进行中的开播任务（平台/场景/当前商品），用户手动改动后仍可覆盖
+    try {
+      const _t = activeTask();
+      if (_t) {
+        draft.taskId = _t.id;
+        draft.taskInherited = true;
+        const _sceneByLiveType = { '带货': '带货直播', '团购': '团购直播', '普通': '普通直播' };
+        if (_t.liveType && _sceneByLiveType[_t.liveType]) draft.scene = _sceneByLiveType[_t.liveType];
+        if (_t.platform) draft.platform = _t.platform;
+        const _wpId = _t.activeProductId || _t.productId;
+        const _wp = _wpId ? (STATE.db.products || []).find((x) => x.id === _wpId) : null;
+        if (_wp) {
+          draft.productId = _wp.id;
+          draft.product = _wp.name;
+          draft.selling = (_wp.sellingPoints || []).join(', ');
+          draft.rules = _wp.rules || '';
+          draft.afterSales = _wp.afterSales || '';
+          draft.price = Number(_wp.price || 0) + '元' + (_wp.unit ? '/' + _wp.unit : '');
+        }
+      }
+    } catch (e) { /* 继承失败不阻断向导 */ }
 
     const sceneHints = {
       '带货直播': '适合小黄车/橱窗卖货，围绕卖点、价格机制与下单转化出稿',
@@ -3728,6 +3754,14 @@
             <label>直播间福利价</label>
             <input class="form-input" id="spPrice" value="${esc(draft.price)}" placeholder="如：128元双人餐">
           </div>
+          <div class="form-field">
+            <label>核销规则</label>
+            <input class="form-input" id="spRules" value="${esc(draft.rules)}" placeholder="如：下单后生成核销码，30 天内有效">
+          </div>
+          <div class="form-field">
+            <label>售后信息</label>
+            <input class="form-input" id="spAfter" value="${esc(draft.afterSales)}" placeholder="如：七天无理由，过期自动退">
+          </div>
 
           <button type="button" class="adv-toggle" id="spAdvToggle">
             <span>高级选项（平台：${esc(draft.platform)} · ${draft.count} 个版本${draft.files.length ? ' · ' + draft.files.length + '张图' : ''}）</span>
@@ -3789,7 +3823,10 @@
             <div style="font-weight:700;color:var(--ink);margin-bottom:6px">确认本次生成配置</div>
             <div>• 直播类型：<b>${esc(draft.scene)}</b>${draft.title ? ' · ' + esc(draft.title) : ''}</div>
             <div>• 主推商品：<b>${esc(draft.product || '未填')}</b>${draft.price ? '（' + esc(draft.price) + '）' : ''}</div>
+            ${draft.taskInherited ? `<div>• 继承自当前开播任务：平台 / 场景 / 当前商品</div>` : ''}
             ${draft.selling ? `<div>• 核心卖点：${esc(draft.selling)}</div>` : ''}
+            ${draft.rules ? `<div>• 核销规则：${esc(draft.rules)}</div>` : ''}
+            ${draft.afterSales ? `<div>• 售后信息：${esc(draft.afterSales)}</div>` : ''}
             <div>• 输出设置：${esc(draft.platform)} · ${esc(draft.industry)} · ${esc(styleName)} · <b>${draft.count} 套防重稿</b></div>
             ${draft.files.length ? `<div>• 已附图片：${draft.files.length} 张（支持按图生成）</div>` : ''}
           </div>
@@ -3823,6 +3860,8 @@
             draft.product = ($('#spProd') && $('#spProd').value.trim()) || '';
             draft.selling = ($('#spSell') && $('#spSell').value.trim()) || '';
             draft.price = ($('#spPrice') && $('#spPrice').value.trim()) || '';
+            draft.rules = ($('#spRules') && $('#spRules').value.trim()) || '';
+            draft.afterSales = ($('#spAfter') && $('#spAfter').value.trim()) || '';
             if ($('#spPlat')) draft.platform = $('#spPlat').value;
             if ($('#spIndustry')) draft.industry = $('#spIndustry').value;
             if ($('#spStyle')) draft.style = $('#spStyle').value;
@@ -3835,9 +3874,13 @@
               draft.productId = sel.value;
               const pr = products.find((x) => x.id === sel.value);
               if (!pr) return;
+              draft.rules = pr.rules || '';
+              draft.afterSales = pr.afterSales || '';
               $('#spProd').value = pr.name;
               $('#spSell').value = (pr.sellingPoints || []).join(', ');
               $('#spPrice').value = Number(pr.price || 0) + '元';
+              if ($('#spRules')) $('#spRules').value = pr.rules || '';
+              if ($('#spAfter')) $('#spAfter').value = pr.afterSales || '';
             };
           }
           if ($('#spImgs')) {
@@ -3875,10 +3918,13 @@
                 for (const f of draft.files) images.push(await fileToImageDataUrlH5(f));
                 const r = await api('/api/action/generateScriptFromImages', 'POST', {
                   images,
+                  taskId: draft.taskId || '',
                   productId: draft.productId,
                   product: draft.product,
                   scene: draft.scene,
                   selling: draft.selling,
+                  rules: draft.rules,
+                  afterSales: draft.afterSales,
                   price: draft.price,
                   industry: draft.industry,
                   style: draft.style,
@@ -3896,6 +3942,7 @@
             btn.disabled = true; btn.textContent = '生成中…';
             try {
               const r = await api('/api/action/generateScriptPro', 'POST', {
+                taskId: draft.taskId || '',
                 scene: draft.scene,
                 platform: draft.platform,
                 industry: draft.industry,
@@ -3904,6 +3951,8 @@
                 product: draft.product,
                 title: draft.title || draft.product,
                 selling: draft.selling,
+                rules: draft.rules,
+                afterSales: draft.afterSales,
                 price: draft.price,
                 count: draft.count,
               });
@@ -5093,6 +5142,7 @@
                 <div style="font-size:12.5px;color:var(--ink-3);margin-top:2px">
                   ${esc(pr.category || '通用')} · 库存 ${esc(pr.stock || 0)}${esc(pr.unit || '件')}
                 </div>
+                ${(pr.rules || pr.afterSales) ? `<div style="font-size:12px;color:var(--ink-3);margin-top:4px;line-height:1.5">${pr.rules ? '核销：' + esc(cut(pr.rules, 80)) : ''}${pr.rules && pr.afterSales ? ' · ' : ''}${pr.afterSales ? '售后：' + esc(cut(pr.afterSales, 80)) : ''}</div>` : ''}
               </div>
             </div>
             <span class="pill ${pr.status === '在售' ? 'ok' : 'muted'}">${esc(pr.status || '在售')}</span>
@@ -5144,6 +5194,7 @@
         b.disabled = true; b.textContent = '生成中…';
         try {
           const r = await api('/api/action/generateScriptPro', 'POST', {
+            taskId: (activeTask() && activeTask().id) || '',
             scene: '带货直播', platform: '抖音', productId: pr.id, count: 2,
           });
           openSheet(
@@ -5243,6 +5294,14 @@
           <textarea class="form-input" id="pdParams" rows="2" placeholder="容量：600ml；功率：45W；续航：15 杯">${esc(p.params || '')}</textarea>
         </div>
         <div class="form-field">
+          <label>核销规则（团购/本地场景必填）</label>
+          <textarea class="form-input" id="pdRules" rows="2" placeholder="如：下单后生成核销码，30 天内有效">${esc(p.rules || '')}</textarea>
+        </div>
+        <div class="form-field">
+          <label>售后信息</label>
+          <textarea class="form-input" id="pdAfterSales" rows="2" placeholder="如：七天无理由，过期自动退">${esc(p.afterSales || '')}</textarea>
+        </div>
+        <div class="form-field">
           <label>话术注意事项（红线提示）</label>
           <textarea class="form-input" id="pdNotes" rows="2" placeholder="不承诺具体收益，回避「保证涨粉」等表述">${esc(p.notes || '')}</textarea>
         </div>
@@ -5266,6 +5325,8 @@
               status: $('#pdStatus').value,
               sellingPoints: points,
               params: $('#pdParams').value.trim(),
+              rules: $('#pdRules').value.trim(),
+              afterSales: $('#pdAfterSales').value.trim(),
               notes: $('#pdNotes').value.trim(),
             });
             closeSheet();

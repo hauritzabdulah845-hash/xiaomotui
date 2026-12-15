@@ -2181,11 +2181,35 @@ async function handleAction(action, p, req) {
     case 'generateScriptPro': {
       const sceneMap = { '带货直播': 'goods', '团购直播': 'groupbuy', '普通直播': 'normal', '私域引流': 'private_ai' };
       const platMap = { '抖音': 'douyin', '视频号': 'shipinhao', '快手': 'kuaishou', '小红书': 'xiaohongshu', '美团': 'meituan' };
+      /* 小魔推式：请求可传 taskId → 继承任务的平台/场景/商家提示/当前时段/多品队列商品，
+       * 显式传参仍然优先。不传 taskId 时行为不变。 */
+      const task = p.taskId ? (DB.liveTasks || []).find((t) => t.id === String(p.taskId)) : null;
+      const sceneByLiveType = { '带货': '带货直播', '团购': '团购直播', '普通': '普通直播' };
+      const taskScene = task && task.liveType ? (sceneByLiveType[task.liveType] || '') : '';
+      const resolveTaskProd = task ? liveSchedule.resolveActiveProduct({ task, products: DB.products || [] }) : null;
+      const slot = task && Array.isArray(task.timeSlots) ? liveSchedule.pickTimeSlot(task.timeSlots, Date.now()) : null;
+      const slotLabel = slot ? String(slot.name || slot.label || '').trim() : '';
+      const queueNames = task && Array.isArray(task.productQueue)
+        ? task.productQueue.map((q) => {
+            const pr = q && q.productId ? (DB.products || []).find((x) => x.id === q.productId) : null;
+            return pr ? pr.name : '';
+          }).filter(Boolean)
+        : [];
+      const taskContext = task ? [
+        '当前开播任务「' + (task.name || task.id) + '」',
+        task.platform ? '平台 ' + task.platform : '',
+        slotLabel ? '当前时段 ' + slotLabel : '',
+        queueNames.length ? '播报商品队列：' + queueNames.join(' → ') : ''
+      ].filter(Boolean).join('｜') : '';
+
       /**
-       * 商品素材库优先：传 productId 时，卖点 / 价格 / 参数全部取自 products，
+       * 商品素材库优先：传 productId（或 taskId 解析出的当前商品）时，卖点 / 价格 / 参数全部取自 products，
        * 对应小魔推的「依据商品信息自动生成讲解内容」。
        */
-      const prod = p.productId ? (DB.products || []).find((x) => x.id === p.productId) : null;
+      const prodId = String(p.productId || (resolveTaskProd ? resolveTaskProd.id : '') || '').trim();
+      const requestProductName = String(p.product || '').trim();
+      const prod = prodId ? (DB.products || []).find((x) => x.id === prodId) : null;
+      const prodName = (prod && prod.name) || requestProductName || (resolveTaskProd ? resolveTaskProd.name : '') || '';
       const prodSelling = prod
         ? (prod.sellingPoints || [])
             .map((x) => String(x).replace(/^[0-9]+[.、)]\s*/, '').trim())
@@ -2193,20 +2217,28 @@ async function handleAction(action, p, req) {
             .join('；')
         : '';
       const prodParams = prod && prod.params ? '规格参数：' + String(prod.params).replace(/\s+/g, ' ') + '。' : '';
+      // 小魔推口径：核销规则 / 售后信息两项从商品素材库优先，向导显式传值覆盖
+      const rules = String(p.rules || (prod && prod.rules) || '').trim();
+      const afterSales = String(p.afterSales || (prod && prod.afterSales) || '').trim();
+      const scene = p.scene || taskScene || '带货直播';
+      const platform = p.platform || (task && task.platform) || '抖音';
+      const customerPrompt = String(p.customerPrompt || (task && task.customerPrompt) || '').trim();
       const brief = {
-        scene: sceneMap[p.scene] || 'goods',
-        platform: platMap[p.platform] || 'douyin',
-        product: (prod && prod.name) || p.product || '',
+        scene: sceneMap[scene] || 'goods',
+        platform: platMap[platform] || 'douyin',
+        product: prodName,
         selling: [prodSelling ? '核心卖点：' + prodSelling : '', prodParams ? prodParams.replace(/[。；;]+$/, '') : '',
           prod && prod.notes ? '话术注意：' + String(prod.notes).replace(/[。；;]+$/, '') : '', p.selling || '']
           .filter(Boolean).join('。'),
+        rules, afterSales,
         price: prod ? (Number(prod.price) + '元' + (prod.unit ? '/' + prod.unit : '')) : (p.price || ''),
         group: p.group || '粉丝群',
         industry: p.industry || (prod && prod.category) || '',
         style: p.style || '',
-        customerPrompt: p.customerPrompt || '',
+        customerPrompt,
+        taskContext,
         useAi: p.useAi !== false && p.useAi !== 'false',
-        seed: (p.product || '') + '|' + (p.selling || '') + '|' + (p.industry || '')
+        seed: prodName + '|' + (p.selling || '') + '|' + (p.industry || '')
       };
       const count = Math.max(1, Math.min(Number(p.count) || 3, 5));
       const gen = await liveAi.generateStructuredScriptWithAI({ brief, product: prod, count, ai });
@@ -2480,6 +2512,8 @@ async function handleAction(action, p, req) {
             product: productName || '这款商品',
             selling: p.selling || '',
             price: p.price || (prod ? Number(prod.price) + '元' : ''),
+            rules: String(p.rules || (prod && prod.rules) || '').trim(),
+            afterSales: String(p.afterSales || (prod && prod.afterSales) || '').trim(),
             industry: p.industry || '', style: p.style || '',
           },
           product: prod, count: 1, ai,
@@ -2880,6 +2914,8 @@ async function handleAction(action, p, req) {
           : String(p.sellingPoints || '').split(/[\n,，;；]/).map((x) => x.trim()).filter(Boolean).slice(0, 12),
         params: String(p.params || '').slice(0, 1000),
         notes: String(p.notes || '').slice(0, 2000),
+        rules: String(p.rules || '').slice(0, 500),
+        afterSales: String(p.afterSales || '').slice(0, 500),
       };
       if (!body.name) throw new Error('商品名称不能为空');
       if (p.id) {
