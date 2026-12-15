@@ -2153,19 +2153,22 @@ async function handleAction(action, p, req) {
     }
     case 'rewriteScript': {
       charge('算力', 3, 'AI 话术改写', '文本生成');
-      const src = String(p.content || '');
+      const src = String(p.content || '').trim();
+      if (!src) throw new Error('请先粘贴或导入需要改写的话术');
+      if (src.length > 20000) throw new Error('原话术过长，请控制在 20000 字以内');
+      const platform = String(p.platform || '通用').trim();
+      const style = String(p.style || '自然口语').trim();
       const r = await ai.generate({
         system: ai.SYS.script,
-        user: `产品/主题：${p.product || '未指定'}\n请把下面这段原话术改写得更适合直播口播，保留原意，强化互动与转化，控制篇幅：\n\n${src}`
+        user: `目标平台：${platform}（如未提供该平台明确规则，不要声称已保证符合平台规则；采用保守、真实、克制的表达）\n产品/主题：${p.product || '未指定'}\n表达风格：${style}\n任务：将用户原稿重新创作为适合直播口播的完整话术，并在输出前自行检查风险。\n硬性要求：\n1. 保留原稿中可核实的核心信息与真实卖点；不得编造产品功效、资质、销量、排名、案例、价格、优惠、收益或承诺。\n2. 删除或改写夸大绝对化、医疗/效果保证、收益承诺、虚假背书、诱导站外联系等可能违规内容，不得仅用近义词掩盖原有违规含义。\n3. 信息不足或依赖资质证明的内容，用【需核实】标记或省略；不要把猜测写成事实。\n4. 不添加原稿没有的私信、加好友、站外导流等行动号召；互动和行动指引保持平台内、克制且可选。\n5. 输出改写后的话术，并在末尾另列【改写与核实提示】，简要说明重要删改及需用户核实项。\n\n用户原稿：\\n${src}`
       }, () => {
-        const sentences = src.split(/[。！？\n]+/).map(s => s.trim()).filter(Boolean);
-        const opening = '【开场】欢迎来到直播间，今天重点聊「' + (p.product || src.slice(0, 12) || '本场主题') + '」，先说结论：值得听完。';
-        const body = sentences.map((s, i) => '【要点' + (i + 1) + '】' + s.replace(/^(欢迎|大家好)[，, ]*/, '') + '。' + (i % 2 === 0 ? '这里补充一个真实场景，方便大家理解。' : '这一条可以直接对照自己的业务做检查。')).join('\n');
-        return opening + '\n' + body + '\n【互动】有疑问打在公屏，我会挑典型问题现场解答。\n【行动】点击关注并私信「资料」，领取完整清单。';
+        // 无模型时只做保守的本地口播整理；不冒充平台级语义审核。
+        const lines = src.split(/[。！？\n]+/).map(s => s.trim()).filter(Boolean);
+        return `【${platform}合规重写暂不可用】当前使用本地整理，仅做基础分句，未完成平台规则语义审核。请人工核实以下原稿后再发布：\n` + lines.map((s, i) => `【要点${i + 1}·待核实】${s}`).join('\n') + '\n【提示】请补充真实有效的产品资质、参数及适用范围；本地整理不代表合规结论。';
       });
       const audit = live.auditText(r.content);
-      const item = { id: uid(), scene: '改写文案', product: p.product || '', content: r.content, source: r.source, riskLevel: audit.level, createdAt: now() };
-      DB.scripts.unshift(item); saveDB();
+      const item = { id: uid(), scene: '改写文案', platform, product: p.product || '', content: r.content, source: r.source, riskLevel: audit.level, createdAt: now() };
+      if (p.deferSave !== true) { DB.scripts.unshift(item); saveDB(); }
       const rw = ai.describeRewrite();
       return {
         content: r.content, source: r.source, sourceMode: rw.sourceMode, sourceLabel: rw.sourceLabel,
