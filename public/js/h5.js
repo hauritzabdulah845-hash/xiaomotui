@@ -1580,7 +1580,7 @@
           </button>
           <button class="core-card" data-core="rewrite">
             <span class="cc-icon cc-green">${IC.pencil}</span>
-            <span><b>话术改写加变量</b><small>一句变多句，轮播不重复</small></span>
+            <span><b>导入话术·合规重写</b><small>选平台，粘贴或导入 TXT 后重新改写</small></span>
           </button>
           <button class="core-card" data-core="live-hub">
             <span class="cc-icon cc-live">${IC.radio}</span>
@@ -1635,7 +1635,7 @@
             const k = b.dataset.core;
             closeSheet();
             if (k === 'paste-link') openPasteLinkFlow();
-            else if (k === 'rewrite') { switchTab('studio', 'scripts'); openVariableWizardSheet(); }
+            else if (k === 'rewrite') { openRewriteSheet(); }
             else if (k === 'live-hub') switchTab('live');
           };
         });
