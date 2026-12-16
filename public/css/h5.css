@@ -3316,3 +3316,16 @@ html[data-theme="light"] .mode-option.selected {
   border: 0; background: transparent; color: var(--brand);
   font-size: 12px; padding: 6px; line-height: 1;
 }
+
+/* 智讯 · 直播保障：可读的设备状态，不复用竞品卡片布局。 */
+.zx-assurance{margin:10px 12px 14px;padding:16px 17px;border-radius:18px;background:linear-gradient(135deg,var(--bg-1),var(--bg-2));border:1px solid var(--line-strong);box-shadow:var(--shadow-card)}
+.zx-assurance-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.zx-eyebrow{font-size:12px;font-weight:800;letter-spacing:.12em;color:var(--ink-2)}
+.zx-health{padding:5px 10px;border-radius:100px;font-size:12px;font-weight:700;background:var(--bg-3);color:var(--ink-2)}
+.zx-health-ok{color:var(--ok)}.zx-health-warn{color:var(--warn)}.zx-health-bad{color:var(--live)}
+.zx-health-detail{margin:10px 0 12px;color:var(--ink-2);font-size:13px;line-height:1.6}
+.zx-ready-entry{display:flex;width:100%;justify-content:space-between;align-items:center;gap:10px;padding:11px 0 0;border:0;border-top:1px solid var(--line);background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.zx-ready-entry strong{color:var(--brand);font-size:12px;white-space:nowrap}
+.zx-live-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding-top:11px;border-top:1px solid var(--line);font-size:12px;color:var(--ink-2)}.zx-live-stats b{color:var(--ink);font-size:17px}
+.zx-ready-intro{padding:12px 14px;border-radius:12px;background:var(--bg-2);line-height:1.6;color:var(--ink)}.zx-ready-intro small{color:var(--ink-3)}
+.zx-ready-list{display:grid;gap:8px;margin:14px 0}.zx-ready-row{display:grid;grid-template-columns:28px 1fr auto;gap:10px;align-items:center;width:100%;padding:11px 12px;text-align:left;border:1px solid var(--line);border-radius:12px;background:var(--bg-1);color:var(--ink);font:inherit;cursor:pointer}.zx-ready-row b,.zx-ready-row small{display:block}.zx-ready-row small{margin-top:2px;color:var(--ink-3);line-height:1.4}.zx-ready-row em{font-size:11px;font-style:normal;color:var(--brand)}.zx-ready-dot{display:grid;place-items:center;width:25px;height:25px;border-radius:50%;background:var(--bg-3);color:var(--ink-2);font-weight:800}.zx-ready-dot.done{color:var(--ok)}.zx-ready-dot.blocked{color:var(--live)}

@@ -241,7 +241,7 @@
     startedAt: 0,
     estMs: 0,
     progressPct: 0,
-    stat: { played: 0, bullets: 0, replies: 0, errors: 0 },
+    stat: { played: 0, bullets: 0, replies: 0, errors: 0, unverified: 0, skipped: 0 },
     voiceCap: null,
     duckCtrl: null,
     duckEnabled: false,
@@ -850,7 +850,10 @@
     try { LIVE_WS.audio.pause(); } catch (e) { /* ignore */ }
     // 注意：不调用 speechSynthesis.cancel()，防止无语音引擎环境下触发 onerror 递归死循环
     LIVE_WS.lastPlayedSeq = Math.max(LIVE_WS.lastPlayedSeq, f.seq);
-    LIVE_WS.stat.played++;
+    // 已播只计算真实结束回调；跳过与计时兜底单列，不冒充播完。
+    if (reason === 'ended' || reason === 'tts-end') LIVE_WS.stat.played++;
+    else if (reason === 'skipped') LIVE_WS.stat.skipped++;
+    else if (reason === 'timer') LIVE_WS.stat.unverified++;
     LIVE_WS.playing = false;
     LIVE_WS.progressPct = 0;
     LIVE_WS.waitBanner = '';
@@ -901,6 +904,8 @@
         finishCurrentPlay(f, 'error');
       };
       LIVE_WS.audio.play().catch(() => {
+        LIVE_WS.stat.errors++;
+        addFeed('播放异常', '音频启动失败，当前段未确认播完', 'warn');
         LIVE_WS.fallbackTimer = setTimeout(() => finishCurrentPlay(f, 'timer'), LIVE_WS.estMs);
       });
     } else {
@@ -1955,16 +1960,111 @@
     /* 入口状态行：已在采集时显示平台与条数 */
     if (t) {
       api('/api/barrage/status?taskId=' + encodeURIComponent(t.id)).then((st) => {
+        if (activeTask()?.id !== t.id) return;
+        BARRAGE_STATUS.taskId = t.id;
+        BARRAGE_STATUS.connected = !!(st && st.active && st.active.taskId === t.id && st.active.connected === true);
+        BARRAGE_STATUS.checkedAt = Date.now();
         const el = $('#pasteLinkState');
         const sub = $('#pasteLinkSub');
         if (!el || !st || !st.active) return;
-        el.textContent = '采集中';
-        el.className = 'pill ok';
-        if (sub) sub.textContent = `已连接 ${st.active.platformName} · 已采 ${st.active.stats ? st.active.stats.total : 0} 条弹幕，点这里可换链接或停止`;
+        el.textContent = st.active.connected ? '采集中' : '待连通';
+        el.className = st.active.connected ? 'pill ok' : 'pill warn';
+        if (sub) sub.textContent = `${st.active.connected ? '已连接' : '等待连接'} ${st.active.platformName} · 已采 ${st.active.stats ? st.active.stats.total : 0} 条弹幕，点这里可换链接或停止`;
       }).catch(() => {});
     }
 
     bindLiveDynamicEvents();
+  }
+
+  /* 智讯独立交互：展示配置预检；最终开播权限仍由服务端裁决。 */
+  const BARRAGE_STATUS = { taskId: '', connected: false, checkedAt: 0 };
+
+  async function refreshBarrageReadiness(task) {
+    if (!task) return;
+    const id = task.id;
+    BARRAGE_STATUS.taskId = id;
+    BARRAGE_STATUS.connected = false;
+    BARRAGE_STATUS.checkedAt = 0;
+    try {
+      const status = await api('/api/barrage/status?taskId=' + encodeURIComponent(id));
+      if (BARRAGE_STATUS.taskId !== id) return;
+      BARRAGE_STATUS.connected = !!(status && status.active && status.active.taskId === id && status.active.connected === true);
+      BARRAGE_STATUS.checkedAt = Date.now();
+    } catch (e) { /* 网络异常按未验证处理，不能假装已连通 */ }
+    if (STATE.tab === 'live' && activeTask()?.id === id) refreshLiveDomOnly();
+  }
+
+  function liveReadiness(task) {
+    const seat = activeSeat();
+    const balance = Number(STATE.ctx?.balances?.['直播时长'] || 0);
+    const voice = (STATE.db.voiceClones || []).find(v => v.id === task?.voice?.anchor);
+    const hasText = (task?.stream || []).some(x => String(x?.text || '').trim());
+    const checks = [
+      { name: '直播位', ok: !!seat && seat.status === '已激活', hard: true, detail: seat ? (seat.status === '已激活' ? seat.name : '当前直播位未激活') : '请先激活直播位', action: 'seat' },
+      { name: '口播内容', ok: hasText, hard: true, detail: hasText ? ((task.stream || []).length + ' 段话术已配置') : '未检测到非空口播段；请检查任务配置', action: 'task' },
+      { name: '声音路径', ok: !!voice && voice.status !== '训练中', hard: false, detail: voice ? (voice.status === '训练中' ? '音色训练中，暂用默认声音' : voice.name) : '未选专属音色，将使用默认声音', action: 'voice' },
+      { name: '直播时长', ok: balance > 0, hard: true, detail: balance > 0 ? ('剩余 ' + balance.toFixed(1) + ' 小时') : '时长不足，请充值或兑换', action: 'wallet' },
+      { name: '弹幕连接', ok: BARRAGE_STATUS.taskId === task?.id && BARRAGE_STATUS.connected && Date.now() - BARRAGE_STATUS.checkedAt < 15000, hard: false, detail: BARRAGE_STATUS.taskId === task?.id && BARRAGE_STATUS.connected && Date.now() - BARRAGE_STATUS.checkedAt < 15000 ? '采集器报告已连接（15 秒内）' : '尚未确认采集器连通；不影响纯语音开播', action: 'link' },
+    ];
+    return { checks, ready: checks.filter(x => x.hard).every(x => x.ok) };
+  }
+
+  function liveHealth(task) {
+    if (task?.status === '已暂停' || (LIVE_WS.taskId === task?.id && LIVE_WS.paused)) return { level: 'warn', title: '已暂停', detail: '暂停期间不计费；点击继续恢复播报' };
+    if (task?.status !== '直播中') return { level: 'idle', title: '待开播', detail: '完成准备检查后可启动播报' };
+    if (!LIVE_WS.connected || LIVE_WS.taskId !== task?.id) return { level: 'bad', title: '连接恢复中', detail: '播控链路未连接；若持续异常请检查网络并重新进入任务' };
+    if (LIVE_WS.stat.errors > 0 || LIVE_WS.stat.unverified > 0) return { level: 'warn', title: '需要关注', detail: '播放异常 ' + LIVE_WS.stat.errors + ' 次，未验证播完 ' + LIVE_WS.stat.unverified + ' 条；请确认设备实际出声' };
+    return LIVE_WS.playing
+      ? { level: 'ok', title: '正在播报', detail: '云播控在线 · 当前音频正在播放' }
+      : { level: 'warn', title: '等待音频', detail: '云播控在线，但当前未播放；可能处于段末等待或音频加载' };
+  }
+
+  function buildLiveAssuranceHTML(task) {
+    const h = liveHealth(task);
+    const p = liveReadiness(task);
+    return `<section class="zx-assurance" aria-label="开播状态与准备检查">
+      <div class="zx-assurance-head"><span class="zx-eyebrow">智讯 · 直播保障</span><span class="zx-health zx-health-${h.level}">${esc(h.title)}</span></div>
+      <p class="zx-health-detail">${esc(h.detail)}</p>
+      ${task.status === '直播中' || task.status === '已暂停' ? `<div class="zx-live-stats"><span>已播 <b>${LIVE_WS.stat.played}</b> 条</span><span>回复 <b>${LIVE_WS.stat.replies}</b> 次</span><span>异常 <b>${LIVE_WS.stat.errors}</b> 次</span><span>未验 <b>${LIVE_WS.stat.unverified}</b> 条</span></div>` : `<button class="zx-ready-entry" id="btnOpenReadiness" type="button"><span>开播准备检查</span><strong>${p.ready ? '可尝试纯语音开播' : '必要项待确认'} ›</strong></button>`}
+    </section>`;
+  }
+
+  function openLiveReadiness(task) {
+    openLiveReadinessView(task);
+    refreshBarrageReadiness(task).then(() => {
+      if (activeTask()?.id === task.id && $('#sheetTitle')?.textContent === '智讯 · 开播准备' && !$('#sheetMask')?.classList.contains('hidden')) openLiveReadinessView(task);
+    });
+  }
+
+  function openLiveReadinessView(task) {
+    const p = liveReadiness(task);
+    openSheet('智讯 · 开播准备', `<div class="zx-ready-intro">${p.ready ? '必要项已就绪；弹幕和专属音色为可选增强。' : '必要项待确认，建议先处理；最终以服务端校验为准。'}<br><small>这是本地配置预检，不代表已验证音频、弹幕或平台授权。</small></div>
+      <div class="zx-ready-list">${p.checks.map(c => `<button class="zx-ready-row" type="button" data-ready-action="${c.action}"><span class="zx-ready-dot ${c.ok ? 'done' : c.hard ? 'blocked' : 'optional'}">${c.ok ? '✓' : c.hard ? '!' : '·'}</span><span><b>${esc(c.name)} · ${c.hard ? '开播必要' : '可选增强'}</b><small>${esc(c.detail)}</small></span><em>处理 ›</em></button>`).join('')}</div>`, `<button class="m-btn primary block" id="zxReadyStart" type="button">${p.ready ? '确认并尝试开播' : '仍要尝试开播（服务端校验）'}</button>`, (body, foot) => {
+      body.querySelectorAll('[data-ready-action]').forEach(el => el.onclick = () => {
+        const a = el.dataset.readyAction;
+        closeSheet();
+        if (a === 'task') openTaskEditorSheet(task);
+        else if (a === 'seat') openSeatManageSheet();
+        else if (a === 'voice') switchTab('studio', 'voices');
+        else if (a === 'wallet') openWalletOverviewSheet();
+        else if (a === 'link') openBarrageConnectSheet(task);
+      });
+      foot.querySelector('#zxReadyStart').onclick = () => { closeSheet(); startLiveAfterReadiness(task); };
+    });
+  }
+
+  async function startLiveAfterReadiness(task) {
+    try {
+      const result = await api('/api/action/startLiveTask', 'POST', { id: task.id });
+      task.status = '直播中';
+      LIVE_WS.stat = { played: 0, bullets: 0, replies: 0, errors: 0, unverified: 0, skipped: 0 };
+      toast(result.msg || '已开播，正在接入云播控指令流');
+      enterLiveShell(task);
+      connectWs(task.id);
+      await reloadDB(true);
+      syncChromeStatus();
+      refreshLiveDomOnly();
+    } catch (e) { toast(e.message); }
   }
 
   function buildLiveDynamicHTML() {
@@ -1988,6 +2088,7 @@
     const balHours = Number((STATE.ctx && STATE.ctx.balances && STATE.ctx.balances['直播时长']) || 0).toFixed(1);
 
     return `
+      ${buildLiveAssuranceHTML(t)}
       <!-- 核心直播监视器 -->
       <div class="stage-monitor ${isLive ? 'is-live' : ''}">
         <div class="monitor-top">
@@ -2168,21 +2269,10 @@
     if (emptyBtn) emptyBtn.onclick = () => openTaskEditorSheet(null);
     if (!t) return;
 
+    const readyBtn = $('#btnOpenReadiness');
+    if (readyBtn) readyBtn.onclick = () => openLiveReadiness(t);
     const startBtn = $('#btnStartLive');
-    if (startBtn) {
-      startBtn.onclick = async () => {
-        try {
-          const r = await api('/api/action/startLiveTask', 'POST', { id: t.id });
-          t.status = '直播中';
-          toast(r.msg || '已开播，正在接入云播控指令流');
-          enterLiveShell(t);
-          connectWs(t.id);
-          await reloadDB(true);
-          syncChromeStatus();
-          refreshLiveDomOnly();
-        } catch (e) { toast(e.message); }
-      };
-    }
+    if (startBtn) startBtn.onclick = () => openLiveReadiness(t);
 
     const stopBtn = $('#btnStopLive');
     if (stopBtn) {
