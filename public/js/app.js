@@ -1342,7 +1342,7 @@ function bindDashboard() {
       const r = await api('/api/action/fixScriptCompliance', 'POST', { text: WIZ.streamText });
       WIZ.streamText = r.text || WIZ.streamText;
       WIZ.riskNotice = r.notice || '';
-      toast(r.fixedCount > 0 ? ('已自动洗白 ' + r.fixedCount + ' 处风险词') : '未检出需改写的高风险词');
+      toast(r.fixedCount > 0 ? ('已生成 ' + r.fixedCount + ' 处风险词修改建议，请人工核对') : '未检出需替换的风险词');
       render();
     } catch (e) { toast(e.message); }
   };
@@ -2216,6 +2216,7 @@ function scriptsHTML() {
               '</div>' +
               '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
                 '<button class="btn mini primary" id="scSaveBtn">💾 保存修改</button>' +
+                '<button class="btn mini" id="scSaveCopyBtn">另存新版本</button>' +
                 '<button class="btn mini" id="scToTaskBtn">🚀 一键建开播任务</button>' +
                 '<button class="btn mini" id="scToWizBtn">⚡ 填入开播向导</button>' +
                 '<button class="btn mini danger" id="scDelBtn">删除</button>' +
@@ -2541,12 +2542,32 @@ function bindScripts() {
       openModal('🛡️ 话术合规自检结果', '<div class="result" style="white-space:pre-wrap">' + esc(r.content) + '</div>', [{ label: '关闭', cls: 'primary', run: closeModal }]);
     } catch (e) { toast(e.message); }
   };
+  if ($('#scSaveCopyBtn')) $('#scSaveCopyBtn').onclick = async () => {
+    try {
+      const r = await api('/api/scripts', 'POST', {
+        scene: $('#scEditScene').value, product: $('#scEditProd').value.trim(),
+        content: $('#scEditor').value, origin: '人工复核后另存',
+      });
+      if (r && r.id) SCRIPT_SEL_ID = r.id;
+      toast('已另存为新话术，原稿保留'); await reload();
+    } catch (e) { toast(e.message); }
+  };
   if ($('#scFixBtn')) $('#scFixBtn').onclick = async () => {
     try {
-      const r = await api('/api/action/fixScriptCompliance', 'POST', { text: $('#scEditor').value, id: SCRIPT_SEL_ID, save: true });
-      $('#scEditor').value = r.text || $('#scEditor').value;
-      toast(r.notice || '已完成合规检查');
-      await reload();
+      const original = $('#scEditor').value;
+      const r = await api('/api/action/fixScriptCompliance', 'POST', { text: original, save: false });
+      openModal('风险词修改建议 · 请人工核对',
+        '<div class="tip">' + esc(r.notice || '') + ' · 此操作不会自动保存或覆盖原稿。</div>' +
+        '<div class="field full"><label>建议稿预览</label><textarea id="scProposal" style="min-height:180px">' + esc(r.text || original) + '</textarea></div>' +
+        '<div class="tip">剩余硬红线 ' + Number(r.afterAudit && r.afterAudit.hardCount || 0) + ' 处。仅为词库检查，非平台审核结论。</div>',
+        [
+          { label: '保留原稿', run: closeModal },
+          { label: '填入编辑框（不保存）', cls: 'primary', run: () => {
+            $('#scEditor').value = $('#scProposal').value;
+            closeModal();
+            toast('建议稿已填入编辑框；请核对后另存新版本');
+          } },
+        ]);
     } catch (e) { toast(e.message); }
   };
   if ($('#scGenVarBtn')) $('#scGenVarBtn').onclick = async () => {

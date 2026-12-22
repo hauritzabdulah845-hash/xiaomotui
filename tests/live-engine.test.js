@@ -226,3 +226,22 @@ test('报时：13 点读作「下午1点」，不出现「下午13点」', () =>
   assert.match(text, /下午1点0分/);
   assert.ok(!/下午13点/.test(text));
 });
+
+
+test('多版话术：明确选第 2 版，只解析第 2 版正文', () => {
+  const content = '【版本 1｜自然】\n【开场】第一版内容。\n\n──────────\n\n【版本 2｜专业】\n【开场】第二版内容。';
+  assert.equal(eng.scriptVersionTexts(content).length, 2);
+  const chosen = eng.selectScriptVersion(content, 2);
+  assert.match(chosen, /第二版内容/);
+  assert.doesNotMatch(chosen, /第一版内容/);
+  const stream = eng.splitScript(chosen);
+  assert.equal(stream.length, 1);
+  assert.match(stream[0].text, /第二版内容/);
+  assert.throws(() => eng.selectScriptVersion(content, 3), /版本不存在/);
+  assert.throws(() => eng.selectScriptVersion(content, 'x'), /版本不存在/);
+});
+
+test('旧单版和未显式选择版本保持兼容', () => {
+  assert.equal(eng.selectScriptVersion('【开场】你好。', 1), '【开场】你好。');
+  assert.match(eng.selectScriptVersion('【版本 1】\n甲\n──────────\n【版本 2】\n乙'), /甲/);
+});

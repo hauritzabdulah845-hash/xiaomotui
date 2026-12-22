@@ -2318,26 +2318,22 @@ async function handleAction(action, p, req) {
     }
     case 'fixScriptCompliance': {
       let text = String(p.text || '');
-      let rec = null;
       if (!text && p.id) {
-        rec = (DB.scripts || []).find((x) => x.id === p.id);
+        const rec = (DB.scripts || []).find((x) => x.id === p.id);
         text = rec ? rec.content : '';
       }
-      if (!text.trim()) throw new Error('请先输入或选择要合规改写的话术内容');
+      if (!text.trim()) throw new Error('请先输入或选择要检查的话术内容');
       const fixed = live.autoFixCompliance(text);
-      if (rec && p.save !== false) {
-        rec.content = fixed.text;
-        rec.riskLevel = fixed.afterAudit.level;
-        saveDB();
-      }
+      // 只返回建议，不再因旧客户端传 save:true 原地覆盖原稿。
       const skippedCount = (fixed.skipped || []).reduce((s, x) => s + x.count, 0);
       let notice = fixed.fixedCount > 0
-        ? '已完成一键洗白，自动替换 ' + fixed.fixedCount + ' 处风险/施压词：' + fixed.changes.map((c) => c.from + '→' + c.to).slice(0, 6).join('、')
+        ? '已生成修改建议，拟替换 ' + fixed.fixedCount + ' 处风险/施压词：' + fixed.changes.map((c) => c.from + '→' + c.to).slice(0, 6).join('、')
         : '未发现需要自动替换的违禁词（可人工查看提示明细）。';
       if (skippedCount > 0) {
         notice += '；另有 ' + skippedCount + ' 处在否定/禁止语境（合规提醒句，如「不能讲治疗功效」），未自动替换，请人工确认';
       }
-      if (fixed.needsReview) notice += '；' + fixed.reviewNote;
+      if (fixed.needsReview) notice += '；修改范围较大，请人工逐句核对事实与语义';
+      notice += '；仅供人工复核，不代表平台审核通过，原稿未修改';
       return {
         text: fixed.text,
         fixedCount: fixed.fixedCount,
@@ -2348,7 +2344,7 @@ async function handleAction(action, p, req) {
         reviewNote: fixed.reviewNote || '',
         beforeAudit: fixed.beforeAudit,
         afterAudit: fixed.afterAudit,
-        saved: !!(rec && p.save !== false),
+        saved: false,
         notice,
       };
     }
@@ -3076,11 +3072,12 @@ async function handleAction(action, p, req) {
       if (patch.scriptId && !Array.isArray(patch.stream)) {
         const sc = (DB.scripts || []).find((x) => x.id === patch.scriptId);
         if (!sc) throw new Error('所选话术不存在');
-        patch.stream = eng.splitScript(sc.content);
+        patch.stream = eng.splitScript(eng.selectScriptVersion(sc.content, patch.scriptVersion));
       } else if (typeof patch.streamText === 'string' && !Array.isArray(patch.stream)) {
         patch.stream = eng.splitScript(patch.streamText);
       }
       delete patch.streamText;
+      delete patch.scriptVersion;
 
       let task;
       if (id) {
@@ -3365,6 +3362,35 @@ async function handleAction(action, p, req) {
     }
 
     /* 卡密：批量生成与兑换 */
+    case 'generatePackageCards': {
+      const cx = store.context() || {};
+      if (!isPlatformOwner(cx)) throw new Error('套餐卡仅平台超管可生成');
+      const tid = String(p.tenantId || '').trim();
+      if (!store.getTenant(tid) || tid === PLATFORM_TENANT) throw new Error('请指定有效的企业账户');
+      const brand = currentBrand(null, { tenantId: tid });
+      const pkg = (brand.packages || brandLib.DEFAULT_PACKAGES).find(x => x.id === String(p.packageId || ''));
+      if (!pkg) throw new Error('套餐不存在');
+      if (!pricing.saleSafety(pkg).ok) throw new Error('套餐价格与额度未通过售卖审核，不能发码');
+      const count = p.count == null ? 1 : Number(p.count);
+      if (!Number.isInteger(count) || count < 1 || count > 100) throw new Error('发码数量须为 1–100');
+      const note = String(p.note || '').trim().slice(0, 120);
+      if (!note) throw new Error('请填写收款凭证号或发码事由');
+      const cards = [];
+      for (let i = 0; i < count; i++) cards.push({
+        id: uid(), code: 'ZX-P-' + crypto.randomBytes(12).toString('hex').toUpperCase(),
+        product: '套餐', packageId: pkg.id, packageName: pkg.name, priceYuan: Number(pkg.priceYuan),
+        grant: { liveHours: Number(pkg.liveHours) || 0, ttsChars: Number(pkg.ttsChars) || 0,
+          compute: Number(pkg.compute) || 0, days: Number(pkg.days) || 0, plan: String(pkg.plan || '标准') },
+        targetTenant: tid, note, status: '未使用', issuerTenant: PLATFORM_TENANT, createdAt: now(),
+      });
+      withTenant(tid, () => {
+        if (!Array.isArray(DB.cardKeys)) DB.cardKeys = [];
+        DB.cardKeys.unshift(...cards); saveDB();
+      });
+      store.audit(cx, '财务', '发放套餐卡', pkg.id, '客户 ' + tid + '，数量 ' + count + '，事由 ' + note, cx.ip);
+      return { items: cards, content: '已为指定企业生成 ' + count + ' 张「' + pkg.name + '」套餐卡\n' + cards.map(c => c.code).join('\n') };
+    }
+
     case 'generateCardKeys': {
       const n = Math.min(200, Math.max(1, Number(p.count) || 10));
       const product = p.product === '合成字数' ? '合成字数' : '直播时长';
@@ -3418,6 +3444,7 @@ async function handleAction(action, p, req) {
         const hit = withTenant(PLATFORM_TENANT, () => {
           const pc = (DB.cardKeys || []).find((x) => String(x.code).toUpperCase() === code);
           if (!pc) return null;
+          if (pc.product === '套餐') return { packageCard: true };
           if (pc.status === '已使用') return { used: true, usedAt: pc.usedAt };
           pc.status = '已使用';
           pc.usedAt = now();
@@ -3426,8 +3453,42 @@ async function handleAction(action, p, req) {
           saveDB();
           return { card: JSON.parse(JSON.stringify(pc)) };
         });
+        if (hit && hit.packageCard) throw new Error('套餐码需由平台定向发放至本企业账户');
         if (hit && hit.used) throw new Error('该卡密已于 ' + fmtLocal(hit.usedAt) + ' 使用');
         if (hit && hit.card) { c = hit.card; fromPlatformPool = true; }
+      }
+      if (c && c.product === '套餐') {
+        if (fromPlatformPool) throw new Error('套餐码需由平台定向发放至本企业账户');
+        if (c.status === '已使用') throw new Error('该套餐码已兑换');
+        if (c.targetTenant !== myTenant || myTenant === PLATFORM_TENANT) throw new Error('该套餐码仅限指定企业兑换');
+        if (boundSeat) throw new Error('套餐码直接充入企业账户，无需绑定直播位');
+        const tenant = store.getTenant(myTenant);
+        if (!tenant) throw new Error('企业账户不存在');
+        if (tenant.status !== '正常') throw new Error('企业账户已停用，请联系平台处理');
+        const grant = c.grant || {};
+        if (!['标准', '专业', '企业'].includes(String(grant.plan || ''))) throw new Error('套餐码级别无效');
+        const amounts = [['直播时长', Number(grant.liveHours)], ['合成字数', Number(grant.ttsChars)], ['算力', Number(grant.compute)]];
+        if (amounts.some(([, v]) => !Number.isFinite(v) || v < 0) || !Number.isFinite(Number(grant.days)) || Number(grant.days) < 0) throw new Error('套餐码权益数据异常');
+        const at = now();
+        const currentBalances = Object.fromEntries(amounts.map(([type]) => [type, balanceOf(type)]));
+        if (!Array.isArray(DB.ledgers)) DB.ledgers = [];
+        const entries = amounts.filter(([, v]) => v > 0).map(([type, amount]) => ({
+          id: uid(), type, direction: '收入', amount, reason: '卡密兑换 ' + c.code,
+          bizType: '兑换', createdAt: at, cardCode: c.code, packageName: c.packageName || '',
+          balanceBefore: currentBalances[type], balanceAfter: currentBalances[type] + amount,
+        }));
+        store.atomicTenant(myTenant, () => {
+          c.status = '已使用'; c.usedAt = at; c.usedByTenant = myTenant; c.usedBy = me.username || '';
+          DB.ledgers.unshift(...entries);
+          saveDB();
+          if (Number(grant.days) > 0 || grant.plan) {
+            const base = tenant.expireAt ? Math.max(Date.now(), Date.parse(tenant.expireAt) || 0) : Date.now();
+            const end = new Date(base + Number(grant.days || 0) * 86400000).toISOString();
+            store.updateTenant(myTenant, { plan: grant.plan || tenant.plan, status: '正常', expireAt: end, trialEndsAt: end });
+          }
+        });
+        store.audit(me, '财务', '兑换套餐码', c.code, c.packageName || c.packageId || '', me.ip);
+        return { item: c, packageName: c.packageName, grant, content: '兑换成功：' + (c.packageName || '套餐') + '，权益已加入账户' };
       }
       if (!c) throw new Error('卡密不存在，请核对后重试');
       if (c.status === '已使用' && !fromPlatformPool) throw new Error('该卡密已于 ' + fmtLocal(c.usedAt) + ' 使用');
@@ -4551,7 +4612,7 @@ const ipOf = (req) => {
 };
 const ADMIN_ROLES = ['平台超管', '超级管理员', '企业管理员'];
 const isAdmin = (role) => ADMIN_ROLES.includes(String(role || ''));
-const ADMIN_ONLY_ACTIONS = new Set(['createUser', 'toggleUser', 'resetUserPassword', 'resetDemo', 'importAll', 'exportAll', 'generateCardKeys', 'issueSeatCard']);
+const ADMIN_ONLY_ACTIONS = new Set(['createUser', 'toggleUser', 'resetUserPassword', 'resetDemo', 'importAll', 'exportAll', 'generateCardKeys', 'generatePackageCards', 'issueSeatCard']);
 const ADMIN_ONLY_COLLS = new Set(['users']);
 /*
  * 白嫖口子封堵（2026-12-08）：
@@ -4561,7 +4622,7 @@ const ADMIN_ONLY_COLLS = new Set(['users']);
  *    平台超管保留手工调账（走审计）。服务端内部正常落账（购买核销/调额度/
  *    兑换/试用赠送/消费扣减）不走通用 CRUD，不受影响。
  */
-const PLATFORM_OWNER_ONLY_ACTIONS = new Set(['generateCardKeys', 'issueSeatCard']);
+const PLATFORM_OWNER_ONLY_ACTIONS = new Set(['generateCardKeys', 'generatePackageCards', 'issueSeatCard']);
 const PLATFORM_OWNER_ONLY_WRITE_COLLS = new Set(['ledgers', 'cardKeys', 'seatCards']);
 const isPlatformOwner = (ctx) => !!ctx && ctx.tenantId === PLATFORM_TENANT && ctx.role === padmin.ROLE_OWNER;
 
@@ -5264,6 +5325,7 @@ const server = http.createServer(async (req, res) => {
       if (!found) return json(res, 404, { code: 404, msg: '订单不存在：' + v.orderNo });
       const checkOrder = withTenant(found.tenantId, () => (DB.orders || []).find((o) => o.orderNo === v.orderNo || o.id === v.orderNo));
       if (!checkOrder) return json(res, 404, { code: 404, msg: '订单不存在' });
+      if (v.channel !== checkOrder.channel) return json(res, 400, { code: 400, msg: '回调渠道与订单渠道不一致' });
       if (Number(v.amountCents) !== Number(checkOrder.amountCents)) {
         return json(res, 400, { code: 400, msg: `回调金额校验失败：预期 ${checkOrder.amountCents} 分，实收 ${v.amountCents} 分` });
       }
@@ -5606,10 +5668,11 @@ const server = http.createServer(async (req, res) => {
         if (p === '/api/pay/packages' && req.method === 'GET') {
           const br = currentBrand(req, { tenantId: ctx.dataTenant });
           const payCfg = getPlatformPaySettings();
+          const payInfo = payLib.describePay(payCfg);
           return json(res, 200, { code: 200, data: {
             brand: brandLib.publicBrandView(br),
-            packages: br.packages || brandLib.DEFAULT_PACKAGES,
-            pay: payLib.describePay(payCfg),
+            packages: (br.packages || brandLib.DEFAULT_PACKAGES).map(pkg => Object.assign({}, pkg, { purchasable: pricing.saleSafety(pkg).ok })),
+            pay: payInfo,
             orders: (DB.orders || []).slice(0, 50),
           } });
         }
@@ -5621,10 +5684,10 @@ const server = http.createServer(async (req, res) => {
           const pkgId = String(data.packageId || '').trim();
           const pkg = (br.packages || brandLib.DEFAULT_PACKAGES).find((x) => x.id === pkgId);
           if (!pkg) return json(res, 400, { code: 400, msg: '所选套餐不存在' });
+          if (!pricing.saleSafety(pkg).ok) return json(res, 409, { code: 409, msg: '该套餐暂不可购买：价格与额度需平台重新审核' });
           const payCfg = getPlatformPaySettings();
           const payInfo = payLib.describePay(payCfg);
-          const reqChannel = String(data.channel || '').trim().toLowerCase();
-          const channel = ['mock', 'webhook', 'alipay'].includes(reqChannel) ? reqChannel : payInfo.provider;
+          const channel = payInfo.provider; // 商户不能自行指定回调通道
           const order = payLib.createOrder({
             tenantId: ctx.dataTenant,
             userId: ctx.userId,
@@ -6571,6 +6634,13 @@ const server = http.createServer(async (req, res) => {
             planPatch.trialEndsAt = end.toISOString();
             planPatch.expireAt = end.toISOString().slice(0, 10);
           }
+          // 全量预检：失败不得先修改套餐或写入部分账本。
+          withTenant(tid, () => {
+            for (const w of wanted) {
+              const bal = balanceOf(w.ledgerType);
+              if (w.amount < 0 && bal + w.amount < 0) throw new Error(w.ledgerType + '余额不足：当前 ' + bal + '，本次要扣 ' + Math.abs(w.amount));
+            }
+          });
           if (planPatch.plan || planPatch.trialEndsAt) {
             planPatch.status = '正常';   // 调额度/加时长视为重新履约，顺手把停用改回正常
             store.updateTenant(tid, planPatch);
@@ -7057,8 +7127,8 @@ const server = http.createServer(async (req, res) => {
           }
           // 生卡/发位卡凭空产生额度：仅平台超管，商家管理员自生自兑是白嫖
           if (PLATFORM_OWNER_ONLY_ACTIONS.has(name) && !isPlatformOwner(ctx)) {
-            store.audit(ctx, '安全', '拒绝生卡', name, '非平台超管尝试' + (name === 'generateCardKeys' ? '生成卡密' : '派发直播位卡') + '，已拒绝', ctx.ip);
-            return json(res, 403, { code: 403, msg: '生成卡密/派发直播位卡仅平台超管可执行，商家请兑换平台发放的卡密' });
+            store.audit(ctx, '安全', '拒绝生卡', name, '非平台超管尝试' + (name === 'generatePackageCards' ? '生成套餐码' : (name === 'generateCardKeys' ? '生成卡密' : '派发直播位卡')) + '，已拒绝', ctx.ip);
+            return json(res, 403, { code: 403, msg: '生成卡密/套餐码/派发直播位卡仅平台超管可执行，商家请兑换平台发放的卡密' });
           }
           const out = await handleAction(name, data, req);
           store.audit(ctx, '动作', name, String(data.id || data.title || data.word || ''), JSON.stringify(redactAuditValue(data)).slice(0, 300), ctx.ip);

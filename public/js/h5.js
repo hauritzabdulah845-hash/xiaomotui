@@ -3547,40 +3547,51 @@
   }
 
   /** v2.6 P1-1：话术历史卡片详情（商品信息 + 完整话术，可一键建任务） */
+  function historyScriptVersions(content) {
+    const text = String(content || '').replace(/\r/g, '').trim();
+    if (!/^【版本\s*1[^】]*】/.test(text)) return [text];
+    const parts = text.split(/\n*─{4,}\n*/).map(x => x.trim()).filter(Boolean);
+    return parts.length > 1 && parts.every((x, i) => new RegExp('^【版本\\s*' + (i + 1) + '[^】]*】').test(x)) ? parts : [text];
+  }
+
   function openScriptHistoryDetail(s) {
-    const lvlTxt = s.riskLevel === 'hard' ? '含红线词' : (s.riskLevel === 'soft' ? '软提示' : '合规通过');
+    const versions = historyScriptVersions(s.content);
+    if (!versions.length) { toast('这份话术内容为空，无法建任务'); return; }
+    const lvlTxt = s.riskLevel === 'hard' ? '含红线词' : (s.riskLevel === 'soft' ? '软提示' : '合规自检通过');
+    let picked = 0;
     openSheet(
       '话术详情 · ' + (s.product || s.scene || '未命名话术'),
       `
         <div class="card" style="margin:0 0 10px">
-          <div class="card-title" style="margin-bottom:8px">商品信息</div>
+          <div class="card-title" style="margin-bottom:8px">商品与来源</div>
           <div style="font-size:13px;line-height:1.9;color:var(--ink-2)">
             <div>主推产品：<b style="color:var(--ink)">${esc(s.product || '未填')}</b></div>
             <div>直播类型：${esc(s.scene || '带货直播')}</div>
             <div>生成时间：${esc(fmtTime(s.createdAt))}</div>
-            <div>话术字数：${String(s.content || '').length} 字 · 合规：${lvlTxt}</div>
-            ${s.source ? `<div>来源：${esc(s.source)}</div>` : ''}
+            <div>合规：${esc(lvlTxt)} · 最终请人工核对价格与承诺</div>
           </div>
         </div>
-        <div class="form-field">
-          <label>完整话术</label>
-          <div class="mono-pre" style="white-space:pre-wrap">${esc(s.content || '')}</div>
-        </div>
+        ${versions.length > 1 ? `<div class="form-field"><label>选择实际开播的版本（只播选中一版）</label><select class="form-select" id="shdVersion">${versions.map((_, i) => `<option value="${i}">版本 ${i + 1}</option>`).join('')}</select></div>` : ''}
+        <div class="form-field"><label>本次口播稿预览 · <span id="shdChars">${versions[0].length} 字</span></label><div class="mono-pre" id="shdPreview" style="white-space:pre-wrap">${esc(versions[0])}</div></div>
       `,
-      `<button class="m-btn block" id="shdClose">关闭</button><button class="m-btn primary block" id="shdUse">一键建任务</button>`,
+      `<button class="m-btn block" id="shdClose">关闭</button><button class="m-btn primary block" id="shdUse">用选中版本建任务</button>`,
       () => {
         $('#shdClose').onclick = closeSheet;
+        if ($('#shdVersion')) $('#shdVersion').onchange = (e) => {
+          picked = Number(e.target.value) || 0;
+          $('#shdPreview').textContent = versions[picked];
+          $('#shdChars').textContent = versions[picked].length + ' 字';
+        };
         $('#shdUse').onclick = async () => {
           try {
-            const r = await api('/api/action/saveLiveTask', 'POST', {
-              name: (s.product || s.scene || '新直播') + ' · 自动场',
-              platform: '抖音',
-              scriptId: s.id,
+            const result = await api('/api/action/saveLiveTask', 'POST', {
+              name: (s.product || s.scene || '新直播') + ' · 版本' + (picked + 1),
+              platform: s.platform || '抖音', scriptId: s.id, scriptVersion: picked + 1,
               audio: { mode: '5', hostRatio: 30 },
             });
-            if (r && r.item) STATE.activeTaskId = r.item.id;
+            if (result && result.item) STATE.activeTaskId = result.item.id;
             closeSheet();
-            toast('已用该话术建好开播任务！');
+            toast('已用版本 ' + (picked + 1) + ' 建好开播任务');
             await reloadDB();
             switchTab('live');
           } catch (e) { toast(e.message); }
@@ -4195,12 +4206,12 @@
       scriptItem ? ('话术详情 · ' + (scriptItem.product || scriptItem.scene)) : '直播违禁词与防重工作台',
       `
         <div class="form-field">
-          <label>口播文案编辑与合规洗白（可用 ||| 拼接多变体防重）</label>
+          <label>口播文案与风险词检查（可用 ||| 拼接多变体防重）</label>
           <textarea class="form-textarea" id="auText" style="min-height:135px">${esc(sample)}</textarea>
         </div>
         <div id="auModelStatus" style="font-size:12px;color:var(--ink-2);margin-bottom:8px">改写模型状态查询中…</div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
-          <button class="m-btn sm primary" id="auFix" type="button">${IC.sparkles} 一键自动洗白违禁词</button>
+          <button class="m-btn sm primary" id="auFix" type="button">${IC.sparkles} 生成风险词修改建议</button>
           <button class="m-btn sm" id="auGenVar" type="button">${IC.refresh} 生成防重变体池(||)</button>
           <button class="m-btn sm" id="auFrag" type="button">${IC.refresh} 碎片重组</button>
           <label style="font-size:12px;display:flex;gap:4px;align-items:center"><input type="checkbox" id="auLockHead" checked> 锁定开场</label>
@@ -4209,7 +4220,7 @@
         <div id="auParaList" style="margin-bottom:10px"></div>
         <div id="auResult"></div>
       `,
-      `<button class="m-btn block" id="auClose">关闭</button><button class="m-btn primary block" id="auRun">运行红线扫描</button>`,
+      `<button class="m-btn block" id="auClose">关闭</button><button class="m-btn" id="auSaveCopy">人工复核后另存</button><button class="m-btn primary block" id="auRun">运行风险词扫描</button>`,
       () => {
         $('#auClose').onclick = closeSheet;
         const runScan = async () => {
@@ -4218,18 +4229,36 @@
             $('#auResult').innerHTML = `<div class="mono-pre">${esc(r.content)}</div>`;
           } catch (e) { toast(e.message); }
         };
+        $('#auSaveCopy').onclick = async () => {
+          const content = $('#auText').value.trim();
+          if (!content) return toast('请先填写话术内容');
+          try {
+            await api('/api/scripts', 'POST', {
+              scene: scriptItem ? scriptItem.scene : '改写文案',
+              product: scriptItem ? scriptItem.product : '',
+              content, origin: '人工复核后另存',
+            });
+            toast('已另存新话术，原稿未覆盖');
+            await reloadDB();
+          } catch (e) { toast(e.message); }
+        };
         $('#auRun').onclick = runScan;
         $('#auFix').onclick = async () => {
           try {
-            const r = await api('/api/action/fixScriptCompliance', 'POST', {
-              text: $('#auText').value,
-              id: scriptItem ? scriptItem.id : '',
-              save: !!scriptItem,
-            });
-            $('#auText').value = r.text || $('#auText').value;
-            $('#auResult').innerHTML = `<div class="mono-pre">${esc(r.notice)}</div>`;
-            toast(r.fixedCount > 0 ? ('已洗白 ' + r.fixedCount + ' 处') : '未检出违禁词');
-            if (scriptItem) await reloadDB();
+            const original = $('#auText').value;
+            const r = await api('/api/action/fixScriptCompliance', 'POST', { text: original, save: false });
+            const proposal = String(r.text || original);
+            const after = r.afterAudit || {};
+            $('#auResult').innerHTML = `<div class="mono-pre">${esc(r.notice || '仅供参考，请人工复核')}
+
+原稿与建议稿请逐项核对；剩余硬红线 ${Number(after.hardCount) || 0} 处，提示类 ${Number(after.softCount) || 0} 处。词库扫描不是平台审核结论。</div>
+              <div class="form-field"><label>修改建议预览（不会自动覆盖原稿）</label><div class="mono-pre" style="white-space:pre-wrap">${esc(proposal)}</div></div>
+              <button class="m-btn sm" id="auProposalApply" type="button">人工核对后填入编辑框</button>`;
+            $('#auProposalApply').onclick = () => {
+              $('#auText').value = proposal;
+              renderParaList();
+              toast('建议稿已填入编辑框；原话术库记录未修改');
+            };
           } catch (e) { toast(e.message); }
         };
         $('#auGenVar').onclick = async () => {
@@ -5950,7 +5979,7 @@
         <div class="card" style="margin:0 0 10px">
           <div class="card-head">
             <span class="card-title">${IC.ticket} 卡密夹（共 ${cards.length} 张）</span>
-            ${(STATE.ctx && STATE.ctx.isPlatform) ? `<button class="card-more" id="bhGenCardsBtn">+ 批量生卡</button>` : `<button class="card-more" id="bhRedeemLink">去兑换 ›</button>`}
+            ${(STATE.ctx && STATE.ctx.isPlatform) ? `<button class="card-more" id="bhGenCardsBtn">+ 批量生卡</button><button class="card-more" id="bhPackageCardsBtn">+ 套餐码</button>` : `<button class="card-more" id="bhRedeemLink">去兑换 ›</button>`}
           </div>
           ${cards.length ? cards.slice(0, 5).map((c) => `
             <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 8px;border-radius:8px;background:var(--bg-2);margin-bottom:5px;font-size:12px">
@@ -6009,6 +6038,7 @@
         $('#bhRealNameBtn').onclick = openRealNameSheet;
         $('#bhPlatformAuthBtn').onclick = openPlatformAuthSheet;
         if ($('#bhGenCardsBtn')) $('#bhGenCardsBtn').onclick = openGenerateCardsSheet;
+        if ($('#bhPackageCardsBtn')) $('#bhPackageCardsBtn').onclick = openGeneratePackageCardsSheet;
         if ($('#bhRedeemLink')) $('#bhRedeemLink').onclick = openRedeemSheet;
         $$('[data-h5-srev]', body).forEach((b) => { b.onclick = () => openSessionReviewH5(b.dataset.h5Srev); });
         $$('[data-h5-srep]', body).forEach((b) => {
@@ -6811,11 +6841,11 @@
     const unused = (STATE.db.cardKeys || []).filter((c) => c.status === '未使用');
     const seats = STATE.db.liveSeats || [];
     openSheet(
-      '卡密兑换时长 / 合成字数',
+      '兑换套餐码 / 时长 / 合成字数',
       `
         <div class="form-field">
           <label>卡密编号</label>
-          <input class="form-input" id="shCardCode" value="${unused[0] ? esc(unused[0].code) : ''}" placeholder="输入 XM-XXXX-XXXX">
+          <input class="form-input" id="shCardCode" value="" placeholder="输入平台提供的 ZX-P-... 或 XM-... 兑换码">
         </div>
         <div class="form-field">
           <label>绑定直播位（选填，留空则充入企业公共池）</label>
@@ -6946,6 +6976,33 @@
         };
       }
     );
+  }
+
+  async function openGeneratePackageCardsSheet() {
+    try {
+      const brands = await api('/api/pay/packages');
+      const pkgs = brands.packages || [];
+      const overview = await api('/api/platform/overview');
+      const tenants = overview.tenants || [];
+      openSheet('指定企业 · 发放套餐码', `<div class="form-field"><label>指定企业</label><select class="form-select" id="pcTenant"><option value="">选择企业账户</option>${tenants.filter(t => t.id !== 'platform').map(t => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}</select></div>
+        <div class="form-field"><label>已审核套餐</label><select class="form-select" id="pcPackage"><option value="">选择套餐</option>${pkgs.map(x => `<option value="${esc(x.id)}">${esc(x.name)} · ¥${esc(x.priceYuan)}</option>`).join('')}</select></div>
+        <div class="form-field"><label>收款凭证号或发放事由</label><input class="form-input" id="pcNote" placeholder="填写内部收款流水号；请勿粘贴敏感支付凭据"></div>
+        <div class="form-field"><label>张数（1–100）</label><input class="form-input" id="pcCount" type="number" value="1" min="1" max="100"></div>
+        <div class="hint-card">套餐码仅限所选企业兑换；平台必须先核对收款与价格。未通过成本审核的套餐即使显示也会被服务端拒绝发码；发码前请核对目标企业品牌套餐。</div>`, `<button class="m-btn" id="pcCancel">关闭</button><button class="m-btn primary" id="pcIssue">确认发码</button>`, () => {
+        $('#pcCancel').onclick = closeSheet;
+        $('#pcIssue').onclick = async () => {
+          try {
+            const r = await api('/api/action/generatePackageCards', 'POST', {
+              tenantId: $('#pcTenant').value, packageId: $('#pcPackage').value,
+              note: $('#pcNote').value.trim(), count: Number($('#pcCount').value),
+            });
+            $('#sheetBody').innerHTML = '<div class="mono-pre">' + esc(r.content || '') + '</div>';
+            $('#sheetFoot').innerHTML = '<button class="m-btn block" id="pcDone">完成</button>';
+            $('#pcDone').onclick = async () => { closeSheet(); await reloadDB(); };
+          } catch (e) { toast(e.message); }
+        };
+      });
+    } catch (e) { toast(e.message); }
   }
 
   function openSeatCardsSheet() {
@@ -7124,76 +7181,15 @@
   }
 
   async function openRechargeSheet() {
-    try {
-      const d = await api('/api/pay/packages');
-      const pkgs = d.packages || [];
-      const pay = d.pay || {};
-      const orders = d.orders || [];
-      openSheet(
-        '在线购买套餐 · ' + esc((d.brand && d.brand.name) || '智讯云播'),
-        `
-          <div style="font-size:12.5px;color:var(--ink-3);margin-bottom:8px">
-            支付方式：<b>${esc(pay.configured ? pay.provider : (pay.mockAllowed ? '演示沙箱' : '未配置在线支付'))}</b>
-            ${pay.configured ? '（下单后等待支付回调自动入账）' : (pay.mockAllowed ? '（测试阶段可模拟付款核销）' : '（请联系平台管理员线下收款后手动入账）')}
-          </div>
-          ${pkgs.map((p) => `
-            <div class="list-card" style="padding:11px;margin-bottom:8px">
-              <div class="list-card-top">
-                <div>
-                  <div class="list-card-title">${esc(p.name)} ${p.tag ? `<span class="pill ok">${esc(p.tag)}</span>` : ''}</div>
-                  <div style="font-size:12.5px;color:var(--ink-3)">${esc(p.desc || '')}</div>
-                  <div style="font-size:12.5px;color:#5eead4;margin-top:3px">含 ${p.liveHours || 0}h 时长 · ${p.ttsChars || 0} 字 · ${p.days || 0} 天</div>
-                </div>
-                <div style="text-align:right;flex-shrink:0">
-                  <div style="font-size:16px;font-weight:700;color:#fff">¥${esc(p.priceYuan)}</div>
-                  <button class="m-btn sm primary" data-h5-buy="${esc(p.id)}" style="margin-top:4px">购买</button>
-                </div>
-              </div>
-            </div>
-          `).join('')}
-          ${orders.length ? `
-            <div class="card-title" style="margin:10px 0 6px">最近订单</div>
-            ${orders.slice(0, 4).map((o) => `
-              <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 8px;background:var(--bg-0);border-radius:8px;margin-bottom:5px;font-size:12.5px">
-                <div><b>${esc(o.title)}</b> <span style="color:var(--ink-3)">¥${esc(o.amountYuan)}</span></div>
-                ${o.status === 'paid' ? '<span class="pill ok">已入账</span>' : (pay.mockAllowed ? `<button class="m-btn sm primary" data-h5-mock="${esc(o.orderNo)}">模拟付款</button>` : '<span class="pill muted">待支付</span>')}
-              </div>
-            `).join('')}
-          ` : ''}
-        `,
-        `<button class="m-btn block" id="rcCancel">关闭</button>`,
-        (body) => {
-          $('#rcCancel').onclick = closeSheet;
-          $$('[data-h5-buy]', body).forEach((b) => {
-            b.onclick = async () => {
-              try {
-                const res = await api('/api/pay/orders', 'POST', { packageId: b.dataset.h5Buy });
-                const ord = res.order;
-                if (res.pay && res.pay.mockAllowed) {
-                  await api('/api/pay/mock/confirm', 'POST', { orderNo: ord.orderNo });
-                  closeSheet();
-                  toast('购买成功，时长与合成字数已入账');
-                  await reloadDB();
-                  return;
-                }
-                toast('订单已生成：' + ord.orderNo);
-                openRechargeSheet();
-              } catch (e) { toast(e.message); }
-            };
-          });
-          $$('[data-h5-mock]', body).forEach((b) => {
-            b.onclick = async () => {
-              try {
-                await api('/api/pay/mock/confirm', 'POST', { orderNo: b.dataset.h5Mock });
-                closeSheet();
-                toast('核销成功');
-                await reloadDB();
-              } catch (e) { toast(e.message); }
-            };
-          });
-        }
-      );
-    } catch (e) { toast(e.message); }
+    const contact = (STATE.brand && STATE.brand.supportContact) || '平台客服';
+    openSheet('套餐开通 · 平台发码', `<div class="card" style="line-height:1.8">
+      <b>本平台不提供 APP 内自助付款。</b><br>
+      请联系 ${esc(contact)} 咨询套餐与收款方式。平台确认后向你的企业账户发放专属兑换码；收到码后在「我的 → 卡密兑换」输入，权益自动到账。
+      <div style="font-size:12px;color:var(--ink-3);margin-top:8px">套餐价格与额度以平台人工确认的报价为准；不要向不明账号转账。</div>
+    </div>`, `<button class="m-btn" id="rcCancel">关闭</button><button class="m-btn primary" id="rcRedeem">输入兑换码</button>`, () => {
+      $('#rcCancel').onclick = closeSheet;
+      $('#rcRedeem').onclick = () => { closeSheet(); openRedeemSheet(); };
+    });
   }
 
   async function openClientsSheet() {
