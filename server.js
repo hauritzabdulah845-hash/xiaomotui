@@ -3437,25 +3437,15 @@ async function handleAction(action, p, req) {
         boundSeat = (DB.liveSeats || []).find((s) => s.id === p.seatId || s.name === p.seatId);
         if (!boundSeat) throw new Error('指定的直播位不存在');
       }
-      let c = (DB.cardKeys || []).find((x) => String(x.code).toUpperCase() === code);
+      let c = (DB.cardKeys || []).find(x => String(x.code).toUpperCase() === code);
       let fromPlatformPool = false;
       if (!c && myTenant && myTenant !== PLATFORM_TENANT) {
-        // 本租户卡池没有 → 查平台卡池（平台卖卡、商户兑换的主路径）
-        const hit = withTenant(PLATFORM_TENANT, () => {
-          const pc = (DB.cardKeys || []).find((x) => String(x.code).toUpperCase() === code);
-          if (!pc) return null;
-          if (pc.product === '套餐') return { packageCard: true };
-          if (pc.status === '已使用') return { used: true, usedAt: pc.usedAt };
-          pc.status = '已使用';
-          pc.usedAt = now();
-          pc.usedBy = me.username || '';
-          pc.usedByTenant = myTenant;
-          saveDB();
-          return { card: JSON.parse(JSON.stringify(pc)) };
+        c = withTenant(PLATFORM_TENANT, () => {
+          const card = (DB.cardKeys || []).find(x => String(x.code).toUpperCase() === code);
+          return card ? JSON.parse(JSON.stringify(card)) : null;
         });
-        if (hit && hit.packageCard) throw new Error('套餐码需由平台定向发放至本企业账户');
-        if (hit && hit.used) throw new Error('该卡密已于 ' + fmtLocal(hit.usedAt) + ' 使用');
-        if (hit && hit.card) { c = hit.card; fromPlatformPool = true; }
+        fromPlatformPool = !!c;
+        if (c && c.product === '套餐') throw new Error('套餐码需由平台定向发放至本企业账户');
       }
       if (c && c.product === '套餐') {
         if (fromPlatformPool) throw new Error('套餐码需由平台定向发放至本企业账户');
@@ -3491,42 +3481,36 @@ async function handleAction(action, p, req) {
         return { item: c, packageName: c.packageName, grant, content: '兑换成功：' + (c.packageName || '套餐') + '，权益已加入账户' };
       }
       if (!c) throw new Error('卡密不存在，请核对后重试');
-      if (c.status === '已使用' && !fromPlatformPool) throw new Error('该卡密已于 ' + fmtLocal(c.usedAt) + ' 使用');
-      if (!fromPlatformPool) {
-        c.status = '已使用';
-        c.usedAt = now();
-        c.usedBy = me.username || '';
-        c.usedByTenant = myTenant;
-      }
-      if (boundSeat) {
-        c.seatId = boundSeat.id;
-        c.seatName = boundSeat.name;
-        boundSeat.status = '已激活';
-        if (c.product === '直播时长') {
-          boundSeat.hours = Number(boundSeat.hours || 0) + Number(c.quota || 0);
-        } else {
-          boundSeat.ttsChars = Number(boundSeat.ttsChars || 0) + Number(c.quota || 0);
-        }
-        const curExp = boundSeat.expiry ? Math.max(Date.now(), new Date(boundSeat.expiry).getTime()) : Date.now();
-        boundSeat.expiry = new Date(curExp + 30 * 86400000).toISOString().slice(0, 10);
-      }
-      const reason = boundSeat ? (`卡密兑换 ${c.code}（绑定席位：${boundSeat.name}）`) : ('卡密兑换 ' + c.code);
-      /* v2.6 P1-4：兑换记录要看得见兑换前后余额——先取兑换前余额，再落账 */
+      if (c.status === '已使用') throw new Error('该卡密已于 ' + fmtLocal(c.usedAt) + ' 使用');
+      if (!['直播时长', '合成字数'].includes(c.product) || !Number.isFinite(Number(c.quota)) || Number(c.quota) <= 0) throw new Error('卡密面额无效');
+      const reason = boundSeat ? ('卡密兑换 ' + c.code + '（绑定席位：' + boundSeat.name + '）') : ('卡密兑换 ' + c.code);
       const balanceBefore = balanceOf(c.product);
-      DB.ledgers.unshift({
-        id: uid(), type: c.product, direction: '收入', amount: c.quota, reason, bizType: '兑换', createdAt: now(),
-        balanceBefore, balanceAfter: balanceBefore + Number(c.quota || 0),
-        cardCode: c.code, unit: c.unit || '', seatName: boundSeat ? boundSeat.name : '',
-      });
-      const cx2 = store.context() || {};
-      store.audit(cx2, '直播位卡', '兑换卡密', c.code, c.quota + c.unit + ' ' + c.product + (boundSeat ? (' -> ' + boundSeat.name) : ''), cx2.ip);
-      saveDB();
-      return {
-        item: c,
-        seat: boundSeat,
-        balance: balanceOf(c.product),
-        content: '兑换成功：' + c.quota + c.unit + c.product + (boundSeat ? ('（已绑定直播位：' + boundSeat.name + '）') : '') + '\n当前余额：' + balanceOf(c.product) + c.unit,
-      };
+      const at = now();
+      store.atomicTenant(myTenant, () => {
+        if (fromPlatformPool) withTenant(PLATFORM_TENANT, () => {
+          const pc = (DB.cardKeys || []).find(x => String(x.code).toUpperCase() === code);
+          if (!pc || pc.status === '已使用') throw new Error('该卡密已使用');
+          pc.status = '已使用'; pc.usedAt = at; pc.usedBy = me.username || ''; pc.usedByTenant = myTenant;
+          saveDB();
+        });
+        else { c.status = '已使用'; c.usedAt = at; c.usedBy = me.username || ''; c.usedByTenant = myTenant; }
+        if (boundSeat) {
+          if (!fromPlatformPool) { c.seatId = boundSeat.id; c.seatName = boundSeat.name; }
+          boundSeat.status = '已激活';
+          if (c.product === '直播时长') boundSeat.hours = Number(boundSeat.hours || 0) + Number(c.quota);
+          else boundSeat.ttsChars = Number(boundSeat.ttsChars || 0) + Number(c.quota);
+          const curExp = boundSeat.expiry ? Math.max(Date.now(), new Date(boundSeat.expiry).getTime()) : Date.now();
+          boundSeat.expiry = new Date(curExp + 30 * 86400000).toISOString().slice(0, 10);
+        }
+        if (!Array.isArray(DB.ledgers)) DB.ledgers = [];
+        DB.ledgers.unshift({ id: uid(), type: c.product, direction: '收入', amount: Number(c.quota), reason,
+          bizType: '兑换', createdAt: at, balanceBefore, balanceAfter: balanceBefore + Number(c.quota || 0),
+          cardCode: c.code, unit: c.unit || '', seatName: boundSeat ? boundSeat.name : '' });
+        saveDB();
+      }, fromPlatformPool ? [PLATFORM_TENANT] : []);
+      store.audit(me, '直播位卡', '兑换卡密', c.code, c.quota + c.unit + ' ' + c.product + (boundSeat ? (' -> ' + boundSeat.name) : ''), me.ip);
+      return { item: c, seat: boundSeat, balance: balanceOf(c.product),
+        content: '兑换成功：' + c.quota + c.unit + c.product + (boundSeat ? ('（已绑定直播位：' + boundSeat.name + '）') : '') + '\n当前余额：' + balanceOf(c.product) + c.unit };
     }
 
     case 'sendLiveChat': return await ingestChat(p);
@@ -5665,7 +5649,21 @@ const server = http.createServer(async (req, res) => {
         }
 
         /* -------- 商业化套餐 / 在线订单 / 支付配置 -------- */
-        if (p === '/api/pay/packages' && req.method === 'GET') {
+                if (p === '/api/platform/package-catalog' && req.method === 'GET') {
+          if (!requirePerm(res, ctx, 'tenant.read')) return;
+          const tid = String(u.searchParams.get('tenantId') || '').trim();
+          if (!tid || tid === PLATFORM_TENANT || !store.getTenant(tid)) return json(res, 404, { code: 404, msg: '企业不存在' });
+          const brand = currentBrand(null, { tenantId: tid });
+          return json(res, 200, { code: 200, data: {
+            tenantId: tid, brand: { name: brand.name, code: brand.code },
+            packages: (brand.packages || brandLib.DEFAULT_PACKAGES).map(pkg => ({
+              id: pkg.id, name: pkg.name, priceYuan: pkg.priceYuan,
+              liveHours: pkg.liveHours, ttsChars: pkg.ttsChars, compute: pkg.compute,
+              days: pkg.days, plan: pkg.plan, purchasable: pricing.saleSafety(pkg).ok,
+            })),
+          } });
+        }
+if (p === '/api/pay/packages' && req.method === 'GET') {
           const br = currentBrand(req, { tenantId: ctx.dataTenant });
           const payCfg = getPlatformPaySettings();
           const payInfo = payLib.describePay(payCfg);

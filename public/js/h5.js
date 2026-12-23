@@ -6980,16 +6980,26 @@
 
   async function openGeneratePackageCardsSheet() {
     try {
-      const brands = await api('/api/pay/packages');
-      const pkgs = brands.packages || [];
       const overview = await api('/api/platform/overview');
       const tenants = overview.tenants || [];
       openSheet('指定企业 · 发放套餐码', `<div class="form-field"><label>指定企业</label><select class="form-select" id="pcTenant"><option value="">选择企业账户</option>${tenants.filter(t => t.id !== 'platform').map(t => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}</select></div>
-        <div class="form-field"><label>已审核套餐</label><select class="form-select" id="pcPackage"><option value="">选择套餐</option>${pkgs.map(x => `<option value="${esc(x.id)}">${esc(x.name)} · ¥${esc(x.priceYuan)}</option>`).join('')}</select></div>
+        <div class="form-field"><label>已审核套餐</label><select class="form-select" id="pcPackage"><option value="">请先选择企业</option></select><small id="pcBrandHint"></small></div>
         <div class="form-field"><label>收款凭证号或发放事由</label><input class="form-input" id="pcNote" placeholder="填写内部收款流水号；请勿粘贴敏感支付凭据"></div>
         <div class="form-field"><label>张数（1–100）</label><input class="form-input" id="pcCount" type="number" value="1" min="1" max="100"></div>
         <div class="hint-card">套餐码仅限所选企业兑换；平台必须先核对收款与价格。未通过成本审核的套餐即使显示也会被服务端拒绝发码；发码前请核对目标企业品牌套餐。</div>`, `<button class="m-btn" id="pcCancel">关闭</button><button class="m-btn primary" id="pcIssue">确认发码</button>`, () => {
         $('#pcCancel').onclick = closeSheet;
+        $('#pcTenant').onchange = async () => {
+          const tid = $('#pcTenant').value;
+          const pick = $('#pcPackage'); pick.innerHTML = '<option value="">加载中…</option>';
+          if (!tid) { pick.innerHTML = '<option value="">请先选择企业</option>'; return; }
+          try {
+            const d = await api('/api/platform/package-catalog?tenantId=' + encodeURIComponent(tid));
+            if ($('#pcTenant').value !== tid) return;
+            $('#pcBrandHint').textContent = '所属品牌：' + (d.brand?.name || '默认品牌');
+            pick.innerHTML = '<option value="">选择已审核套餐</option>' + (d.packages || []).map(x =>
+              '<option value="' + esc(x.id) + '"' + (x.purchasable ? '' : ' disabled') + '>' + esc(x.name) + ' · ¥' + esc(x.priceYuan) + (x.purchasable ? '' : '（价格待审核）') + '</option>').join('');
+          } catch (e) { pick.innerHTML = '<option value="">读取失败</option>'; toast(e.message); }
+        };
         $('#pcIssue').onclick = async () => {
           try {
             const r = await api('/api/action/generatePackageCards', 'POST', {
