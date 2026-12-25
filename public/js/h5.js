@@ -230,6 +230,7 @@
     reconnectTimer: null,
     progressTimer: null,
     fallbackTimer: null,
+    nextTimer: null,
     audio: new Audio(),
     queue: [],
     current: null,
@@ -498,18 +499,13 @@
         const running = tasks.find((t) => t.status === '直播中') || tasks[0];
         STATE.activeTaskId = running.id;
       }
-      // 音色复刻能力（真实 / 演示），失败不影响主流程
-      try { STATE.voiceCap = await api('/api/voice/capabilities'); } catch (e) { STATE.voiceCap = STATE.voiceCap || null; }
-      try {
-        const fr = await api('/api/live/fragments');
-        LIVE_WS.fragments = (fr && fr.items) || [];
-      } catch (e) { LIVE_WS.fragments = STATE.db.audioFragments || []; }
-      if (STATE.ctx && STATE.ctx.isPlatform) {
-        try {
-          const ov = await api('/api/platform/overview');
-          STATE.platformTenants = ov.tenants || [];
-        } catch (e) { /* ignore */ }
-      }
+      // 首屏仅等待 bootstrap；附加资料并行更新，慢接口不能阻塞主界面。
+      const snapshotToken = STATE.token;
+      void Promise.allSettled([
+        api('/api/voice/capabilities').then(v => { if (STATE.token === snapshotToken) STATE.voiceCap = v; }),
+        api('/api/live/fragments').then(fr => { if (STATE.token === snapshotToken) LIVE_WS.fragments = (fr && fr.items) || []; }).catch(() => { if (STATE.token === snapshotToken) LIVE_WS.fragments = STATE.db.audioFragments || []; }),
+        ...(STATE.ctx && STATE.ctx.isPlatform ? [api('/api/platform/overview').then(ov => { if (STATE.token === snapshotToken) STATE.platformTenants = ov.tenants || []; })] : []),
+      ]);
       syncChromeStatus();
       try { syncVoiceWatch(); } catch (e) { /* 轮询可视化失败不影响主流程 */ }
       if (!silent) renderApp();
@@ -685,6 +681,7 @@
   function clearPlayTimers() {
     if (LIVE_WS.fallbackTimer) { clearTimeout(LIVE_WS.fallbackTimer); LIVE_WS.fallbackTimer = null; }
     if (LIVE_WS.progressTimer) { clearInterval(LIVE_WS.progressTimer); LIVE_WS.progressTimer = null; }
+    if (LIVE_WS.nextTimer) { clearTimeout(LIVE_WS.nextTimer); LIVE_WS.nextTimer = null; }
   }
 
   function stopWsClient() {
@@ -848,6 +845,11 @@
     LIVE_WS.finished = true;
     clearPlayTimers();
     try { LIVE_WS.audio.pause(); } catch (e) { /* ignore */ }
+    if (reason === 'skipped') {
+      LIVE_WS.audio.onended = null;
+      LIVE_WS.audio.onerror = null;
+      try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch (e) { /* ignore */ }
+    }
     // 注意：不调用 speechSynthesis.cancel()，防止无语音引擎环境下触发 onerror 递归死循环
     LIVE_WS.lastPlayedSeq = Math.max(LIVE_WS.lastPlayedSeq, f.seq);
     // 已播只计算真实结束回调；跳过与计时兜底单列，不冒充播完。
@@ -866,14 +868,15 @@
       reason: reason || 'ended',
     });
     const waitMore = Math.max(0, LIVE_WS.holdUntil - Date.now());
-    const pauseMs = Math.max(0, Number(f.pauseMs) || 400) + waitMore;
+    const pauseMs = reason === 'skipped' ? 0 : Math.max(0, Number(f.pauseMs) || 400) + waitMore;
+    if (reason === 'skipped') LIVE_WS.holdUntil = 0;
     if (LIVE_WS.queue.length <= 1) wsSend({ type: 'pull' });
-    setTimeout(playNextInQueue, pauseMs);
+    LIVE_WS.nextTimer = setTimeout(() => { LIVE_WS.nextTimer = null; playNextInQueue(); }, pauseMs);
     refreshLiveDomOnly();
   }
 
   function playNextInQueue() {
-    if (LIVE_WS.paused || LIVE_WS.playing || !LIVE_WS.queue.length) return;
+    if (LIVE_WS.paused || LIVE_WS.playing || LIVE_WS.nextTimer || !LIVE_WS.queue.length) return;
     const f = LIVE_WS.queue.shift();
     LIVE_WS.current = f;
     LIVE_WS.playing = true;
@@ -928,13 +931,21 @@
     if (bar) bar.style.width = LIVE_WS.progressPct + '%';
   }
 
+  let liveRefreshPending = false;
   function refreshLiveDomOnly() {
-    if (STATE.tab !== 'live' || !STATE.token || STATE.mustChange) return;
-    const box = $('#liveDynamicZone');
-    if (box) {
+    if (STATE.tab !== 'live' || !STATE.token || STATE.mustChange || liveRefreshPending) return;
+    liveRefreshPending = true;
+    requestAnimationFrame(() => {
+      liveRefreshPending = false;
+      if (STATE.tab !== 'live' || !STATE.token || STATE.mustChange) return;
+      const box = $('#liveDynamicZone');
+      if (!box) return;
+      const scroller = $('#viewport');
+      const scrollTop = scroller ? scroller.scrollTop : 0;
       box.innerHTML = buildLiveDynamicHTML();
       bindLiveDynamicEvents();
-    }
+      if (scroller) scroller.scrollTop = scrollTop;
+    });
   }
 
   /* ==========================================================================
@@ -2036,10 +2047,23 @@
     });
   }
 
+  function tryLiveOutput() {
+    if (!STATE.soundEnabled) { toast('当前为静音字幕模式，请先开启右上角语音开关'); return; }
+    if (!('speechSynthesis' in window)) { toast('本设备没有浏览器试音能力；请在开播后检查实际音频'); return; }
+    try {
+      speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance('试音成功，请检查设备音量和输出设备。');
+      utterance.lang = 'zh-CN';
+      utterance.onerror = () => toast('试音失败，请检查系统语音与音量；这不代表云端音频可用');
+      speechSynthesis.speak(utterance);
+      toast('正在本机试音；这不代表云端音频或平台授权已验证');
+    } catch (e) { toast('本机试音失败：' + e.message); }
+  }
+
   function openLiveReadinessView(task) {
     const p = liveReadiness(task);
-    openSheet('智讯 · 开播准备', `<div class="zx-ready-intro">${p.ready ? '必要项已就绪；弹幕和专属音色为可选增强。' : '必要项待确认，建议先处理；最终以服务端校验为准。'}<br><small>这是本地配置预检，不代表已验证音频、弹幕或平台授权。</small></div>
-      <div class="zx-ready-list">${p.checks.map(c => `<button class="zx-ready-row" type="button" data-ready-action="${c.action}"><span class="zx-ready-dot ${c.ok ? 'done' : c.hard ? 'blocked' : 'optional'}">${c.ok ? '✓' : c.hard ? '!' : '·'}</span><span><b>${esc(c.name)} · ${c.hard ? '开播必要' : '可选增强'}</b><small>${esc(c.detail)}</small></span><em>处理 ›</em></button>`).join('')}</div>`, `<button class="m-btn primary block" id="zxReadyStart" type="button">${p.ready ? '确认并尝试开播' : '仍要尝试开播（服务端校验）'}</button>`, (body, foot) => {
+    openSheet('智讯 · 开播准备', `<div class="zx-ready-intro">${p.ready ? '必要项已就绪；弹幕和专属音色为可选增强。' : '必要项待确认，建议先处理；最终以服务端校验为准。'}<br><small>仅检查配置；本机试音不能验证云端 TTS、弹幕及平台授权。</small></div>
+      <div class="zx-ready-list">${p.checks.map(c => `<button class="zx-ready-row" type="button" data-ready-action="${c.action}"><span class="zx-ready-dot ${c.ok ? 'done' : c.hard ? 'blocked' : 'optional'}">${c.ok ? '✓' : c.hard ? '!' : '·'}</span><span><b>${esc(c.name)} · ${c.hard ? '开播必要' : '可选增强'}</b><small>${esc(c.detail)}</small></span><em>处理 ›</em></button>`).join('')}</div>`, `<button class="m-btn block" id="zxTrySound" type="button">先试音（本机语音）</button><button class="m-btn primary block" id="zxReadyStart" type="button" ${p.ready ? '' : 'disabled'}>${p.ready ? '确认并尝试开播' : '请先处理上方必要项'}</button>`, (body, foot) => {
       body.querySelectorAll('[data-ready-action]').forEach(el => el.onclick = () => {
         const a = el.dataset.readyAction;
         closeSheet();
@@ -2049,7 +2073,8 @@
         else if (a === 'wallet') openWalletOverviewSheet();
         else if (a === 'link') openBarrageConnectSheet(task);
       });
-      foot.querySelector('#zxReadyStart').onclick = () => { closeSheet(); startLiveAfterReadiness(task); };
+      foot.querySelector('#zxTrySound').onclick = tryLiveOutput;
+      foot.querySelector('#zxReadyStart').onclick = () => { if (!liveReadiness(task).ready) return; closeSheet(); startLiveAfterReadiness(task); };
     });
   }
 
@@ -2153,7 +2178,7 @@
           <button class="m-btn" id="btnPauseResume" ${!isLive && !isPaused ? 'disabled' : ''}>
             ${isPaused ? '▶ 继续' : '暂停'}
           </button>
-          <button class="m-btn" id="btnSkipNext" ${!isLive ? 'disabled' : ''}>下一句</button>
+          <button class="m-btn" id="btnSkipNext" ${!isLive ? 'disabled' : ''}>${LIVE_WS.connected ? '跳过当前条' : '播下一话术段'}</button>
           <button class="m-btn" id="btnForceInsert" ${!isLive ? 'disabled' : ''}>${IC.megaphone} 插话</button>
         </div>
 
@@ -2316,11 +2341,11 @@
       nextBtn.onclick = async () => {
         if (LIVE_WS.connected && LIVE_WS.current) {
           finishCurrentPlay(LIVE_WS.current, 'skipped');
-          toast('已切到下一条');
+          toast('已跳过当前播报；下一条加载中');
         } else {
           try {
             await api('/api/action/gotoSegment', 'POST', { id: t.id, mode: 'next' });
-            toast('已切到下一段');
+            toast('已请求播下一话术段（非当前音频的下一句）');
             await reloadDB();
           } catch (e) { toast(e.message); }
         }
