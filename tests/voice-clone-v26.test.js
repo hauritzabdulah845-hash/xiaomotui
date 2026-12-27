@@ -125,7 +125,7 @@ test('cloneVoice: 演示模式不发请求、无 providerVoiceId，但样本仍�
     });
     assert.strictEqual(r.ok, true);
     assert.strictEqual(r.mode, 'demo');
-    assert.strictEqual(r.status, voiceClone.STATUS.READY);
+    assert.strictEqual(r.status, voiceClone.STATUS.PENDING);
     assert.strictEqual(r.voiceId, '');
     assert.strictEqual(r.providerVoiceId, '', '演示建档没有服务商 voice_id，调用方凭空值区分');
     assert.ok(r.sampleFile, '演示模式样本也应落盘留档');

@@ -121,15 +121,21 @@ class LiveService : Service() {
                 return START_STICKY
             }
             ACTION_UPDATE -> {
+                if (!liveWanted && !micWanted) return START_NOT_STICKY
                 goForeground(buildNotification(currentText.ifBlank { "正在播报" }))
                 return START_STICKY
             }
-            else -> {
+            null -> {
+                stopSelf(startId)
+                return START_NOT_STICKY
+            }
+            ACTION_START -> {
                 liveWanted = true
                 title = intent?.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: title
                 goForeground(buildNotification("直播进行中"))
                 return START_STICKY
             }
+            else -> return START_NOT_STICKY
         }
     }
 

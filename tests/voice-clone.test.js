@@ -92,7 +92,7 @@ test('buildClone: 演示模式不发请求，直接建档', async () => {
   const r = await voiceClone.buildClone({ name: 'x', url: '/api/voice/sample/a.mp3', settings: {} });
   assert.strictEqual(r.ok, true);
   assert.strictEqual(r.mode, 'demo');
-  assert.strictEqual(r.status, voiceClone.STATUS.READY);
+  assert.strictEqual(r.status, voiceClone.STATUS.PENDING);
 });
 
 test('buildClone: 真实模式缺样本 URL 直接失败', async () => {

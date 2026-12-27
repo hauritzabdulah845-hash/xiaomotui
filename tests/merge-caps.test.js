@@ -234,3 +234,16 @@ test('迁移标记：能力支持的平台，老配置里用户关掉的开关�
   const read = caps.readLiveConfig(legacy, 'douyin_ecommerce');
   assert.strictEqual(read.productPopupEnabled, false);
 });
+
+// APK V8.1.4 的平台脚本按场景拆分；跨平台复用配置时读取端不能泄漏旧能力。
+test('读取已迁移配置仍强制收敛不支持的平台能力', () => {
+  const src = { configVersion: caps.CONFIG_VERSION, textReplyEnabled: true, autoChatEnabled: true, interactionEnabled: true, productPopupEnabled: true };
+  const pdd = caps.readLiveConfig(src, 'pinduoduo');
+  assert.equal(pdd.textReplyEnabled, false);
+  assert.equal(pdd.autoChatEnabled, false);
+  assert.equal(pdd.interactionEnabled, false);
+  assert.equal(pdd.productPopupEnabled, true);
+  assert.equal(src.textReplyEnabled, true, '读取不能修改原始记录');
+  const dy = caps.readLiveConfig(src, 'douyin');
+  assert.equal(dy.productPopupEnabled, false);
+});

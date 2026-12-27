@@ -108,11 +108,12 @@ test('下发水位：播放器空了立即推', () => {
   assert.ok(r.reason.includes('已空'));
 });
 
-test('下发水位：距上次太近不推，超过提前量才推', () => {
-  const near = P.shouldPush({ now: 10000, lastPushAt: 8000, queueSize: 1, leadMs: 6000 });
-  assert.equal(near.push, false);
-  const far = P.shouldPush({ now: 20000, lastPushAt: 8000, queueSize: 1, leadMs: 6000 });
-  assert.equal(far.push, true);
+test('下发水位：低水位不受上次下发节流，短句也能立即预合成下一条', () => {
+  const near = P.shouldPush({ now: 10000, lastPushAt: 8000, queueSize: 1, lowWater: 1, leadMs: 6000 });
+  assert.equal(near.push, true);
+  assert.match(near.reason, /预合成/);
+  const blocked = P.shouldPush({ now: 10000, lastPushAt: 8000, queueSize: 2, lowWater: 1, leadMs: 6000 });
+  assert.equal(blocked.push, false);
 });
 
 /* ---------------- 协议描述 ---------------- */
@@ -202,4 +203,12 @@ test('联动：弹幕回复生成慢 → 决定是否段末等待，并把回复
   assert.equal(skip.wait, false);
   const r2 = plan.planNext(st, 10000, { rnd: () => 0.5 });
   assert.equal(r2.action, 'script', '来不及时应跳过回复，不能打断当前播放');
+});
+
+
+test('下发水位：空队列仍遵守防抖，避免异常重复拉取', () => {
+  const near = P.shouldPush({ now: 10000, lastPushAt: 8000, queueSize: 0, lowWater: 1, leadMs: 6000 });
+  assert.equal(near.push, false);
+  const far = P.shouldPush({ now: 15000, lastPushAt: 8000, queueSize: 0, lowWater: 1, leadMs: 6000 });
+  assert.equal(far.push, true);
 });

@@ -2708,6 +2708,7 @@ async function handleAction(action, p, req) {
     case 'trainVoice': {
       const settings = resolveTenantTtsSettings(DB.settings || {});
       const cap = voiceClone.describe(settings);
+      if (!p.sampleDataUrl) throw new Error('请先上传本人清晰人声样本');
 
       let sampleFile = '', sampleBytes = 0, sampleUrlPath = '';
       if (p.sampleDataUrl) {
@@ -2747,7 +2748,7 @@ async function handleAction(action, p, req) {
       item.requestId = r.requestId || '';
       if (r.ok) {
         item.providerVoiceId = r.providerVoiceId || r.voiceId || '';
-        item.status = r.mode === 'demo' ? '训练完成' : (r.status || '训练中');
+        item.status = r.mode === 'demo' ? '待配置复刻通道' : (r.status || '训练中');
         item.statusMessage = r.reason || (r.mode === 'real' ? '已提交云端复刻，通常 1–3 分钟完成' : '');
         if (item.status === '训练完成') item.trainedAt = now();
       } else {
@@ -2829,7 +2830,7 @@ async function handleAction(action, p, req) {
         if (item.status === '训练完成') item.trainedAt = now();
       } else if (r.ok) {
         // 演示模式：样本与计数已落库，但明确告诉用户没真正提交服务商
-        item.status = '训练完成';
+        item.status = '待配置复刻通道';
         item.statusMessage = '再训练样本已保存（第 ' + item.trainCount + ' 次）';
         item.failReason = '';
       } else {
