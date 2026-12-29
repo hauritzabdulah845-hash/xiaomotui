@@ -77,18 +77,44 @@ async function api(url, method, data, opts) {
     if (timer) clearTimeout(timer);
   }
   if (j.code === 401 && TOKEN) { TOKEN = ''; localStorage.removeItem('og_token'); renderLogin(); throw new Error(j.msg || '登录已失效'); }
-  // 4031 = 初始口令未改：后端只放行改密接口，前端直接切到强制改密页
-  if (j.code === 4031) { MUST_CHANGE = true; renderForceChange(); throw new Error(j.msg || '请先修改初始密码'); }
+  // 4031 = 初始口令未改：后端只放行改密接口，前端直接切到强制改密页。
+  // 必须先把 appRoot 显示出来再渲染，否则改密页画在隐藏容器里，商家只看到 toast 停在登录页（审查 P0-9）。
+  if (j.code === 4031) { MUST_CHANGE = true; $('#loginRoot').innerHTML = ''; $('#appRoot').style.display = ''; renderForceChange(); throw new Error(j.msg || '请先修改初始密码'); }
   if (j.code && j.code !== 200) { maybeQuotaGuide(j.msg); throw new Error(j.msg || '请求失败'); }
   return j.data !== undefined ? j.data : j;
 }
-/** 额度不足统一引导：租户唯一该看到的「钱」提示——弹窗直达购买套餐 */
-const QUOTA_ERR_RE = /余额不足|余额为 0|额度不足|额度已用完/;
+/** 兑换卡密弹窗：过期自救与日常兑换共用，兑换成功后刷新（有效期/余额即时生效） */
+function openRedeemModal() {
+  openModal('输入兑换码',
+    '<div class="tip" style="margin-bottom:10px">输入平台发放的卡密或套餐码，权益自动到账；账号已到期的，兑换后有效期恢复、可以重新开播。没有兑换码请联系平台客服开通。</div>' +
+    '<div class="field"><label>兑换码</label><input id="redeemCodeInput" type="text" placeholder="如 XM-XXXX-XXXX" autocomplete="off"></div>',
+    [
+      { label: '取消', run: closeModal },
+      { label: '联系开通 / 查看套餐', run: () => { closeModal(); openPackageCheckout(); } },
+      { label: '立即兑换', cls: 'primary', run: async () => {
+        const code = ($('#redeemCodeInput') && $('#redeemCodeInput').value || '').trim();
+        if (!code) return toast('请先输入兑换码');
+        try {
+          const r = await api('/api/action/redeemCard', 'POST', { code });
+          closeModal();
+          toast(((r && r.content) || '兑换成功').replace(/\n/g, ' · '));
+          await reload();
+        } catch (e) { toast(e.message); }
+      } },
+    ]);
+  const inp = $('#redeemCodeInput'); if (inp) inp.focus();
+}
+/** 额度不足/到期统一引导：弹窗直达兑换卡密与联系开通（到期开播被拦时也走这里，不只 toast） */
+const QUOTA_ERR_RE = /余额不足|余额为 0|额度不足|额度已用完|已到期|开播已暂停/;
 function maybeQuotaGuide(msg) {
   if (!QUOTA_ERR_RE.test(String(msg || ''))) return;
-  openModal('额度不足', '<div class="tip">' + esc(msg) + '</div><div style="margin-top:10px;font-size:13px">购买套餐或兑换卡密后即可继续使用。</div>', [
+  const expired = /到期|开播已暂停/.test(String(msg || ''));
+  openModal(expired ? '账号已到期，开播已暂停' : '额度不足',
+    '<div class="tip">' + esc(msg) + '</div><div style="margin-top:10px;font-size:13px">' +
+    (expired ? '你可以继续登录查看数据。兑换卡密或联系平台开通后即可恢复开播，不用重新注册。' : '兑换卡密或联系平台开通后即可继续使用。') + '</div>', [
     { label: '稍后再说', run: closeModal },
-    { label: '去购买套餐', cls: 'primary', run: () => { closeModal(); openPackageCheckout(); } },
+    { label: '联系开通 / 查看套餐', run: () => { closeModal(); openPackageCheckout(); } },
+    { label: '输入兑换码', cls: 'primary', run: () => { closeModal(); openRedeemModal(); } },
   ]);
 }
 async function reload() { DB = await api('/api/bootstrap'); CTX = DB.__ctx || null; if (CTX && CTX.user) USER = Object.assign({}, USER, CTX.user); if (CTX && CTX.brand) applyBrandTheme(CTX.brand); render(); }
@@ -176,7 +202,7 @@ const MODULES = [
   { id: 'dashboard', name: '极速开播向导', group: '总览', desc: '三步极速开播、开播前自检、场次模板与核心数据总览', custom: 'dashboard' },
   { id: 'matrix', name: '多房间矩阵大盘', group: '总览', desc: '多直播间并发监播、断线预警、批量控场与统一切品/垫音', custom: 'matrix' },
 
-  { id: 'console', name: '云播控台', group: 'AI直播', desc: '一体式提词播控、13平台弹幕直连、麦克风电平避让与多端链路监控', custom: 'console' },
+  { id: 'console', name: '云播控台', group: 'AI直播', desc: '一体式提词播控、弹幕采集（抖音填链接待实测/B站贴链接/快手电脑伴侣）、麦克风电平避让', custom: 'console' },
 
   { id: 'tasks', name: '开播任务与策略', group: 'AI直播', coll: 'liveTasks', custom: 'tasks', desc: '8大播控模式、主助播轮换、碎音频池、多品队列、分时段话术与定时自动开播关播',
     cols: [F('name','任务名'),F('platform','平台'),F('mode','模式'),F('language','语言'),F('status','状态')],
@@ -189,12 +215,12 @@ const MODULES = [
 
   { id: 'sessions', name: '场次复盘与复播', group: 'AI直播', coll: 'liveSessions', custom: 'sessions', desc: '按场次聚合口播条数、弹幕命中率与未收录提问，支持一键克隆复播' },
 
-  { id: 'live', name: '直播位', group: 'AI直播', coll: 'liveSeats', desc: '直播位管理、续费激活、卡密绑位与直播时长',
-    cols: [F('name','直播位'),F('phone','绑定手机'),F('status','状态'),F('expiry','有效期'),F('hours','时长(小时)'),F('remark','备注')],
-    fields: [F('name','直播位名称'),F('phone','绑定手机'),F('status','状态','select',['已激活','未激活','已停用']),F('expiry','有效期','date'),F('hours','直播时长','number'),F('remark','备注','text',[],true)],
+  { id: 'live', name: '直播位', group: 'AI直播', coll: 'liveSeats', desc: '直播位是并发席位；直播时长是公共池余额，看顶部余额条，不在单个直播位上扣',
+    cols: [F('name','直播位'),F('phone','绑定手机'),F('status','状态'),F('expiry','席位有效期'),F('remark','备注')],
+    fields: [F('name','直播位名称'),F('phone','绑定手机'),F('status','状态','select',['已激活','未激活','已停用']),F('expiry','席位有效期','date'),F('remark','备注','text',[],true)],
     actions: [
       { label:'算力直购永久直播位', customFn:'openPurchaseLiveSeatModal' },
-      { label:'在线购买套餐', customFn:'openPackageCheckout' }
+      { label:'联系开通 / 套餐', customFn:'openPackageCheckout' }
     ],
     rowActions: [{ label:'激活', action:'activateSeat', params:{ id:'id' } }] },
 
@@ -264,11 +290,11 @@ const MODULES = [
     actions: [{ label:'发卡（派发给下级）', action:'issueSeatCard', fields:[F('quota','额度(小时)','number'),F('source','来源','select',['上级派发','充值购买'])] }],
     rowActions: [{ label:'兑换', action:'redeemSeatCard', params:{ id:'id' } }] },
 
-  { id: 'finance', name: '时长与算力账单', group: 'AI直播', coll: 'ledgers', desc: '直播时长、算力、点数与余额收支明细，支持在线购包',
+  { id: 'finance', name: '时长与算力账单', group: 'AI直播', coll: 'ledgers', desc: '直播时长、合成字数、算力收支明细；开通/续费请联系平台或输入兑换码（不能在线付款）',
     cols: [F('type','类型'),F('bizType','变更类型'),F('direction','方向'),F('amount','数量'),F('reason','事由'),F('createdAt','时间')],
     filters: [{ k: 'bizType', label: '变更类型', options: ['全部','充值','兑换','赠送','退款','管理员调整','转入转出','购买服务','音频生成','文本生成','声音克隆','克隆训练','套餐购买','服务续费','手动扣除','自动扣除','其他'] }],
     fields: [F('type','类型','select',['直播时长','算力','点数','余额']),F('direction','方向','select',['收入','支出']),F('amount','数量','number'),F('reason','事由')],
-    actions: [{ label:'在线购买套餐', customFn:'openPackageCheckout' }, { label:'对账报表', customFn:'goBilling' }] },
+    actions: [{ label:'联系开通 / 套餐', customFn:'openPackageCheckout' }, { label:'对账报表', customFn:'goBilling' }] },
 
   { id: 'synthetic', name: '合成音频工坊', group: 'AI直播', coll: 'syntheticLedgers', custom: 'synthetic', desc: '调用真实云端 TTS 引擎合成并下载 MP3/WAV 口播成品，实时扣减合成字数额度',
     cols: [F('title','标题'),F('script','话术场景'),F('chars','字数'),F('duration','时长'),F('status','状态'),F('createdAt','时间')],
@@ -359,7 +385,10 @@ function renderLogin() {
           '<div class="field"><label>登录账号 <i>*</i></label><input id="ru" placeholder="4-20 位字母、数字或下划线"></div>' +
           '<div class="field"><label>密码 <i>*</i></label><input id="rw" type="password" placeholder="至少 6 位，可用数字"></div>' +
           '<button class="btn primary" id="regBtn">开通试用（' + (tr.days || 14) + ' 天）</button>') +
-      '<div class="tip">' + (tab === 'login' ? ('忘记密码请联系企业管理员' + (BRAND && BRAND.supportContact ? (' · 客服 ' + esc(BRAND.supportContact)) : '或平台客服。')) : ('开通即送 ' + (tr.liveHours || 2) + ' 小时直播时长 + ' + (tr.ttsChars || 30000) + ' 合成字符，' + (tr.days || 14) + ' 天免费体验。')) + '</div>' +
+      '<div class="tip">' + (tab === 'login'
+        ? ('忘记密码请联系企业管理员或平台客服重置' + ((BRAND && BRAND.supportContact) ? ('（客服 ' + esc(BRAND.supportContact) + '）') : '。')
+          + (regOpen ? '' : '<br><b>还没有账号？</b>当前为人工开通：请联系为你开通的平台客服获取账号与初始密码，开通后用发放的账号登录。'))
+        : ('开通即送 ' + (tr.liveHours || 2) + ' 小时直播时长 + ' + (tr.ttsChars || 30000) + ' 合成字符，' + (tr.days || 14) + ' 天免费体验。')) + '</div>' +
       '<div style="margin-top:14px;padding-top:12px;border-top:1px dashed var(--line);text-align:center">' +
         '<a href="/app.html' + (brandCode ? ('?brand=' + encodeURIComponent(brandCode)) : '') + '" style="font-size:13px;font-weight:600;color:var(--brand)">📱 进入移动端 APP (H5) 预览台 →</a>' +
       '</div>' +
@@ -404,8 +433,15 @@ async function enter(d) {
   localStorage.setItem('og_token', TOKEN);
   localStorage.removeItem('og_orig');
   MUST_CHANGE = !!d.mustChangePassword;
+  // 首登强制改密必须先于 reload（审查 P0-9）：未改密时 bootstrap 被后端 4031 拦，
+  // 先 reload 会抛错停在登录页、改密页画进隐藏的 appRoot，商家无路可走。
+  if (MUST_CHANGE) {
+    $('#loginRoot').innerHTML = ''; $('#appRoot').style.display = '';
+    renderForceChange();
+    return;
+  }
   await reload();
-  if (MUST_CHANGE || (CTX && CTX.user && CTX.user.pwdMustChange)) {
+  if (CTX && CTX.user && CTX.user.pwdMustChange) {
     $('#loginRoot').innerHTML = ''; $('#appRoot').style.display = '';
     renderForceChange();
     return;
@@ -416,6 +452,9 @@ async function enter(d) {
   if (location.hash !== '#/' + CURRENT) location.hash = '/' + CURRENT;
   render();
   $('#loginRoot').innerHTML = ''; $('#appRoot').style.display = '';
+  if (d && (d.expired || (d.tenant && d.tenant.expired))) {
+    toast('账号已到期：可登录查看，兑换卡密或联系开通后恢复开播');
+  }
 }
 
 /* ---------------- 强制改密 ---------------- */
@@ -485,6 +524,29 @@ function navigate(id) {
   if (location.hash !== '#/' + target) location.hash = '/' + target;
   renderNav(); render();
 }
+
+/** PR3 统一余额条：PC 与 H5 同口径（时长/字数/算力/到期日）+ 统一联系开通/兑换入口。
+ *  点数/余额无消费路径，不进余额条。数据取服务端 __ctx.balances，不再用本地流水重算。 */
+function expiryLabelPC() {
+  const t = (CTX && CTX.tenant) || {};
+  const raw = String(t.expireAt || t.trialEndsAt || '').slice(0, 10);
+  if (t.expired) return '已到期' + (raw ? '（' + raw + '）' : '');
+  if (!raw) return '长期有效';
+  return raw + (t.daysLeft != null ? '（剩 ' + Math.max(0, t.daysLeft) + ' 天）' : '');
+}
+function balanceBarHTML() {
+  if (!CTX || CTX.isPlatform || !CTX.tenant) return '';
+  const bal = CTX.balances || {};
+  const item = (label, val) => '<span style="white-space:nowrap">' + label + ' <b>' + val + '</b></span>';
+  return '<div class="trial-bar" style="display:flex;gap:18px;flex-wrap:wrap;align-items:center" aria-label="余额条">' +
+    item('直播时长', Number(bal['直播时长'] || 0).toFixed(1) + 'h') +
+    item('合成字数', Number(bal['合成字数'] || 0) + ' 字') +
+    item('算力', Number(bal['算力'] || 0)) +
+    item('到期日', esc(expiryLabelPC())) +
+    '<span class="muted" style="font-size:12px">算力用于买音色槽位（50/个）、新增直播位（500/个）等</span>' +
+    '<button class="btn mini primary" id="balanceRechargeBtn" style="margin-left:auto">联系开通 / 输入兑换码</button></div>';
+}
+
 function render() {
   if (CURRENT === 'hub') CURRENT = 'console';
   const m = byId(CURRENT) || visibleModules()[0] || MODULES[0];
@@ -500,20 +562,27 @@ function render() {
   const banner = (CTX && CTX.user && CTX.user.impersonate)
     ? '<div class="impersonate-bar">正在以平台管理员身份查看该租户数据，此操作会记入审计日志。' +
       '<button id="exitImpersonate">退出并返回平台</button></div>' : '';
-  const trial = (CTX && CTX.tenant && CTX.tenant.plan === '试用' && CTX.tenant.daysLeft !== null && CTX.tenant.daysLeft <= 7)
-    ? '<div class="trial-bar">试用期还剩 ' + Math.max(0, CTX.tenant.daysLeft) + ' 天，购买正式套餐或兑换卡密可立即延长。' +
-      ' <button class="btn mini primary" id="trialBuyBtn" style="margin-left:8px">立即购买套餐</button></div>' : '';
-  if (m.custom === 'dashboard') c.innerHTML = banner + trial + dashboardHTML();
-  else if (m.custom === 'matrix') c.innerHTML = banner + trial + matrixHTML();
-  else if (m.custom === 'console') c.innerHTML = banner + trial + consoleHTML();
-  else if (m.custom === 'tasks') c.innerHTML = banner + trial + tasksHTML();
-  else if (m.custom === 'products') c.innerHTML = banner + trial + productsHTML();
-  else if (m.custom === 'fragments') c.innerHTML = banner + trial + fragmentsHTML();
-  else if (m.custom === 'sessions') c.innerHTML = banner + trial + sessionsHTML();
-  else if (m.custom === 'synthetic') c.innerHTML = banner + trial + syntheticHTML();
-  else if (m.custom === 'scripts') c.innerHTML = banner + trial + scriptsHTML();
-  else if (m.custom === 'voice') c.innerHTML = banner + trial + voiceHTML();
-  else if (m.custom === 'clients') c.innerHTML = banner + trial + clientsHTML();
+  const tenantExpired = !!(CTX && CTX.tenant && CTX.tenant.expired);
+  const trial = tenantExpired
+    ? '<div class="trial-bar" style="background:#fef2f2;border-color:#fecaca;color:#b91c1c"><b>账号已到期，开播已暂停。</b>' +
+      '你可以继续登录查看数据；兑换卡密或联系平台开通后即可恢复开播，不用重新注册。' +
+      ' <button class="btn mini primary" id="expiredRedeemBtn" style="margin-left:8px">输入兑换码</button>' +
+      ' <button class="btn mini" id="trialBuyBtn" style="margin-left:6px">联系开通 / 查看套餐</button></div>'
+    : (CTX && CTX.tenant && CTX.tenant.plan === '试用' && CTX.tenant.daysLeft !== null && CTX.tenant.daysLeft <= 7)
+      ? '<div class="trial-bar">试用期还剩 ' + Math.max(0, CTX.tenant.daysLeft) + ' 天，联系开通正式套餐或兑换卡密可延长；到期后仍可登录兑换，不会锁门外。' +
+        ' <button class="btn mini primary" id="trialBuyBtn" style="margin-left:8px">联系开通 / 查看套餐</button></div>' : '';
+  const balBar = balanceBarHTML();
+  if (m.custom === 'dashboard') c.innerHTML = banner + trial + balBar + dashboardHTML();
+  else if (m.custom === 'matrix') c.innerHTML = banner + trial + balBar + matrixHTML();
+  else if (m.custom === 'console') c.innerHTML = banner + trial + balBar + consoleHTML();
+  else if (m.custom === 'tasks') c.innerHTML = banner + trial + balBar + tasksHTML();
+  else if (m.custom === 'products') c.innerHTML = banner + trial + balBar + productsHTML();
+  else if (m.custom === 'fragments') c.innerHTML = banner + trial + balBar + fragmentsHTML();
+  else if (m.custom === 'sessions') c.innerHTML = banner + trial + balBar + sessionsHTML();
+  else if (m.custom === 'synthetic') c.innerHTML = banner + trial + balBar + syntheticHTML();
+  else if (m.custom === 'scripts') c.innerHTML = banner + trial + balBar + scriptsHTML();
+  else if (m.custom === 'voice') c.innerHTML = banner + trial + balBar + voiceHTML();
+  else if (m.custom === 'clients') c.innerHTML = banner + trial + balBar + clientsHTML();
   else if (m.custom === 'system') c.innerHTML = banner + systemHTML();
   else if (m.custom === 'douyin') c.innerHTML = banner + douyinHTML();
   else if (m.custom === 'reply') c.innerHTML = banner + replyHTML();
@@ -532,10 +601,12 @@ function render() {
   else if (m.custom === 'billing') c.innerHTML = banner + billingHTML();
   else if (m.custom === 'security') c.innerHTML = banner + securityHTML();
   else if (m.custom === 'realname') c.innerHTML = banner + realnameHTML();
-  else c.innerHTML = banner + trial + listHTML(m);
+  else c.innerHTML = banner + trial + balBar + listHTML(m);
   bindPage(m);
   const ei = $('#exitImpersonate'); if (ei) ei.onclick = exitImpersonate;
   const tb = $('#trialBuyBtn'); if (tb) tb.onclick = openPackageCheckout;
+  const er = $('#expiredRedeemBtn'); if (er) er.onclick = openRedeemModal;
+  const brb = $('#balanceRechargeBtn'); if (brb) brb.onclick = openPackageCheckout;
 }
 $('#noticeBtn').onclick = showNotices;
 
@@ -1069,18 +1140,18 @@ const SCRIPT_STYLES = [
 ];
 
 function buildQuickStarterScript(prodName, selling, price) {
-  const nm = prodName || '夏季冰丝防晒衣';
-  const sell = selling || 'UPF50+防晒，凉感透气，源头直发';
-  const pr = price || '79元';
-  return '【开场暖场】欢迎来到直播间，新朋友点个免费关注不迷路！今天重点给家人们安排这款' + nm + '。\n' +
-    '【卖点循环】咱们这款主打' + sell + '，今天直播间专属到手价只要 ' + pr + '，支持七天无理由，拍下优先发货！\n' +
-    '【逼单促单】库存限时特惠中，想要的朋友直接点击左下角 1 号购物车链接下单即可，有尺码或规格问题直接在公屏打出来！';
+  // 示范稿：没填的项用「须替换」占位，不替商家编商品、卖点、价格和承诺。
+  const nm = prodName || '（须替换：你的商品名）';
+  const sell = selling || '（须替换：核实过的真实卖点）';
+  const pr = price || '（须替换：真实售价，以商品页为准）';
+  return '【示例·开场（须替换）】欢迎来到直播间，今天给大家介绍' + nm + '，这里换成你自己的开场白。\n' +
+    '【示例·卖点（须替换）】这款的特点是' + sell + '，价格是' + pr + '，规格和售后以商品页说明为准。\n' +
+    '【示例·互动（须替换）】有尺码或规格问题可以在公屏留言，这里换成你自己的答疑和下单说明，不要写没核实过的承诺。';
 }
 
 function dashboardHTML() {
   const n = (k) => (DB[k] || []).length;
-  const bal = (t) => (DB.ledgers || []).filter(x => x.type === t)
-    .reduce((s, x) => s + (x.direction === '收入' ? 1 : -1) * Number(x.amount || 0), 0);
+  const bal = (t) => Number((CTX && CTX.balances && CTX.balances[t]) || 0); // 与余额条/H5 同口径，取服务端余额
   const voices = DB.voiceClones || [];
   const prods = DB.products || [];
   const seats = DB.liveSeats || [];
@@ -1152,9 +1223,9 @@ function dashboardHTML() {
       '<div class="form-grid">' +
         '<div class="field"><label>直播类型</label><select id="wLiveType">' + ['带货','团购','普通'].map(t => '<option' + (WIZ.liveType===t?' selected':'') + '>' + t + '</option>').join('') + '</select><div class="tip" style="margin-top:6px">' + esc(LIVE_TYPE_DESC[WIZ.liveType] || '') + '</div></div>' +
         (WIZ.liveType !== '普通' ? '<div class="field"><label>关联商品素材（可选）</label><select id="wProdId">' + prodOpts + '</select></div>' : '<div class="field"><label>直播主题</label><input id="wProdName" value="' + esc(WIZ.productName || '') + '" placeholder="如：新手防晒避坑分享"></div>') +
-        (WIZ.liveType !== '普通' ? '<div class="field"><label>主推商品名 / 直播主题</label><input id="wProdName" value="' + esc(WIZ.productName || (curProd ? curProd.name : '夏季冰丝防晒衣')) + '"></div>' : '') +
-        (WIZ.liveType !== '普通' ? '<div class="field"><label>核心卖点（用逗号分隔）</label><input id="wSell" value="' + esc(WIZ.sellingPoints || (curProd && curProd.sellingPoints ? curProd.sellingPoints.join('，') : 'UPF50+防晒，凉感透气，今天直降')) + '"></div>' : '') +
-        (WIZ.liveType !== '普通' ? '<div class="field"><label>直播间到手价</label><input id="wPrice" value="' + esc(WIZ.price || (curProd ? (curProd.price + '元') : '79元')) + '"></div>' : '') +
+        (WIZ.liveType !== '普通' ? '<div class="field"><label>主推商品名 / 直播主题</label><input id="wProdName" value="' + esc(WIZ.productName || (curProd ? curProd.name : '')) + '" placeholder="填你自己的商品名（示例商品须替换）"></div>' : '') +
+        (WIZ.liveType !== '普通' ? '<div class="field"><label>核心卖点（用逗号分隔）</label><input id="wSell" value="' + esc(WIZ.sellingPoints || (curProd && curProd.sellingPoints ? curProd.sellingPoints.join('，') : '')) + '" placeholder="填核实过的真实卖点，不要照抄示例"></div>' : '') +
+        (WIZ.liveType !== '普通' ? '<div class="field"><label>直播间到手价</label><input id="wPrice" value="' + esc(WIZ.price || (curProd ? (curProd.price + '元') : '')) + '" placeholder="填你的真实售价"></div>' : '') +
         (WIZ.liveType !== '普通' ? '<div class="field"><label>核销规则</label><input id="wRules" value="' + esc(WIZ.rules || (curProd ? curProd.rules : '') || '') + '" placeholder="如：下单后生成核销码，30 天内有效"></div>' : '') +
         (WIZ.liveType !== '普通' ? '<div class="field"><label>售后信息</label><input id="wAfter" value="' + esc(WIZ.afterSales || (curProd ? curProd.afterSales : '') || '') + '" placeholder="如：七天无理由，过期自动退"></div>' : '') +
         typeFields +
@@ -1178,7 +1249,7 @@ function dashboardHTML() {
       '<div class="field full" style="margin-top:12px"><label>口播话术预览与微调（【小标题】自动分段，含「循环/卖点」段将循环播报）</label>' +
       '<textarea id="wScriptText" style="min-height:140px" placeholder="点击上方「一键生成分段话术」或直接粘贴文案…">' + esc(WIZ.streamText) + '</textarea></div>';
   } else {
-    const seatOpts = seats.map(s => '<option value="' + esc(s.id) + '"' + (WIZ.seatId === s.id ? ' selected' : '') + '>' + esc(s.name) + '（' + esc(s.status) + ' · 余 ' + (s.hours || 0) + 'h）</option>').join('');
+    const seatOpts = seats.map(s => '<option value="' + esc(s.id) + '"' + (WIZ.seatId === s.id ? ' selected' : '') + '>' + esc(s.name) + '（' + esc(s.status) + (s.permanent ? ' · 永久激活' : '') + '）</option>').join('');
     const modeLabel = { 5: '全拟人模式', 1: '半自由模式', 0: '全自由模式', 4: '碎片化音频', 3: '助播模式', 2: '关闭模式', 6: '唠星人模式', 7: '碎音频二创' }[WIZ.audioMode] || '全拟人模式';
     const segCount = (WIZ.streamText.match(/【[^】]+】/g) || []).length || (WIZ.streamText.trim() ? 1 : 3);
     stepBody =
@@ -1205,7 +1276,7 @@ function dashboardHTML() {
   const wizardHtml =
     '<div class="wizard-shell">' +
       '<div class="wizard-head">' +
-        '<div><h2>⚡ 三步极速开播向导</h2><span class="muted">5秒备好音色 · AI 生成合规话术 · 13 平台弹幕接入（伴侣/扩展或签名服务）一键开播</span></div>' +
+        '<div><h2>⚡ 三步极速开播向导</h2><span class="muted">备好音色 · 话术生成（未配大模型为本地模板）· 弹幕：抖音填链接待实测 / B站贴链接 / 快手电脑伴侣</span></div>' +
         '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-go="console">直接进云播控大屏 (' + live.length + ' 场直播中)</button></div>' +
       '</div>' +
       '<div class="wizard-steps">' + stepTabs + '</div>' +
@@ -1225,6 +1296,8 @@ function dashboardHTML() {
     ['直播位', n('liveSeats'), '可用的开播席位'],
     ['直播中', live.length, '正在跑的任务'],
     ['直播时长', bal('直播时长').toFixed(1), '小时（余额）'],
+    ['合成字数', bal('合成字数'), '字（余额）'],
+    ['算力', bal('算力'), '买槽位/直播位'],
     ['音色库', voices.length, '主播 / 助播'],
     ['话术库', n('scripts'), '可复用的稿子'],
     ['播报记录', n('livePlayLogs'), '话术 / 报时 / 插话']
@@ -1591,7 +1664,7 @@ function consoleHTML() {
   const tasks = DB.liveTasks || [];
   if (tasks.length && !tasks.some(t => t.id === LIVE_ID)) LIVE_ID = tasks[0].id;
   const opts = tasks.map(t => '<option value="' + esc(t.id) + '"' + (t.id === LIVE_ID ? ' selected' : '') + '>' + esc(t.name) + '（' + esc(t.status) + '）</option>').join('');
-  return '<div class="page-head"><h1>一体式云播控大屏</h1><p>左看提词与声线、中看 13 平台弹幕直连与插播、右看麦克风实时电平与多播放器 WS 状态</p></div>' +
+  return '<div class="page-head"><h1>一体式云播控大屏</h1><p>左看提词与声线、中看弹幕采集与插播（抖音填链接待实测 / B站贴链接 / 快手电脑伴侣）、右看麦克风电平</p></div>' +
     '<div class="toolbar">' +
       '<select id="cTask" style="min-width:240px">' + (opts || '<option value="">还没有开播任务</option>') + '</select>' +
       '<button class="btn primary" id="cStart">▶ 开播</button>' +
@@ -1735,16 +1808,16 @@ async function loadConsole() {
         '</div>' +
       '</div>' +
 
-      /* 中栏：13平台弹幕直连 + 紧急插播 + 播报流水 */
+      /* 中栏：弹幕采集 + 紧急插播 + 播报流水 */
       '<div>' +
         '<div class="panel box">' +
           '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px">' +
-            '<h3 style="margin:0">📡 13 平台实时弹幕直连</h3>' +
+            '<h3 style="margin:0">📡 弹幕采集（按平台）</h3>' +
             '<button class="btn mini" id="cSignCfg">SignWSS 网关</button>' +
           '</div>' +
           '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
             '<input id="cBarUrl" style="flex:1;min-width:160px;padding:7px 10px;border:1px solid var(--line);border-radius:8px" placeholder="粘贴抖音/B站/快手/视频号链接或口令" value="' + esc((activeCol && activeCol.shareUrl) || t.liveUrl || '') + '">' +
-            '<button class="btn primary mini" id="cBarStart">启动直连</button>' +
+            '<button class="btn primary mini" id="cBarStart">开始采集</button>' +
             (activeCol && activeCol.status !== 'stopped' ? '<button class="btn danger mini" id="cBarStop">停止</button>' : '') +
           '</div>' +
           '<div class="tip" style="margin-top:8px">' +
@@ -1754,7 +1827,7 @@ async function loadConsole() {
                   (activeCol.status === 'error' && activeCol.lastError ? ' <span class="warn-t">（' + esc(activeCol.lastError) + '）</span>' : '') +
                   (activeCol.status === 'reconnecting' ? (' <span class="warn-t">（第 ' + (activeCol.reconnectCount || 1) + ' 次自动重连中）</span>') : '') +
                   ' · 已采 <b>' + ((activeCol.stats && activeCol.stats.total) || 0) + '</b> 条（问答 ' + ((activeCol.stats && activeCol.stats.reply) || 0) + ' / 礼物 ' + ((activeCol.stats && activeCol.stats.gift) || 0) + '）')
-              : '未启动直连 · SignWSS：' + ((bCat.config && bCat.config.signConfigured) ? '已配' : '未配（可用 B站直连 / Chrome 扩展 / 伴侣脚本）')) +
+              : '未开始采集。抖音填链接采集（待真机实测）、B站贴链接、快手用电脑伴侣；以已采条数为准，未采到不算接通。SignWSS：' + ((bCat.config && bCat.config.signConfigured) ? '已配' : '未配')) +
             (bStatus.extensionZipUrl ? ' · <a href="' + esc(bStatus.extensionZipUrl) + '" target="_blank" rel="noopener"><b>📦 Chrome 扩展包(推荐/免CSP)</b></a>' : '') +
             (bStatus.companionUrl ? ' · <a href="' + esc(bStatus.companionUrl) + '" target="_blank" rel="noopener">油猴脚本</a>' : '') +
           '</div>' +
@@ -1855,9 +1928,10 @@ async function loadConsole() {
 
   if ($('#cBarStart')) $('#cBarStart').onclick = async () => {
     const shareUrl = ($('#cBarUrl') && $('#cBarUrl').value.trim()) || '';
+    if (!shareUrl) return toast('请先粘贴直播间链接或分享口令，空链接不能开始采集');
     try {
       const r = await api('/api/barrage/start', 'POST', { taskId: LIVE_ID, shareUrl, mode: 'auto' });
-      toast('直连通道已启动：' + (r.platformName || r.platform) + ' (' + r.mode + ')');
+      toast(r.connected ? ('弹幕已连接：' + (r.platformName || r.platform)) : '已提交采集，尚未确认连通：请看已采条数，未采到不算接通');
       loadConsole();
     } catch (e) { toast(e.message); }
   };
@@ -2003,20 +2077,22 @@ async function loadConsole() {
 
 function openBarrageConnectModal(taskId) {
   if (!taskId) return toast('先建一个开播任务');
-  openModal('多平台实时弹幕直连采集（13 平台支持）',
-    '<div class="tip">支持直接粘贴抖音/B站/快手/视频号/淘宝/拼多多/京东/小红书手机分享口令或直播间链接。B站支持服务端原生 WSS 直连，抖音可配 SignWSS 网关或使用浏览器弹幕伴侣脚本。</div>' +
+  openModal('接弹幕（按平台如实接入）',
+    '<div class="tip"><b>抖音</b>：填直播间链接采集，新版待真机实测，以已采条数为准；<b>B站</b>：贴直播间链接采集；<b>快手</b>：需电脑伴侣模式。其它平台需浏览器伴侣/扩展。未采到弹幕前不算接通。</div>' +
     '<div class="field"><label>分享口令 / 直播间链接 / 房间号</label><input id="bcUrl" placeholder="例如：https://live.bilibili.com/21452505 或 抖音分享口令"></div>' +
-    '<div class="field" style="margin-top:10px"><label>采集模式</label><select id="bcMode"><option value="auto">自动识别（推荐）</option><option value="native-ws">B站原生二进制 WSS</option><option value="sign-wss">抖音 SignWSS 协议直连</option><option value="companion">13 平台浏览器伴侣脚本 / 本地桥接</option></select></div>' +
+    '<div class="field" style="margin-top:10px"><label>采集模式</label><select id="bcMode"><option value="auto">自动识别（推荐）</option><option value="native-ws">B站贴链接采集</option><option value="sign-wss">抖音填链接采集（待真机实测）</option><option value="companion">快手/其它：电脑伴侣脚本</option></select></div>' +
     '<div id="bcResult" class="tip" style="display:none;margin-top:10px"></div>',
     [
       { label: '解析链接', run: async () => {
+        if (!$('#bcUrl').value.trim()) return toast('请先粘贴直播间链接或分享口令，空链接不能解析');
         try {
           const r = await api('/api/barrage/parse-url', 'POST', { url: $('#bcUrl').value.trim() });
           const box = $('#bcResult'); box.style.display = 'block';
           box.innerHTML = '已识别：<b>' + esc(r.platformName) + '</b> · 房间号 <code>' + esc(r.roomId) + '</code> · 推荐模式 <code>' + esc(r.recommendedMode) + '</code>';
         } catch (e) { toast(e.message); }
       }},
-      { label: '启动直连 / 生成伴侣脚本', cls: 'primary', run: async () => {
+      { label: '开始采集 / 生成伴侣脚本', cls: 'primary', run: async () => {
+        if (!$('#bcUrl').value.trim()) return toast('请先粘贴直播间链接或分享口令，空链接不能开始采集');
         try {
           const r = await api('/api/barrage/start', 'POST', {
             taskId, shareUrl: $('#bcUrl').value.trim(), mode: $('#bcMode').value
@@ -2028,7 +2104,7 @@ function openBarrageConnectModal(taskId) {
               '<a class="btn" href="' + esc(r.companionUrl) + '" target="_blank" rel="noopener">下载 Tampermonkey 脚本 (v2.0 智能选区)</a>' +
             '</div>' +
             '<div style="margin-top:8px;font-size:11px">安装扩展包：解压后打开 <code>chrome://extensions</code> → 开启开发者模式 → 加载已解压的扩展程序。若改版未识别可点右上角胶囊「🎯 选区」。<br>本地桥接命令：<code>' + esc(r.cliCommand || '') + '</code></div>';
-          toast('已启动弹幕采集通道');
+          toast(r.connected ? '弹幕已连接' : '已提交采集，尚未确认连通：请看状态与已采条数，未采到不算接通');
           loadConsole();
         } catch (e) { toast(e.message); }
       }},
@@ -4004,25 +4080,33 @@ async function openPackageCheckout() {
     const pay = d.pay || {};
     const orders = d.orders || [];
     const cards = pkgs.map((p, idx) =>
-      '<div class="panel box" style="padding:14px;border:1px solid var(--line);display:flex;flex-direction:column;gap:6px">' +
+      '<div class="panel box" style="padding:14px;border:1px solid var(--line);display:flex;flex-direction:column;gap:6px' + (p.purchasable === false ? ';opacity:.65' : '') + '">' +
       '<div style="display:flex;justify-content:space-between;align-items:center"><b>' + esc(p.name) + '</b>' + (p.tag ? '<span class="badge ok">' + esc(p.tag) + '</span>' : '') + '</div>' +
       '<div style="font-size:22px;font-weight:700;color:var(--brand)">¥' + esc(p.priceYuan) + '</div>' +
       '<div class="muted" style="font-size:12px">' + esc(p.desc || '') + '</div>' +
-      '<div style="font-size:12px">时长 <b>' + (p.liveHours || 0) + 'h</b> · 字数 <b>' + (p.ttsChars || 0) + '</b> · 有效期 <b>' + (p.days || 0) + '天</b></div>' +
-      '<button class="btn primary mini" data-buy-pkg="' + esc(p.id) + '" style="margin-top:4px">立即下单</button>' +
+      '<div style="font-size:12px">时长 <b>' + (p.liveHours || 0) + 'h</b> · 字数 <b>' + (p.ttsChars || 0) + '</b> · 算力 <b>' + (Number(p.compute || 0) > 0 ? p.compute : '不含') + '</b> · 有效期 <b>' + (p.days || 0) + '天</b></div>' +
+      (p.purchasable === false
+        ? '<button class="btn mini" disabled style="margin-top:4px;opacity:.55;cursor:not-allowed">暂不可购买：价格与额度待平台审核</button><div class="muted" style="font-size:12px">这个套餐现在买不了、点了也不会扣款。请联系平台客服确认开通方式，或输入兑换码。</div>'
+        : '<button class="btn primary mini" data-buy-pkg="' + esc(p.id) + '" style="margin-top:4px">联系开通 / 下单</button>') +
       '</div>'
     ).join('');
     const ordRows = orders.slice(0, 6).map(o =>
       '<tr><td class="mono">' + esc(o.orderNo) + '</td><td>' + esc(o.title) + '</td><td>¥' + esc(o.amountYuan) + '</td><td>' + badge(o.status === 'paid' ? '已完成' : '待支付') + '</td>' +
       '<td>' + (o.status !== 'paid' && pay.mockAllowed ? '<button class="btn mini primary" data-mock-pay="' + esc(o.orderNo) + '">模拟付款</button>' : esc(String(o.paidAt || '').slice(0, 16).replace('T', ' '))) + '</td></tr>'
     ).join('');
-    const html = '<div class="tip" style="margin-bottom:12px">当前支付通道：<b>' + esc(pay.configured ? pay.provider : (pay.mockAllowed ? '演示沙箱 (mock)' : '未配置在线支付')) + '</b>' +
-      (pay.configured ? '（下单后等待支付回调自动核销）' : (pay.mockAllowed ? '（平台暂未配真实支付密钥，可使用下方演示付款验证闭环）' : '（请联系平台管理员线下收款后手动入账）')) + '</div>' +
+    const supportContact = String((d.brand && d.brand.supportContact) || '').trim();
+    const html = '<div class="tip" style="margin-bottom:12px">' +
+      (pay.configured
+        ? '当前支付通道：<b>' + esc(pay.provider) + '</b>（下单后等待支付回调自动核销）'
+        : '<b>这里不能在线付款。</b>开通请联系' + (supportContact ? '客服 <b>' + esc(supportContact) + '</b>' : '为你开通账号的平台客服') + '确认收款方式，平台发兑换码后输入兑换；灰色套餐为暂不可购买（价格与额度待平台审核），不会扣款。') + '</div>' +
       '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">' + cards + '</div>' +
       '<h4 style="margin:16px 0 8px">最近订单</h4>' +
       '<div class="table-wrap"><table><thead><tr><th>订单号</th><th>套餐</th><th>金额</th><th>状态</th><th>操作</th></tr></thead><tbody>' +
       (ordRows || '<tr><td colspan="5" class="empty">暂无订单</td></tr>') + '</tbody></table></div>';
-    openModal('购买直播套餐 · ' + esc((d.brand && d.brand.name) || '智讯云播'), html, [{ label: '关闭', run: closeModal }]);
+    openModal('联系开通 / 套餐 · ' + esc((d.brand && d.brand.name) || '智讯云播'), html, [
+      { label: '关闭', run: closeModal },
+      { label: '输入兑换码', cls: 'primary', run: () => { closeModal(); openRedeemModal(); } },
+    ]);
     document.querySelectorAll('[data-buy-pkg]').forEach(btn => btn.onclick = async () => {
       try {
         const res = await api('/api/pay/orders', 'POST', { packageId: btn.dataset.buyPkg });
@@ -4103,15 +4187,18 @@ async function loadOem() {
         '<td><b>' + esc(b.name) + '</b><div class="muted mono">' + esc(b.code) + (b.domain ? (' · ' + esc(b.domain)) : '') + '</div></td>' +
         '<td><span style="display:inline-block;width:14px;height:14px;border-radius:4px;vertical-align:middle;background:' + esc(b.primaryColor || '#2f6bff') + '"></span> <span class="mono">' + esc(b.primaryColor || '#2f6bff') + '</span></td>' +
         '<td>' + (tr.days || 14) + '天 / ' + (tr.liveHours || 2) + 'h / ' + (tr.ttsChars || 30000) + '字</td>' +
+        '<td>' + (b.supportContact ? esc(b.supportContact) : '<b style="color:#b91c1c">未配置（商家端不显示客服号）</b>') + '</td>' +
         '<td>' + badge(b.status || '启用') + '</td>' +
         '<td class="ops"><a class="btn mini" href="/?brand=' + encodeURIComponent(b.code) + '" target="_blank">预览入口</a>' +
-        (isCustom ? '<button data-edit-brand="' + esc(b.id) + '">编辑</button><button class="danger" data-del-brand="' + esc(b.id) + '" data-name="' + esc(b.name) + '">删除</button>' : '<span class="muted">内置默认</span>') +
+        '<button data-edit-brand="' + esc(b.id) + '">' + (b.supportContact ? '编辑' : '填写客服联系方式') + '</button>' +
+        (isCustom ? '<button class="danger" data-del-brand="' + esc(b.id) + '" data-name="' + esc(b.name) + '">删除</button>' : '<span class="muted">默认品牌</span>') +
         '</td></tr>';
     }).join('');
     if (!$('#oemBody')) return;
     $('#oemBody').innerHTML =
       '<div class="toolbar"><button class="btn primary" id="btnNewBrand">+ 新增 OEM 白标品牌</button></div>' +
-      '<div class="panel table-wrap" style="margin-bottom:18px"><table><thead><tr><th>品牌 / 域名</th><th>主题色</th><th>新用户试用配额</th><th>状态</th><th class="ops">操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      (list.some(b => !b.supportContact) ? '<div class="trial-bar" style="margin-bottom:12px;background:#fef2f2;border-color:#fecaca;color:#b91c1c">⚠ 客服联系方式未配置：商家登录页、充值引导与下载页不会显示客服号。请点下方品牌行的「填写客服联系方式」，填真实客服电话/微信（不要填示例号）。</div>' : '') +
+      '<div class="panel table-wrap" style="margin-bottom:18px"><table><thead><tr><th>品牌 / 域名</th><th>主题色</th><th>新用户试用配额</th><th>客服联系方式</th><th>状态</th><th class="ops">操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
       '<div class="panel box" style="margin-bottom:18px"><h3>平台托管共享算力与语音密钥池（开箱即用租户兜底）</h3>' +
       (hRes.ttsReady ? '' : '<div class="trial-bar" style="margin-bottom:12px;background:#fef2f2;border-color:#fecaca;color:#b91c1c">⚠ 平台 TTS 密钥池未就绪：租户试听与语音合成将无声。请填写 TTS 提供方、模型与 API Key 后保存。</div>') +
       (hRes.aiReady ? '' : '<div class="trial-bar" style="margin-bottom:12px;background:#fffbeb;border-color:#fde68a;color:#92400e">⚠ 平台 AI 密钥池未就绪：AI 话术生成将不可用。请填写 AI 提供方、模型与 API Key 后保存。</div>') +
@@ -4161,8 +4248,9 @@ async function loadOem() {
 
     $('#btnNewBrand').onclick = () => openBrandModal(null);
     document.querySelectorAll('[data-edit-brand]').forEach(btn => btn.onclick = () => {
-      const hit = (bRes.items || []).find(x => x.id === btn.dataset.editBrand);
-      if (hit) openBrandModal(hit);
+      const hit = list.find(x => x.id === btn.dataset.editBrand);
+      // 默认品牌尚无记录时，编辑保存走 POST 落一条 code=default 的品牌记录
+      if (hit) openBrandModal(isCustom ? hit : Object.assign({}, hit, { __createDefault: true }));
     });
     document.querySelectorAll('[data-del-brand]').forEach(btn => btn.onclick = async () => {
       if (!confirm('确认删除 OEM 品牌「' + btn.dataset.name + '」？')) return;
@@ -4227,14 +4315,14 @@ function openBrandModal(existing) {
   const b = existing || {};
   const tr = b.trial || {};
   const dl = b.downloadLinks || {};
-  openForm(existing ? ('编辑 OEM 品牌 · ' + b.name) : '新增 OEM 品牌', [
+  openForm(existing ? ('编辑品牌与客服联系方式 · ' + b.name) : '新增 OEM 品牌', [
     F('code', '品牌编码（URL 参数 ?brand=xxx）'),
     F('name', '品牌名称'),
     F('slogan', '副标题 / Slogan', 'text', [], true),
     F('domain', '独立绑定域名（如 live.oem.com）'),
     F('primaryColor', '主色调 Hex（如 #2f6bff）'),
     F('heroImageUrl', 'H5 首页主视觉图 URL（选填，留空用默认图）', 'text', [], true),
-    F('supportContact', '客服联系方式'),
+    F('supportContact', '客服联系方式（必填真实电话/微信，商家登录页/充值/下载页显示；留空则不显示）'),
     F('supportQrUrl', '客户专员二维码图片 URL（选填，留空按联系方式自动生码）', 'text', [], true),
     F('trialDays', '新用户试用天数', 'number'),
     F('trialHours', '新用户赠送直播时长(小时)', 'number'),
@@ -4262,9 +4350,9 @@ function openBrandModal(existing) {
       trial: { days: v.trialDays, liveHours: v.trialHours, ttsChars: v.trialChars, compute: tr.compute != null ? tr.compute : 50, points: tr.points != null ? tr.points : 100 },
       downloadLinks: { androidApkUrl: v.androidApkUrl, iosTestflightUrl: v.iosTestflightUrl, windowsClientUrl: v.windowsClientUrl },
     };
-    if (existing) await api('/api/platform/brands/' + encodeURIComponent(existing.id), 'PATCH', payload);
+    if (existing && !existing.__createDefault) await api('/api/platform/brands/' + encodeURIComponent(existing.id), 'PATCH', payload);
     else await api('/api/platform/brands', 'POST', payload);
-    toast(existing ? 'OEM 品牌已更新' : 'OEM 品牌已创建');
+    toast(existing ? '品牌与客服联系方式已保存' : 'OEM 品牌已创建');
     await loadOem();
   });
 }
@@ -4578,6 +4666,13 @@ window.addEventListener('hashchange', () => {
   try {
     const me = await api('/api/me');
     CTX = me; USER = me.user;
+    // 刷新恢复时同样先判强制改密（审查 P0-9）：否则 bootstrap 4031 后 token 被清、回登录页死循环
+    if (me.user && me.user.pwdMustChange) {
+      MUST_CHANGE = true;
+      $('#loginRoot').innerHTML = ''; $('#appRoot').style.display = '';
+      renderForceChange();
+      return;
+    }
     await reload();
     const rawTarget = (location.hash || '').replace(/^#\/?/, '').split('?')[0];
     const target = rawTarget === 'hub' ? 'console' : rawTarget;

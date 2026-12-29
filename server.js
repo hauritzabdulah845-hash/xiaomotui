@@ -68,6 +68,53 @@ const VOICE_SLOT_PRICE = 50;
 const LIVE_SEAT_PRICE = 500;
 
 /**
+ * 租户到期口径（审查 P0-1）：试用到期 / 服务到期只禁开播，不禁登录。
+ * 商家到期后必须能登录查看、兑换卡密、联系开通自救；开播闸门（startLiveTask）按此拦截。
+ * 兑换普通时长/字数卡恢复有效期的天数与绑定直播位延期口径一致（30 天），
+ * 不改套餐定价/售卖闸门；套餐码仍按其 grant.days 延长。
+ */
+const REDEEM_RESTORE_DAYS = 30;
+function tenantExpiry(tenant, nowMs) {
+  const now = nowMs || Date.now();
+  if (!tenant || tenant.id === 'platform') {
+    return { expired: false, trialExpired: false, serviceExpired: false, expireAt: '' };
+  }
+  const trialExpired = !!(tenant.plan === '试用' && tenant.trialEndsAt && new Date(tenant.trialEndsAt).getTime() < now);
+  const serviceExpired = !!(tenant.expireAt && new Date(tenant.expireAt).getTime() < now);
+  return {
+    expired: trialExpired || serviceExpired,
+    trialExpired,
+    serviceExpired,
+    expireAt: tenant.expireAt || tenant.trialEndsAt || '',
+  };
+}
+/**
+ * 开播闸门统一入口：手动开播、定时自动开播、复播/模板 autoStart、恢复播报都必须过。
+ * 此前只有 startLiveTask 动作查到期，定时/复播直调 startTaskInternal 可绕过。
+ */
+function assertTenantCanStart() {
+  const cx = store.context() || {};
+  const tenant = store.getTenant(cx.dataTenant || cx.tenantId);
+  if (!tenant || tenant.id === 'platform') return;
+  if (tenant.status !== '正常') throw new Error('企业账号已停用，无法开播');
+  const expiry = tenantExpiry(tenant);
+  if (expiry.trialExpired) {
+    throw new Error('试用期已到期，开播已暂停。你可以继续登录查看，兑换卡密或联系平台开通后即可恢复开播');
+  }
+  if (expiry.serviceExpired) {
+    throw new Error('企业服务已到期，开播已暂停。你可以继续登录查看，兑换卡密或联系平台开通后即可恢复开播');
+  }
+}
+/** 过期租户兑换成功后恢复有效期；未过期不延长（不赠送服务期）。返回 {restored, validUntil} */
+function restoreTenantValidity(tenantId) {
+  const tenant = store.getTenant(tenantId);
+  if (!tenant || !tenantExpiry(tenant).expired) return { restored: false, validUntil: '' };
+  const end = new Date(Date.now() + REDEEM_RESTORE_DAYS * 86400000).toISOString();
+  store.updateTenant(tenantId, { status: '正常', expireAt: end, trialEndsAt: end });
+  return { restored: true, validUntil: end };
+}
+
+/**
  * 产品线裁剪：本版本只做「直播语音中控」。
  * GEO（内容获客/查收录/媒体分发）与矩阵发布已下线——
  * 页面、动作、通用 CRUD 一律 404；历史数据仍留在库里，不删除但不再对外暴露。
@@ -291,7 +338,7 @@ function seed() {
     ],
     miniweb: [
       { id: uid(), key: 'companyName', value: '示例科技有限公司', note: '公司名称' },
-      { id: uid(), key: 'phone', value: '400-888-1234', note: '联系电话' },
+      { id: uid(), key: 'phone', value: '', note: '联系电话（未配置不显示）' },
       { id: uid(), key: 'theme', value: '亮色主题', note: '网站风格' }
     ],
     mapCustomers: [
@@ -350,7 +397,8 @@ function seed() {
     /* 开播任务：一条任务 = 一个直播位 + 一套话术 + 一套播控参数 */
     liveTasks: [
       {
-        id: uid(), name: '早场带货 · 榨汁杯', seatId: '', platform: '抖音',
+        id: uid(), name: '示例 · 早场带货 · 榨汁杯（须替换）', seatId: '', platform: '抖音', origin: 'preset',
+        remark: '示例任务：商品、话术与直播间链接均为示例，开播前须替换为自己的',
         liveUrl: 'https://live.douyin.com/000000000', roomId: '000000000',
         scriptId: '', status: '未开播', mode: '全自动',
         language: '中文', dialect: '普通话',
@@ -359,7 +407,7 @@ function seed() {
           { key: 'p2', name: '产品讲解', text: '这款便携榨汁杯三十秒出汁，杯体可拆洗，充一次电能用一整天。', minutes: 2, loop: false },
           { key: 'p3', name: '卖点循环', text: '再讲一遍：三十秒出汁、可拆洗、满电一天，今天下单还送便携袋。', minutes: 1, loop: true },
           { key: 'p4', name: '互动引导', text: '想要细节的朋友扣个 1，我把杯口、刀头、续航都拆开给你看。', minutes: 0, loop: false },
-          { key: 'p5', name: '收尾逼单', text: '福利价只到今晚十二点，拍下备注「直播」再加送一年保修。', minutes: 0, loop: false }
+          { key: 'p5', name: '收尾（示例，须替换）', text: '价格和售后以商品页说明为准，这里换成你自己的下单与售后说明。', minutes: 0, loop: false }
         ],
         voice: { anchor: '', partners: [], rotateMinutes: 15 },
         tellTime: { enabled: true, style: '完整', intervalMinutes: 0, template: '', quietStart: '23:00', quietEnd: '08:00', withOnline: true, anchorAt: 0 },
@@ -1275,12 +1323,12 @@ function blankTenantData(companyName, adminUser, brand) {
       }
     ];
     base.products = [
-      { id: uid(), name: '夏季冰丝防晒衣（示例商品）', price: 79, unit: '件', status: '在售', origin: 'preset', sellingPoints: ['UPF50+全波段防晒', '凉感透气不闷汗', '支持7天无理由退换'], notes: '点击可修改为您的真实商品', createdAt: now() }
+      { id: uid(), name: '夏季冰丝防晒衣（示例商品）', price: 79, unit: '件', status: '在售', origin: 'preset', sellingPoints: ['示例卖点（须替换为核实过的真实卖点）'], notes: '示例商品：开播前请改成您的真实商品、价格与卖点', createdAt: now() }
     ];
     base.autoReplies = [
-      { id: uid(), type: '关键词', keyword: '多少钱|价格|优惠', reply: '亲，今天直播间专属优惠价，点左下角小黄车看规格和立减券哦~', enabled: '启用', matchType: '包含', priority: 10, minIntervalSeconds: 12, createdAt: now() },
-      { id: uid(), type: '关键词', keyword: '怎么拍|链接|在哪买', reply: '点屏幕下方购物车 1 号链接就能直接拍，现在下单优先安排发货~', enabled: '启用', matchType: '包含', priority: 8, minIntervalSeconds: 12, createdAt: now() },
-      { id: uid(), type: '关键词', keyword: '发货|快递|几天到', reply: '今天拍下的订单 48 小时内按顺序发出，支持七天无理由退换~', enabled: '启用', matchType: '包含', priority: 6, minIntervalSeconds: 15, createdAt: now() }
+      { id: uid(), type: '关键词', keyword: '多少钱|价格|优惠', reply: '亲，价格和规格以商品页显示为准，点左下角购物车可以看详情哦~（示例回复，须替换）', enabled: '启用', matchType: '包含', priority: 10, minIntervalSeconds: 12, createdAt: now() },
+      { id: uid(), type: '关键词', keyword: '怎么拍|链接|在哪买', reply: '点屏幕下方购物车就能看商品详情和下单方式哦~（示例回复，须替换）', enabled: '启用', matchType: '包含', priority: 8, minIntervalSeconds: 12, createdAt: now() },
+      { id: uid(), type: '关键词', keyword: '发货|快递|几天到', reply: '发货时间和售后规则以商品页说明为准哦~（示例回复，须替换）', enabled: '启用', matchType: '包含', priority: 6, minIntervalSeconds: 15, createdAt: now() }
     ];
     // 重点行业包示例：私域经营打法（普通直播 + 定稿话术，新租户开箱可见可改）
     const privatePack = live.getIndustryPack('私域经营打法');
@@ -1297,6 +1345,7 @@ function blankTenantData(companyName, adminUser, brand) {
       base.liveTasks = [{
         id: uid(), name: '示例 · 私域经营打法《不出门、不开口、可复制》', seatId: '', platform: '抖音',
         origin: 'preset',   // 系统预置样例：不计入「我的开播任务」，可一键清理
+        remark: '示例任务：话术与直播间链接均为示例，开播前须替换为自己的商品、话术与真实链接',
         liveUrl: 'https://live.douyin.com/000000000', roomId: '000000000',
         scriptId: packScriptId, status: '未开播', mode: '全自动',
         liveType: '普通', industry: '私域经营打法',
@@ -1385,7 +1434,7 @@ function balanceOf(type) {
 function charge(type, amount, reason, bizType) {
   if (!amount) return;
   const bal = balanceOf(type);
-  if (bal < amount) throw new Error(`${type}余额不足（当前 ${bal}，本次需要 ${amount}），请到「账户与财务」充值`);
+  if (bal < amount) throw new Error(`${type}余额不足（当前 ${bal}，本次需要 ${amount}），请点「联系开通 / 输入兑换码」补充`);
   DB.ledgers.unshift({ id: uid(), type, direction: '支出', amount, reason, bizType: ledgerTypes.isBizType(bizType) ? bizType : ledgerTypes.inferBizType({ reason, direction: '支出' }), createdAt: now() });
 }
 
@@ -1535,6 +1584,7 @@ function switchTaskProductInternal(t, productId, opts) {
 
 function startTaskInternal(t, nowMs, opts) {
   const ts = Number(nowMs) || Date.now();
+  assertTenantCanStart();
   const hours = balanceOf('直播时长');
   if (hours <= 0) throw new Error('直播时长余额为 0，请先购买套餐或兑换卡密再开播');
   if (t.status === eng.STATUS.LIVE) return { item: t, view: taskView(t), msg: '已经在直播中' };
@@ -2944,7 +2994,7 @@ async function handleAction(action, p, req) {
     case 'recharge': {
       const cx = store.context() || {};
       const canAdjust = cx.tenantId === PLATFORM_TENANT || cx.impersonate || process.env.ALLOW_DEMO_RECHARGE === '1';
-      if (!canAdjust) throw new Error('自助充值请通过「在线购买套餐」下单或兑换卡密');
+      if (!canAdjust) throw new Error('开通额度请联系平台客服开通，或输入兑换码兑换');
       const amt = Number(p.amount ?? p.points) || 0;
       if (!amt) throw new Error('充值数量不能为 0（参数 amount）');
       DB.ledgers.unshift({ id: uid(), type: p.type || '算力', direction: amt >= 0 ? '收入' : '支出', amount: Math.abs(amt), reason: p.reason || '平台调账', bizType: ledgerTypes.isBizType(p.bizType) ? p.bizType : '管理员调整', createdAt: now() });
@@ -3200,15 +3250,9 @@ async function handleAction(action, p, req) {
           if (st !== '已认证') throw new Error('平台要求完成企业实名认证后开播，当前状态：' + st + '（请到「企业实名认证」页提交资料）');
         }
       }
-      if (tenantRec) {
-        if (tenantRec.status !== '正常') throw new Error('企业账号已停用，无法开播');
-        if (tenantRec.plan === '试用' && tenantRec.trialEndsAt && new Date(tenantRec.trialEndsAt) < new Date()) {
-          throw new Error('试用期已到期，请先购买正式套餐或兑换卡密后再开播');
-        }
-        if (tenantRec.expireAt && new Date(tenantRec.expireAt) < new Date()) {
-          throw new Error('企业服务有效期已到期，请续费后再开播');
-        }
-      }
+      // 到期只禁开播：登录/查看/兑换不受影响（审查 P0-1）；闸门统一在 assertTenantCanStart，
+      // startTaskInternal 内还会再查一次，定时/复播等直调路径同样拦得住。
+      if (tenantRec) assertTenantCanStart();
       return startTaskInternal(t, Date.now());
     }
 
@@ -3224,6 +3268,7 @@ async function handleAction(action, p, req) {
 
     case 'resumeLiveTask': {
       const t = mustTask(p.id);
+      assertTenantCanStart(); // 到期后暂停的任务也不能恢复播报绕过闸门
       const r = eng.resume(t, Date.now());
       Object.assign(t, r.task);
       pushPlayLog(t, { type: '状态', name: '恢复', text: '恢复播放' });
@@ -3477,18 +3522,25 @@ async function handleAction(action, p, req) {
           bizType: '兑换', createdAt: at, cardCode: c.code, packageName: c.packageName || '',
           balanceBefore: currentBalances[type], balanceAfter: currentBalances[type] + amount,
         }));
+        const wasExpired = tenantExpiry(tenant).expired;
+        let validUntil = '';
         store.atomicTenant(myTenant, () => {
           c.status = '已使用'; c.usedAt = at; c.usedByTenant = myTenant; c.usedBy = me.username || '';
           DB.ledgers.unshift(...entries);
           saveDB();
           if (Number(grant.days) > 0 || grant.plan) {
             const base = tenant.expireAt ? Math.max(Date.now(), Date.parse(tenant.expireAt) || 0) : Date.now();
-            const end = new Date(base + Number(grant.days || 0) * 86400000).toISOString();
-            store.updateTenant(myTenant, { plan: grant.plan || tenant.plan, status: '正常', expireAt: end, trialEndsAt: end });
+            let endMs = base + Number(grant.days || 0) * 86400000;
+            // days=0 的套餐码兑给已到期商家：不能把有效期写成「现在」导致兑完仍过期
+            if (endMs <= Date.now()) endMs = Date.now() + REDEEM_RESTORE_DAYS * 86400000;
+            validUntil = new Date(endMs).toISOString();
+            store.updateTenant(myTenant, { plan: grant.plan || tenant.plan, status: '正常', expireAt: validUntil, trialEndsAt: validUntil });
           }
         });
         store.audit(me, '财务', '兑换套餐码', c.code, c.packageName || c.packageId || '', me.ip);
-        return { item: c, packageName: c.packageName, grant, content: '兑换成功：' + (c.packageName || '套餐') + '，权益已加入账户' };
+        return { item: c, packageName: c.packageName, grant, restored: wasExpired, validUntil,
+          content: '兑换成功：' + (c.packageName || '套餐') + '，权益已加入账户' +
+            (validUntil ? ('\n有效期已' + (wasExpired ? '恢复' : '延长') + '至 ' + validUntil.slice(0, 10) + '，可以重新开播') : '') };
       }
       if (!c) throw new Error('卡密不存在，请核对后重试');
       if (c.status === '已使用') throw new Error('该卡密已于 ' + fmtLocal(c.usedAt) + ' 使用');
@@ -3518,9 +3570,17 @@ async function handleAction(action, p, req) {
           cardCode: c.code, unit: c.unit || '', seatName: boundSeat ? boundSeat.name : '' });
         saveDB();
       }, fromPlatformPool ? [PLATFORM_TENANT] : []);
-      store.audit(me, '直播位卡', '兑换卡密', c.code, c.quota + c.unit + ' ' + c.product + (boundSeat ? (' -> ' + boundSeat.name) : ''), me.ip);
+      // 到期商家兑换普通卡必须能恢复开播（审查 P0-1）：只加额度不延有效期等于兑了也播不了。
+      // 未过期不延长，不赠送服务期；恢复天数见 REDEEM_RESTORE_DAYS。
+      const restore = restoreTenantValidity(myTenant);
+      store.audit(me, '直播位卡', '兑换卡密', c.code,
+        c.quota + c.unit + ' ' + c.product + (boundSeat ? (' -> ' + boundSeat.name) : '') +
+        (restore.restored ? ('；有效期已恢复至 ' + restore.validUntil.slice(0, 10)) : ''), me.ip);
       return { item: c, seat: boundSeat, balance: balanceOf(c.product),
-        content: '兑换成功：' + c.quota + c.unit + c.product + (boundSeat ? ('（已绑定直播位：' + boundSeat.name + '）') : '') + '\n当前余额：' + balanceOf(c.product) + c.unit };
+        restored: restore.restored, validUntil: restore.validUntil,
+        content: '兑换成功：' + c.quota + c.unit + c.product + (boundSeat ? ('（已绑定直播位：' + boundSeat.name + '）') : '') +
+          '\n当前余额：' + balanceOf(c.product) + c.unit +
+          (restore.restored ? ('\n有效期已恢复至 ' + restore.validUntil.slice(0, 10) + '，可以重新开播') : '') };
     }
 
     case 'sendLiveChat': return await ingestChat(p);
@@ -3634,7 +3694,10 @@ async function handleAction(action, p, req) {
       const seat = { id: uid(), name: '位卡兑换-' + card.code, phone: p.phone || '', status: '已激活', expiry: '', hours: Number(card.quota) || 100, remark: '来自' + card.source, origin: 'user', settledAt: now(), grantedHours: Number(card.quota) || 100, createdAt: now() };
       DB.liveSeats.unshift(seat);
       DB.ledgers.unshift({ id: uid(), type: '直播时长', direction: '收入', amount: seat.hours, reason: '位卡兑换 ' + card.code, bizType: '兑换', createdAt: now() });
-      logTask('直播位卡', '兑换', card.code + ' → ' + seat.hours + ' 小时'); saveDB(); return { item: seat };
+      logTask('直播位卡', '兑换', card.code + ' → ' + seat.hours + ' 小时'); saveDB();
+      const restore = restoreTenantValidity((store.context() || {}).dataTenant || '');
+      return { item: seat, restored: restore.restored, validUntil: restore.validUntil,
+        content: '兑换成功' + (restore.restored ? ('，有效期已恢复至 ' + restore.validUntil.slice(0, 10) + '，可以重新开播') : '') };
     }
     case 'activateSeat': {
       const seat = (DB.liveSeats || []).find(x => x.id === p.id);
@@ -4700,8 +4763,10 @@ function voiceSlotInfo(tenant) {
 function clientMeta(req) {
   const ctx = store.context();
   const t = store.getTenant(ctx.dataTenant);
-  const daysLeft = t && t.trialEndsAt ? Math.ceil((new Date(t.trialEndsAt) - Date.now()) / 86400000) : null;
-  const trialExpired = !!(t && t.plan === '试用' && t.trialEndsAt && new Date(t.trialEndsAt) < new Date());
+  const expiry = tenantExpiry(t);
+  const effectiveExpireAt = t ? (t.expireAt || t.trialEndsAt || '') : '';
+  const daysLeft = effectiveExpireAt ? Math.ceil((new Date(effectiveExpireAt) - Date.now()) / 86400000) : null;
+  const trialExpired = expiry.trialExpired;
   const me = withTenant(ctx.tenantId, () => {
     const hit = (DB.users || []).find(x => x.id === ctx.userId);
     return hit ? JSON.parse(JSON.stringify(hit)) : null;
@@ -4710,7 +4775,8 @@ function clientMeta(req) {
   return {
     tenant: t ? {
       id: t.id, name: t.name, plan: t.plan, status: t.status,
-      brandId: t.brandId || '', trialEndsAt: t.trialEndsAt, expireAt: t.expireAt || '', daysLeft, trialExpired
+      brandId: t.brandId || '', trialEndsAt: t.trialEndsAt, expireAt: t.expireAt || '', daysLeft, trialExpired,
+      expired: expiry.expired, serviceExpired: expiry.serviceExpired
     } : null,
     brand,
     user: {
@@ -4873,9 +4939,8 @@ async function doLogin(req, res, data) {
   const tenant = store.getTenant(hit.tenantId);
   if (!tenant) return json(res, 403, { code: 403, msg: '所属企业不存在' });
   if (tenant.status !== '正常') return json(res, 403, { code: 403, msg: '企业账号已停用，请联系平台' });
-  if (tenant.plan === '试用' && tenant.trialEndsAt && new Date(tenant.trialEndsAt) < new Date()) {
-    return json(res, 402, { code: 402, msg: '试用期已结束，请联系平台开通正式套餐' });
-  }
+  // 到期不锁门外（审查 P0-1）：允许登录查看/兑换卡密/联系开通，只在开播时拦截。
+  const expiry = tenantExpiry(tenant);
 
   const token = store.createSession({ userId: hit.user.id, tenantId: hit.tenantId, ip });
   const fresh = withTenant(hit.tenantId, () => {
@@ -4890,14 +4955,20 @@ async function doLogin(req, res, data) {
   }, { userId: hit.user.id, username: hit.user.username, role: hit.user.role });
 
   store.audit({ tenantId: hit.tenantId, userId: hit.user.id, username: hit.user.username, role: hit.user.role },
-    '认证', '登录', hit.user.username, fresh && fresh.pwdMustChange ? '初始口令未修改' : '', ip);
+    '认证', '登录', hit.user.username,
+    [fresh && fresh.pwdMustChange ? '初始口令未修改' : '', expiry.expired ? '已到期可登录自救（禁开播）' : ''].filter(Boolean).join('；'), ip);
 
   return json(res, 200, {
-    code: 200, msg: '操作成功',
+    code: 200, msg: expiry.expired ? '账号已到期：可登录兑换卡密或联系开通，开播已暂停' : '操作成功',
     data: {
       token, user: publicUser(fresh || hit.user),
       mustChangePassword: !!(fresh && fresh.pwdMustChange),
-      tenant: { id: tenant.id, name: tenant.name, plan: tenant.plan },
+      expired: expiry.expired,
+      tenant: {
+        id: tenant.id, name: tenant.name, plan: tenant.plan,
+        trialEndsAt: tenant.trialEndsAt || '', expireAt: tenant.expireAt || '',
+        expired: expiry.expired, trialExpired: expiry.trialExpired, serviceExpired: expiry.serviceExpired,
+      },
       // 平台账号：登录即下发权限点（子管理员首屏就要知道哪些菜单能用）
       authz: hit.tenantId === PLATFORM_TENANT
         ? platformAuthz({ tenantId: hit.tenantId, userId: hit.user.id, username: hit.user.username, role: hit.user.role })
@@ -6119,6 +6190,9 @@ if (p === '/api/pay/packages' && req.method === 'GET') {
           if (!taskId) return json(res, 400, { code: 400, msg: '请选择需要接入弹幕的直播任务' });
           const task = (DB.liveTasks || []).find((x) => x.id === taskId);
           if (!task) return json(res, 404, { code: 404, msg: '直播任务不存在' });
+          if (!String(data.shareUrl || data.url || data.roomId || '').trim()) {
+            return json(res, 400, { code: 400, msg: '请先粘贴直播间链接或分享口令，空链接不能启动弹幕采集' });
+          }
           const st = DB.settings || {};
           const sess = await barrageHub.startCollector({
             tenantId: ctx.dataTenant,

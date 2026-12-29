@@ -466,15 +466,16 @@
     return j.data !== undefined ? j.data : j;
   }
 
-  /** 额度不足统一引导：弹层直达在线购买套餐 */
-  const QUOTA_ERR_RE = /余额不足|余额为 0|额度不足|额度已用完/;
+  /** 额度不足/到期统一引导：弹层直达联系开通 / 兑换码（到期开播被拦也走这里） */
+  const QUOTA_ERR_RE = /余额不足|余额为 0|额度不足|额度已用完|已到期|开播已暂停/;
   function maybeQuotaGuide(msg) {
     if (!QUOTA_ERR_RE.test(String(msg || ''))) return;
+    const expired = /到期|开播已暂停/.test(String(msg || ''));
     try {
       openSheet(
-        '额度不足',
-        `<div style="font-size:13.5px;color:var(--ink-2);line-height:1.7">${esc(msg)}<br>购买套餐或兑换卡密后即可继续使用。</div>`,
-        `<button class="m-btn block" id="quotaLater">稍后再说</button><button class="m-btn block primary" id="quotaBuy">去购买套餐</button>`,
+        expired ? '账号已到期，开播已暂停' : '额度不足',
+        `<div style="font-size:13.5px;color:var(--ink-2);line-height:1.7">${esc(msg)}<br>${expired ? '你可以继续登录查看数据，兑换卡密或联系平台开通后即可恢复开播，不用重新注册。' : '联系平台客服开通，或输入兑换码后即可继续使用（APP 内不能自助付款）。'}</div>`,
+        `<button class="m-btn block" id="quotaLater">稍后再说</button><button class="m-btn block primary" id="quotaBuy">联系开通 / 输入兑换码</button>`,
         () => {
           $('#quotaLater').onclick = closeSheet;
           $('#quotaBuy').onclick = () => { closeSheet(); openRechargeSheet(); };
@@ -1046,6 +1047,9 @@
           </div>
           <button class="m-btn primary block" id="h5LoginBtn" style="margin-top:6px;padding:12px">立即进入 APP</button>
 
+          ${!regOpen ? `<div style="margin-top:12px;padding:12px;border-radius:12px;background:var(--bg-2);font-size:13px;line-height:1.7;color:var(--ink-2);text-align:left">
+            <b style="color:var(--ink)">还没有账号？</b>当前为人工开通：请联系为你开通的平台客服获取账号与初始密码${br.supportContact ? '（客服：<b>' + esc(br.supportContact) + '</b>）' : ''}，开通后用发放的账号登录。忘记密码请联系企业管理员或平台客服重置。
+          </div>` : ''}
           ${regOpen ? `<div class="demo-quick-box">
             <span>快捷入口（首次使用点上方「免费开通」，即送试用礼包）：</span>
             <div style="display:flex;gap:8px">
@@ -1094,7 +1098,7 @@
           localStorage.setItem('og_token', d.token);
           localStorage.removeItem('og_orig');
           STATE.mustChange = !!d.mustChangePassword;
-          toast('登录成功，欢迎回来');
+          toast(d.expired || (d.tenant && d.tenant.expired) ? '账号已到期：可登录查看，兑换卡密或联系开通后恢复开播' : '登录成功，欢迎回来');
           await reloadDB();
         } catch (e) {
           toast(u === 'admin' && e.message.includes('错误') ? '平台超管已修改默认密码，请手动输入登录' : e.message);
@@ -1406,10 +1410,48 @@
     });
   }
 
+
+  /** PR3 统一余额条：H5 首页/我的/钱包与 PC 同口径（时长/字数/算力/到期日），
+   *  点数/余额无消费路径，不进余额条（钱包页对存量单独说明）。 */
+  function expiryLabelH5() {
+    const t = (STATE.ctx && STATE.ctx.tenant) || {};
+    const raw = String(t.expireAt || t.trialEndsAt || '').slice(0, 10);
+    if (t.expired) return '已到期' + (raw ? '（' + raw + '）' : '');
+    if (!raw) return '长期有效';
+    return raw + (t.daysLeft != null ? '（剩 ' + Math.max(0, t.daysLeft) + ' 天）' : '');
+  }
+  function balanceBarHTML() {
+    const bal = (STATE.ctx && STATE.ctx.balances) || {};
+    const item = (label, val, unit) =>
+      `<div style="flex:1;min-width:0;text-align:center"><div style="font-size:11px;color:var(--ink-3)">${label}</div>` +
+      `<div style="font-size:15px;font-weight:700;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${val}<small style="font-size:11px;font-weight:400;color:var(--ink-3)">${unit}</small></div></div>`;
+    return `<div class="card" style="margin:0 14px 10px;padding:10px 12px" aria-label="余额条">
+      <div style="display:flex;gap:6px;align-items:flex-start">
+        ${item('直播时长', Number(bal['直播时长'] || 0).toFixed(1), 'h')}
+        ${item('合成字数', Number(bal['合成字数'] || 0), '字')}
+        ${item('算力', Number(bal['算力'] || 0), '')}
+        <div style="flex:1.4;min-width:0;text-align:center"><div style="font-size:11px;color:var(--ink-3)">到期日</div>
+        <div style="font-size:13px;font-weight:700;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(expiryLabelH5())}</div></div>
+      </div>
+      <button class="m-btn primary block" data-balance-recharge style="margin-top:10px">联系开通 / 输入兑换码</button>
+      <div style="font-size:11px;color:var(--ink-3);margin-top:6px;text-align:center">算力用于买音色槽位（50/个）、新增直播位（500/个）等；APP 内不能自助付款</div>
+    </div>`;
+  }
+  function bindBalanceBar(scope) {
+    $$('[data-balance-recharge]', scope || document).forEach((b) => { b.onclick = openRechargeSheet; });
+  }
+  /** 直播位只表并发席位：时长是公共池账本，不在位上显示小时数，避免永久位「余 0h」像空位。 */
+  function seatMetaText(s) {
+    if (!s) return '';
+    if (s.permanent) return '永久激活 · 直播时长看余额条（公共池）';
+    if (s.expiry) return '席位有效期至 ' + String(s.expiry).slice(0, 10) + ' · 直播时长看余额条（公共池）';
+    return '直播时长看余额条（公共池），不在单个直播位上扣';
+  }
+
   function openWalletOverviewSheet() {
     const bal = (STATE.ctx && STATE.ctx.balances) || {};
     openSheet(
-      '账户资产与明细',
+      '账户余额与明细',
       `
         <div class="metrics-row" style="grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:14px">
           <div class="metric-box" data-ledger-pick="算力" role="button" tabindex="0" style="cursor:pointer;padding:12px">
@@ -1427,15 +1469,15 @@
             <b>${Number(bal['合成字数'] || 0)}</b>
             <small>语音合成额度</small>
           </div>
-          <div class="metric-box" data-ledger-pick="余额" role="button" tabindex="0" style="cursor:pointer;padding:12px">
-            <span>账户余额 ›</span>
-            <b>¥${Number(bal['余额'] || 0)}</b>
-            <small>点击查看流水</small>
+          <div class="metric-box" style="padding:12px">
+            <span>到期日</span>
+            <b style="font-size:15px">${esc(expiryLabelH5())}</b>
+            <small>到期后可登录兑换恢复</small>
           </div>
         </div>
-        <div style="font-size:12px;color:var(--ink-3);line-height:1.6">提示：点任意资产卡片可查看最近流水明细；后台完整 4 钱包账本与对账口径保持同步。</div>
+        <div style="font-size:12px;color:var(--ink-3);line-height:1.6">提示：点卡片可查看最近流水明细。直播时长、合成字数、算力是实际消费的三种额度，口径与首页/PC 余额条一致。${(Number(bal['点数'] || 0) > 0 || Number(bal['余额'] || 0) > 0) ? `<br>你账户里还有历史点数 ${Number(bal['点数'] || 0)} / 余额 ¥${Number(bal['余额'] || 0)}：这两项目前没有消费入口、不能抵扣开播或购买，如需处理请联系平台客服，不要当作可用额度。` : ''}</div>
       `,
-      `<button class="m-btn block" id="woRedeem">${IC.ticket} 卡密兑换</button><button class="m-btn primary block" id="woRecharge">${IC.zap} 在线充值</button>`,
+      `<button class="m-btn block" id="woRedeem">${IC.ticket} 卡密兑换</button><button class="m-btn primary block" id="woRecharge">${IC.zap} 联系开通 / 兑换码</button>`,
       (body) => {
         $$('[data-ledger-pick]', body).forEach((el) => {
           el.onclick = () => openBalanceDetail(el.dataset.ledgerPick);
@@ -1464,7 +1506,7 @@
                 <span class="pill ${ok || isPresetFree ? 'ok' : 'warn'}">${esc(isPresetFree ? '试用已开通' : (s.status || '待激活'))}</span>
                 ${isCur ? '<span class="pill">当前</span>' : ''}
               </div>
-              <div style="font-size:12px;color:var(--ink-3);margin-top:4px">${cnt} 个任务 · 配额 ${Number(s.hours || 0).toFixed(1)} 小时${s.permanent ? ' · 永久激活' : ''}</div>
+              <div style="font-size:12px;color:var(--ink-3);margin-top:4px">${cnt} 个任务 · ${esc(seatMetaText(s))}</div>
             </div>
             <span class="mine-menu-arrow">›</span>
           </div>
@@ -1510,7 +1552,7 @@
           <span>当前算力余额</span>
           <b style="color:${enough ? '#059669' : '#dc2626'}">${bal} 算力${enough ? '（充足）' : '（还差 ' + (price - bal) + '）'}</b>
         </div>
-        ${!enough ? `<div style="margin-top:8px;display:flex;gap:8px"><button class="m-btn sm block" id="bsGoRedeem">卡密兑换</button><button class="m-btn sm primary block" id="bsGoRecharge">在线购买套餐</button></div>` : ''}
+        ${!enough ? `<div style="margin-top:8px;display:flex;gap:8px"><button class="m-btn sm block" id="bsGoRedeem">卡密兑换</button><button class="m-btn sm primary block" id="bsGoRecharge">联系开通 / 兑换码</button></div>` : ''}
       `,
       `<button class="m-btn block" id="bsCancel">取消</button><button class="m-btn primary block" id="bsConfirm" ${enough ? '' : 'disabled'}>确认添加</button>`,
       () => {
@@ -1555,7 +1597,7 @@
                   <span class="pill ${ok || isPresetFree ? 'ok' : 'warn'}">${esc(isPresetFree ? '试用已开通' : (s.status || '待激活'))}</span>
                 </div>
                 <div style="font-size:12.5px;color:var(--ink-3);margin-top:5px">
-                  席位配额：<b>${Number(s.hours || 0)}</b> 小时 · ${esc(s.permanent ? '永久有效' : (s.expiry || '长期'))}
+                  ${esc(seatMetaText(s))}
                 </div>
               </div>
               ${!ok ? `<button class="m-btn sm ok-btn" data-act-seat="${esc(s.id)}">立即激活</button>` : '<span style="font-size:12px;color:#059669;font-weight:600">✓ 已激活</span>'}
@@ -1592,7 +1634,7 @@
         <div class="core-cards" style="margin:0 0 12px;padding:0">
           <button class="core-card wide" data-core="paste-link">
             <span class="cc-icon cc-purple">${IC.link}</span>
-            <span><b>贴直播间链接 · 接弹幕</b><small>贴抖音 / B站 / 快手链接，弹幕自动进来触发回复</small></span>
+            <span><b>贴直播间链接 · 接弹幕</b><small>抖音填链接采集（待真机实测）· B站贴链接 · 快手电脑伴侣</small></span>
           </button>
           <button class="core-card" data-core="rewrite">
             <span class="cc-icon cc-green">${IC.pencil}</span>
@@ -1731,9 +1773,22 @@
         </div>
       ` : ''}
 
+      ${tenant.expired ? `
+        <div class="card" style="margin:0 14px 10px;background:rgba(220,38,38,0.08);border-color:rgba(220,38,38,0.35);padding:12px">
+          <div style="font-size:14px;font-weight:700;color:#b91c1c">账号已到期，开播已暂停</div>
+          <div style="font-size:12.5px;color:var(--ink-2);line-height:1.7;margin-top:4px">你可以继续登录查看数据。兑换卡密或联系平台开通后即可恢复开播，不用重新注册。</div>
+          <div style="display:flex;gap:8px;margin-top:10px">
+            <button class="m-btn primary" id="expiredRedeemBtn" style="flex:1">输入兑换码</button>
+            <button class="m-btn" id="expiredContactBtn" style="flex:1">联系开通</button>
+          </div>
+        </div>
+      ` : ''}
+
       ${ctx.isPlatform ? `<div style="margin:0 2px">${buildPlatformBannerHTML()}</div>` : ''}
 
-      <!-- 极简 3 栏核心资产卡（点任意项下钻明细/管理，4 钱包完整口径收进二级抽屉） -->
+      ${ctx.isPlatform ? '' : balanceBarHTML()}
+
+      <!-- 极简 3 栏核心资产卡（点任意项下钻明细/管理） -->
       <div class="stat-trio">
         <div class="stat-trio-item" data-ledger-type="算力" role="button" tabindex="0">
           <span class="stat-trio-label">算力余额</span>
@@ -1797,6 +1852,7 @@
     $('#btnNotices').onclick = openNoticesSheet;
     $('#btnHomeAvatar').onclick = () => switchTab('mine');
     $('#heroGoLiveBtn').onclick = () => switchTab('live');
+    bindBalanceBar(vp);
     $('#heroDetailBtn').onclick = openWalletOverviewSheet;
     $('#homeSeatStatBtn').onclick = openSeatManageSheet;
     $('#homeVoiceLibLink').onclick = () => { STATE.voiceView = 'library'; switchTab('studio', 'voices'); };
@@ -1809,6 +1865,10 @@
 
     const btnExitImp = $('#btnExitImp');
     if (btnExitImp) btnExitImp.onclick = exitImpersonate;
+    const expiredRedeemBtn = $('#expiredRedeemBtn');
+    if (expiredRedeemBtn) expiredRedeemBtn.onclick = openRedeemSheet;
+    const expiredContactBtn = $('#expiredContactBtn');
+    if (expiredContactBtn) expiredContactBtn.onclick = openRechargeSheet;
 
     $$('[data-enter-tenant]', vp).forEach((b) => {
       b.onclick = () => enterTenantAsAdmin(b.dataset.enterTenant, b.dataset.tname);
@@ -1905,7 +1965,7 @@
               <span class="pill ${isLive ? 'live' : 'muted'}">${isLive ? '直播中' : '未开播'}</span>
             </div>
             <div class="seat-shell-meta">
-              ${seat ? (`状态：${esc(seat.status || '已激活')} · 配额 ${Number(seat.hours || 0)} 小时${seat.permanent ? ' · 永久' : ''}`) : '点右上角管理或新增直播位'}
+              ${seat ? (`状态：${esc(seat.status || '已激活')} · ${esc(seatMetaText(seat))}`) : '点右上角管理或新增直播位'}
             </div>
           </div>
           <button class="card-more" id="btnLiveSeatManage">管理 ›</button>
@@ -1931,7 +1991,7 @@
       <div id="pasteLinkEntry" role="button" style="display:flex;align-items:center;gap:10px;margin:0 12px 6px;padding:11px 14px;border-radius:14px;background:linear-gradient(135deg,rgba(109,40,217,0.35),rgba(20, 184, 166,0.18));border:1px solid rgba(167,139,250,0.45);cursor:pointer;min-height:44px">
         <div style="flex:1;min-width:0">
           <div style="font-size:14.5px;font-weight:700;color:#fff">${IC.link} 贴直播间链接 · 接弹幕</div>
-          <div id="pasteLinkSub" style="font-size:12px;color:var(--ink-2);margin-top:2px;line-height:1.45">贴抖音 / B站 / 快手直播间链接或分享口令，弹幕自动进来触发回复</div>
+          <div id="pasteLinkSub" style="font-size:12px;color:var(--ink-2);margin-top:2px;line-height:1.45">抖音填链接采集（待真机实测，以已采条数为准）· B站贴链接 · 快手需电脑伴侣</div>
         </div>
         <span class="pill muted" id="pasteLinkState" style="flex-shrink:0">未连接</span>
       </div>
@@ -2006,12 +2066,17 @@
   }
 
   function liveReadiness(task) {
-    const seat = activeSeat();
+    // 按任务所属直播位判断，不按当前选中位：多位商家选中别的位时不能误拦/误放。
+    // 任务未绑位（历史数据）归默认激活位，与 tasksForSeat 的归属口径一致。
+    const seats = STATE.db.liveSeats || [];
+    const seat = (task && task.seatId)
+      ? (seats.find((s) => s.id === task.seatId || s.name === task.seatId) || null)
+      : (seats.find((s) => s.status === '已激活') || seats[0] || null);
     const balance = Number(STATE.ctx?.balances?.['直播时长'] || 0);
     const voice = (STATE.db.voiceClones || []).find(v => v.id === task?.voice?.anchor);
     const hasText = (task?.stream || []).some(x => String(x?.text || '').trim());
     const checks = [
-      { name: '直播位', ok: !!seat && seat.status === '已激活', hard: true, detail: seat ? (seat.status === '已激活' ? seat.name : '当前直播位未激活') : '请先激活直播位', action: 'seat' },
+      { name: '直播位', ok: !!seat && seat.status === '已激活', hard: true, detail: seat ? (seat.status === '已激活' ? ('任务所属直播位「' + seat.name + '」已激活') : ('任务所属直播位「' + seat.name + '」未激活，请先激活或把任务改绑到已激活的直播位')) : (task && task.seatId ? '任务绑定的直播位不存在，请在任务配置里改绑' : '请先激活直播位'), action: 'seat' },
       { name: '口播内容', ok: hasText, hard: true, detail: hasText ? ((task.stream || []).length + ' 段话术已配置') : '未检测到非空口播段；请检查任务配置', action: 'task' },
       { name: '声音路径', ok: !!voice && voice.status !== '训练中', hard: false, detail: voice ? (voice.status === '训练中' ? '音色训练中，暂用默认声音' : voice.name) : '未选专属音色，将使用默认声音', action: 'voice' },
       { name: '直播时长', ok: balance > 0, hard: true, detail: balance > 0 ? ('剩余 ' + balance.toFixed(1) + ' 小时') : '时长不足，请充值或兑换', action: 'wallet' },
@@ -2112,7 +2177,9 @@
     const cur = LIVE_WS.current;
     const balHours = Number((STATE.ctx && STATE.ctx.balances && STATE.ctx.balances['直播时长']) || 0).toFixed(1);
 
+    const isExampleTask = t.origin === 'preset' || /^示例/.test(String(t.name || ''));
     return `
+      ${isExampleTask ? `<div class="card" style="margin:0 12px 8px;background:rgba(245,158,11,0.14);border-color:rgba(245,158,11,0.4);padding:10px 12px;font-size:12.5px;line-height:1.6;color:var(--ink-2)"><b>这是示例任务。</b>话术、商品和直播间链接都是示例，开播前请替换成你自己的商品、话术与真实直播间链接，不要直接照示例对外播。</div>` : ''}
       ${buildLiveAssuranceHTML(t)}
       <!-- 核心直播监视器 -->
       <div class="stage-monitor ${isLive ? 'is-live' : ''}">
@@ -2238,15 +2305,16 @@
       <div class="card">
         <div class="card-head">
           <span class="card-title">${IC.message} 实时弹幕互动 & 播报流</span>
-          <button class="card-more" id="btnBarrageConnect" type="button">${IC.radio} 直播间直连(13平台)</button>
+          <button class="card-more" id="btnBarrageConnect" type="button">${IC.radio} 接弹幕（按平台）</button>
         </div>
 
+        <div style="font-size:12px;color:var(--ink-3);margin:2px 0 8px">以下为<b>模拟测试</b>：未开播时只在页面内演示，不开播、不计费、不对外播报。</div>
         <div class="quick-chips">
-          <button class="chip-btn" data-qsim="welcome">欢迎进场</button>
-          <button class="chip-btn" data-qsim="follow">感谢关注</button>
-          <button class="chip-btn" data-qsim="thumb">点赞感谢</button>
-          <button class="chip-btn" data-qsim="price">问价格触发关键词</button>
-          <button class="chip-btn" data-qsim="slow">慢回复(段末对齐)</button>
+          <button class="chip-btn" data-qsim="welcome">模拟·欢迎进场</button>
+          <button class="chip-btn" data-qsim="follow">模拟·感谢关注</button>
+          <button class="chip-btn" data-qsim="thumb">模拟·点赞感谢</button>
+          <button class="chip-btn" data-qsim="price">模拟·问价格</button>
+          <button class="chip-btn" data-qsim="slow">模拟·慢回复</button>
         </div>
 
         <div class="feed-list" id="liveFeedList">
@@ -2538,16 +2606,11 @@
     }
 
     if (!LIVE_WS.connected) {
-      toast('正在为您自动开播并接入云播控…');
-      try {
-        await api('/api/action/startLiveTask', 'POST', { id: t.id });
-        t.status = '直播中';
-        connectWs(t.id);
-        await new Promise((r) => setTimeout(r, 450));
-      } catch (e) {
-        toast(e.message);
-        return;
-      }
+      // 模拟按钮绝不自动真开播：未开播只做页面内演示，不计费、不对外播报
+      const demoLabels = { welcome: '进入了直播间（模拟）', follow: '关注了主播（模拟）', thumb: '点亮了爱心 ×10（模拟）', price: '主播这个价格怎么算？（模拟）', slow: '零基础团队怎么配主播和助播？（模拟）' };
+      addFeed('模拟观众', demoLabels[kind] || '互动事件（模拟）', 'bullet');
+      toast('模拟演示：未开播、未计费。开播后点模拟才会触发真实回复');
+      return;
     }
 
     const nicks = ['小鹿同学', '成都张姐', '阿杰测评', '茉莉爱囤货', '凯哥创业记'];
@@ -2578,7 +2641,7 @@
           <textarea class="form-textarea" id="insText" placeholder="例如：最后 3 单福利库存刚放出来，1 号链接拍下今天顺丰现发！">最后 3 单福利库存刚放出来，1 号链接拍下今天顺丰现发！</textarea>
         </div>
       `,
-      `<button class="m-btn block" id="insCancel">取消</button><button class="m-btn primary block" id="insOk">立即插播</button>`,
+      `<button class="m-btn block" id="insCancel">取消</button><button class="m-btn primary block" id="insOk">立即插播（需已开播）</button>`,
       () => {
         $('#insCancel').onclick = closeSheet;
         $('#insOk').onclick = async () => {
@@ -2586,9 +2649,8 @@
           if (!text) { toast('请输入插播内容'); return; }
           try {
             if (!LIVE_WS.connected) {
-              await api('/api/action/startLiveTask', 'POST', { id: task.id });
-              connectWs(task.id);
-              await new Promise((r) => setTimeout(r, 400));
+              toast('尚未开播：插播不会自动开播，请先点「立即开播」');
+              return;
             }
             await api('/api/live/hub', 'POST', { taskId: task.id, op: 'push', text });
             addFeed('手动插播', text, 'reply');
@@ -2602,10 +2664,10 @@
 
   function openBarrageConnectSheet(task) {
     openSheet(
-      '多平台弹幕直连采集',
+      '接弹幕（按平台如实接入）',
       `
         <div style="font-size:12px;color:var(--ink-2);line-height:1.6;margin-bottom:10px">
-          粘贴抖音 / B站 / 快手 / 视频号 / 淘宝 / 拼多多 / 京东 / 小红书分享口令或直播间链接。B站支持原生 WSS 直连，其它平台自动生成伴侣采集入口。
+          <b>抖音</b>：填直播间链接采集，新版待真机实测，以下方「已采条数」为准；<b>B站</b>：贴直播间链接采集；<b>快手</b>：需电脑伴侣模式。其它平台需浏览器伴侣/扩展。未显示已采到弹幕前，不算接通。
         </div>
         <div class="form-field">
           <label>直播间分享链接 / 口令 / 房间号</label>
@@ -2614,15 +2676,15 @@
         <div class="form-field">
           <label>采集模式</label>
           <select class="form-select" id="h5BarMode">
-            <option value="auto">自动匹配最佳通道</option>
-            <option value="native-ws">B站原生 WebSocket 直连</option>
-            <option value="sign-wss">抖音 SignWSS 协议直连</option>
-            <option value="companion">13 平台浏览器伴侣脚本</option>
+            <option value="auto">自动匹配（推荐）</option>
+            <option value="native-ws">B站贴链接采集</option>
+            <option value="sign-wss">抖音填链接采集（待真机实测）</option>
+            <option value="companion">快手/其它：电脑伴侣脚本</option>
           </select>
         </div>
         <div id="h5BarInfo" style="display:none;padding:10px;border-radius:10px;background:rgba(255,255,255,0.05);font-size:12px;line-height:1.6"></div>
       `,
-      `<button class="m-btn" id="h5BarStop">停止采集</button><button class="m-btn primary block" id="h5BarStart">开启直连采集</button>`,
+      `<button class="m-btn" id="h5BarStop">停止采集</button><button class="m-btn primary block" id="h5BarStart">开始采集</button>`,
       async () => {
         const box = $('#h5BarInfo');
         // 壳内直连状态：Android 壳用自己的隐藏 WebView 采集，不装扩展
@@ -2658,12 +2720,13 @@
               try { window.ZX_SHELL.stopBarrage(); } catch (e) { /* 旧壳无此接口 */ }
             }
             await api('/api/barrage/stop', 'POST', { taskId: task.id });
-            toast('已停止弹幕直连');
+            toast('已停止弹幕采集');
             closeSheet();
           } catch (e) { toast(e.message); }
         };
         $('#h5BarStart').onclick = async () => {
           const shareUrl = $('#h5BarUrl').value.trim();
+          if (!shareUrl) { toast('请先粘贴直播间链接或分享口令，空链接不能开始采集'); return; }
           const mode = $('#h5BarMode').value;
           const nativeShell = window.ZX_SHELL && typeof window.ZX_SHELL.supportsNativeBarrage === 'function'
             && window.ZX_SHELL.supportsNativeBarrage();
@@ -2689,10 +2752,10 @@
                 mode: wantSign ? 'sign' : 'hook',
                 authToken: STATE.token || '',
               });
-              if (ok) toast(wantSign ? '已在壳内启用热更签名直连，无需安装扩展' : '已在壳内直连抖音弹幕，无需安装扩展');
+              if (ok) toast('已在 APP 内开始采集抖音弹幕，是否采到以下方已采条数为准');
             }
-            addFeed('弹幕直连', `${r.platformName} (${r.mode}) -> ${r.status}`, 'reply');
-            toast('已配置直连采集通道');
+            addFeed('弹幕采集', `${r.platformName} (${r.mode}) -> ${r.status}`, 'reply');
+            toast(r.connected ? '弹幕已连接，已采 ' + ((r.stats && r.stats.total) || 0) + ' 条' : '已提交采集，尚未确认连通：请看状态与已采条数，未采到不算接通');
           } catch (e) { toast(e.message); }
         };
       }
@@ -2909,7 +2972,7 @@
     const curRemixPool = (task && task.audio && task.audio.remixPoolId) || '';
     const streamText = task && Array.isArray(task.stream)
       ? task.stream.map((s) => '【' + (s.name || '段落') + '】' + s.text).join('\n')
-      : '【开场暖场】欢迎来到直播间，新进来的朋友点个关注，今天给大家把核心福利讲透。\n【痛点拆解】很多朋友平时买同类产品容易踩坑，核心就看材质和售后。\n【卖点循环】咱们今天直播间源头直发，拍下立享专属福利价，还送运费险。\n【逼单促单】库存只剩最后十几单，看到 1 号链接还在就能拍！';
+      : '【示例·开场（须替换）】欢迎来到直播间，这里换成你自己的开场白和本场主题。\n【示例·商品讲解（须替换）】这里写你的商品名称、规格和真实卖点，价格以商品页为准。\n【示例·互动（须替换）】有问题可以在公屏留言，这里换成你自己的答疑说法。\n【示例·收尾（须替换）】这里写你自己的下单方式和售后说明，不要写没核实过的承诺。';
 
     let pickedMode = String(curMode);
     let pickedLiveType = (task && task.liveType) || '带货';
@@ -2937,7 +3000,7 @@
         <div class="form-row2">
           <div class="form-field">
             <label>任务名称 *</label>
-            <input class="form-input" id="tkName" maxlength="30" placeholder="${copyMode && !copySource ? '先选择要复制的任务' : '最多 30 字'}" value="${esc(task ? task.name : (copyMode ? '' : '晚场带货 · 爆款专场'))}">
+            <input class="form-input" id="tkName" maxlength="30" placeholder="${copyMode && !copySource ? '先选择要复制的任务' : '最多 30 字'}" value="${esc(task ? task.name : '')}">
           </div>
           <div class="form-field">
             <label>直播平台</label>
@@ -3424,7 +3487,7 @@
     box.innerHTML = `
       <div id="h5PackBar"></div>
       <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:12px">
-        <button class="m-btn primary sm" id="btnGenPro" style="padding:10px">${IC.sparkles} AI 多版本写稿</button>
+        <button class="m-btn primary sm" id="btnGenPro" style="padding:10px">${IC.sparkles} 话术写稿（多版本）</button>
         <button class="m-btn primary sm" id="btnVarWiz" style="padding:10px">🧩 变量改写向导</button>
         <button class="m-btn sm" id="btnRewrite" style="padding:10px">${IC.pencil} 口播文案改写</button>
         <button class="m-btn sm" id="btnAuditText" style="padding:10px">${IC.shield} 违禁词合规自检</button>
@@ -3457,7 +3520,7 @@
             </div>
           </div>
         `;
-      }).join('') : '<div class="empty-state">暂无话术，点击上方「AI 多版本写稿」立即生成</div>'}
+      }).join('') : '<div class="empty-state">暂无话术，点击上方「话术写稿（多版本）」生成</div>'}
     `;
 
     $('#btnGenPro').onclick = openAiScriptSheet;
@@ -3545,7 +3608,7 @@
                     <span style="color:var(--ink-3)">点击查看完整话术 ›</span>
                   </div>
                 </div>
-              `).join('') : '<div class="empty-state">暂无话术生成记录<br><span style="font-size:12px">去「AI 多版本写稿」生成第一篇话术后，这里会显示完整记录</span></div>'}
+              `).join('') : '<div class="empty-state">暂无话术生成记录<br><span style="font-size:12px">去「话术写稿（多版本）」生成第一篇话术后，这里会显示完整记录</span></div>'}
             `;
             body.querySelectorAll('[data-hist-script]').forEach((b) => {
               b.onclick = () => {
@@ -3754,7 +3817,7 @@
       <div class="${cardCls}" style="margin-top:6px">
         <div class="hint-card-title">${IC.check} 已生成 ${vers.length || 1} 套分段口播稿并存入话术库</div>
         ${m.scene || m.product ? `<div class="hint-card-body">• 直播类型：${esc(m.scene || '')}${m.product ? ' · 主推商品：' + esc(m.product) : ''}${m.price ? '（' + esc(m.price) + '）' : ''}</div>` : ''}
-        <div class="hint-card-body">来源：${res.source === 'ai' ? 'AI 大模型引擎' : '行业结构化引擎'} · 合规自检：${esc(levelLabel)}</div>
+        <div class="hint-card-body">来源：${res.source === 'ai' ? '大模型生成' : '<b>本地模板整理，不是大模型生成</b>，请逐句核对后再播'} · 合规自检：${esc(levelLabel)}</div>
         ${risks.length ? `<div class="hint-card-body" style="margin-top:4px">${risks.map((rk, i) => `<div>版本 ${i + 1}：${esc(rk.summary || '')}</div>`).join('')}</div>` : ''}
       </div>
       ${vers.slice(0, 2).map((v, idx) => `
@@ -3776,11 +3839,11 @@
       industry: '通用电商',
       style: 'passion',
       productId: '',
-      product: '双人核销火锅团购套餐',
-      selling: '鲜切吊龙不限量, 锅底全含, 不用预约随时退',
+      product: '',
+      selling: '',
       rules: '',
       afterSales: '',
-      price: '128元双人餐',
+      price: '',
       count: 3,
       showAdv: false,
       files: [],
@@ -3945,6 +4008,7 @@
           footHTML = `<button class="m-btn block" id="spDoneClose">返回首页</button><button class="m-btn primary block" id="spGoScripts">查看全部话术</button>`;
         } else {
         bodyHTML += `
+          <div id="spModelNotice" style="margin-top:6px;padding:10px 12px;border-radius:10px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;font-size:13px;line-height:1.6">生成方式确认中…未配大模型时为<b>本地模板整理，不是大模型生成</b>。</div>
           <div class="seat-info-box" style="margin-top:6px">
             <div style="font-weight:700;color:var(--ink);margin-bottom:6px">确认本次生成配置</div>
             <div>• 直播类型：<b>${esc(draft.scene)}</b>${draft.title ? ' · ' + esc(draft.title) : ''}</div>
@@ -3956,7 +4020,7 @@
             <div>• 输出设置：${esc(draft.platform)} · ${esc(draft.industry)} · ${esc(styleName)} · <b>${draft.count} 套防重稿</b></div>
             ${draft.files.length ? `<div>• 已附图片：${draft.files.length} 张（支持按图生成）</div>` : ''}
           </div>
-          <div style="font-size:12px;color:var(--ink-3);line-height:1.6">生成完成后会自动执行敏感词合规自检，并保存到「AI 话术库」随时调用。</div>
+          <div style="font-size:12px;color:var(--ink-3);line-height:1.6">生成完成后会自动执行敏感词合规自检，并保存到话术库随时调用；未配大模型时为本地模板整理，不是大模型生成。</div>
         `;
         footHTML = `<button class="m-btn block" id="spBack1">上一步</button>`
           + (draft.files.length ? `<button class="m-btn block" id="spImgOk">📷 按图生成</button>` : '')
@@ -3964,7 +4028,7 @@
         }
       }
 
-      openSheet('AI 话术生成', bodyHTML, footHTML, (body) => {
+      openSheet('话术生成（未配大模型时为本地模板）', bodyHTML, footHTML, (body) => {
         if (draft.step === 0) {
           $('#spCancel').onclick = closeSheet;
           $('#spHistoryBtn').onclick = () => { closeSheet(); openScriptHistoryPage(); };
@@ -3977,7 +4041,7 @@
           });
           $('#spNext1').onclick = () => {
             draft.title = ($('#spTitle') && $('#spTitle').value.trim()) || '';
-            if (draft.title && draft.product === '双人核销火锅团购套餐') draft.product = draft.title;
+            if (draft.title && !draft.product) draft.product = draft.title;
             draft.step = 1;
             renderWizardStep();
           };
@@ -4034,6 +4098,12 @@
             $('#spDoneClose').onclick = closeSheet;
             $('#spGoScripts').onclick = () => { closeSheet(); switchTab('studio', 'scripts'); };
           } else {
+          api('/api/action/rewriteModelStatus', 'POST', {}).then((st) => {
+            const el = $('#spModelNotice');
+            if (el) el.innerHTML = st && st.configured
+              ? '本次将使用<b>大模型生成</b>' + (st.model ? '（' + esc(st.model) + '）' : '') + '，生成后请核对再播。'
+              : '⚠ 当前未配大模型：本次为<b>本地模板整理，不是大模型生成</b>，内容为通用模板，务必逐句改成你的真实商品信息再播。';
+          }).catch(() => {});
           $('#spBack1').onclick = () => { draft.result = null; draft.step = 1; renderWizardStep(); };
           if ($('#spImgOk')) {
             $('#spImgOk').onclick = async () => {
@@ -4100,13 +4170,13 @@
 
   function openRewriteSheet() {
     openSheet(
-      'AI 口播化改写（消耗 3 算力）',
+      '口播化改写（消耗 3 算力）',
       `
-        ${stepBarHTML(['贴原文', 'AI 改写', '存入话术库'], 0)}
+        ${stepBarHTML(['贴原文', '改写', '存入话术库'], 0)}
         <div class="form-field">
           <label>目标平台</label>
           <select class="form-input" id="rwPlatform"><option>通用</option><option>抖音</option><option>视频号</option><option>快手</option><option>小红书</option><option>美团</option></select>
-          <small style="color:var(--ink-2)">平台规则会调整；AI 会按保守原则改写并提示核实，不代表平台审核保证。</small>
+          <small style="color:var(--ink-2)">平台规则会调整；改写结果需人工核实，不代表平台审核保证。未配大模型时为本地模板整理，不是大模型生成。</small>
         </div>
         <div class="form-field">
           <label>产品 / 主题</label>
@@ -4120,7 +4190,7 @@
           <label>粘贴原始话术或商品详情 *</label>
           <textarea class="form-textarea" id="rwContent" maxlength="20000" placeholder="粘贴需要重新创作的原稿。请确保产品参数、资质、案例等内容真实可核实…"></textarea>
         </div>
-        <div id="rwModelStatus" style="font-size:12px;color:var(--ink-2)">改写模型状态查询中…</div>
+        <div id="rwModelStatus" style="padding:10px 12px;border-radius:10px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;font-size:13px;line-height:1.6">改写方式确认中…未配大模型时为<b>本地模板整理，不是大模型生成</b>（仍消耗 3 算力）。</div>
       `,
       `<button class="m-btn block" id="rwCancel">取消</button><button class="m-btn primary block" id="rwOk">立即改写</button>`,
       () => {
@@ -4134,7 +4204,9 @@
         };
         api('/api/action/rewriteModelStatus', 'POST', {}).then((st) => {
           const el = $('#rwModelStatus');
-          if (el) el.textContent = '改写模型：' + (st.sourceLabel || '本地规则改写（未接模型）') + (st.model ? '（' + st.model + '）' : '');
+          if (el) el.innerHTML = st && st.configured
+            ? '本次将使用<b>大模型改写</b>' + (st.model ? '（' + esc(st.model) + '）' : '') + '，消耗 3 算力。'
+            : '⚠ 当前未配大模型：本次为<b>本地模板整理，不是大模型生成</b>，只做过渡语/同义替换/段落重排，仍消耗 3 算力，请确认后再改写。';
         }).catch(() => { /* 状态查询失败不阻塞改写 */ });
         $('#rwOk').onclick = async () => {
           try {
@@ -5837,7 +5909,7 @@
       `
         <div class="qr-card">
           <div style="font-size:15px;font-weight:700;color:var(--ink)">${esc(bName)} 专属服务顾问</div>
-          <div style="font-size:12.5px;color:var(--ink-3);margin-top:4px">开播配置指导 · 卡密/算力充值 · 声卡接声协助</div>
+          <div style="font-size:12.5px;color:var(--ink-3);margin-top:4px">开播配置指导 · 卡密/算力开通 · 声卡接声协助</div>
           ${qrImg ? `
             <div class="qr-frame"><img src="${esc(qrImg)}" alt="客户专员二维码"></div>
             <div style="font-size:12px;color:var(--ink-3)">微信扫一扫或截图识别添加专员</div>
@@ -5971,11 +6043,11 @@
       `
         <div class="card" style="margin:0 0 10px">
           <div class="card-head">
-            <span class="card-title">${IC.card} 多钱包明细 & 套餐充值</span>
-            <button class="card-more" id="bhWalletBtn">4 项余额 ›</button>
+            <span class="card-title">${IC.card} 余额明细 & 联系开通</span>
+            <button class="card-more" id="bhWalletBtn">余额明细 ›</button>
           </div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-            <button class="m-btn sm primary" id="bhRechargeBtn">${IC.zap} 在线购买套餐</button>
+            <button class="m-btn sm primary" id="bhRechargeBtn">${IC.zap} 联系开通 / 兑换码</button>
             <button class="m-btn sm" id="bhStatementBtn">${IC.chart} 完整对账单</button>
           </div>
         </div>
@@ -6531,7 +6603,7 @@
           <h4>快速排查</h4>
           <ul>
             <li>无声音：请先检查手机静音键与媒体音量，或重新点击播放解除浏览器自动播放拦截。</li>
-            <li>无弹幕：在 AI 直播页粘贴正在开播的直播间链接，或查看「13 平台能力表」。</li>
+            <li>无弹幕：抖音填直播间链接采集（待真机实测）、B站贴链接、快手用电脑伴侣；以页面显示的已采条数为准，未采到不算接通。</li>
           </ul>
         </div>
         ${br.icpNote ? `<div style="font-size:11.5px;color:var(--ink-3);text-align:center;margin-top:8px">${esc(br.icpNote)}</div>` : ''}
@@ -6610,7 +6682,7 @@
           <div class="card-title" style="margin-bottom:10px">客户端与运维工具</div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
             <button class="m-btn sm" id="mineClientsBtn">${IC.download} 客户端与声卡接声</button>
-            <button class="m-btn sm" id="mineCapsBtn">${IC.phone} 13平台能力表</button>
+            <button class="m-btn sm" id="mineCapsBtn">${IC.phone} 弹幕接入说明</button>
             <button class="m-btn sm" id="minePreflightBtn">${IC.list} 今日自检 & 模板</button>
             <button class="m-btn sm" id="mineDisclaimerBtn">${IC.fileText} 声音免责声明</button>
             ${floatingBallAvailable() ? `<button class="m-btn sm" id="mineFloatBtn">悬浮控场球</button>` : ''}
@@ -6721,10 +6793,11 @@
       <div class="mine-profile">
         <div class="mine-profile-name">${esc(user.name || user.username || '商户账号')}</div>
         <div class="mine-profile-sub">
-          ${esc(subAcc)}${user.role ? ' · ' + esc(user.role) : ''}${tenant.daysLeft != null ? ` · 试用剩 ${tenant.daysLeft} 天` : ''}
+          ${esc(subAcc)}${user.role ? ' · ' + esc(user.role) : ''}${tenant.expired ? ' · 已到期，开播已暂停（可兑换恢复）' : (tenant.daysLeft != null ? ` · ${tenant.plan === '试用' ? '试用' : '有效期'}剩 ${tenant.daysLeft} 天` : '')}
         </div>
       </div>
 
+      ${ctx.isPlatform ? '' : balanceBarHTML()}
       <div class="mine-asset-grid">
         <div class="mine-asset-card" id="mineComputeCard" style="cursor:pointer">
           <div class="mine-asset-label">${IC.zap} 算力余额</div>
@@ -6787,6 +6860,7 @@
       </div>
     `;
 
+    bindBalanceBar(vp);
     $('#mineSwitchTopBtn').onclick = openAccountSwitchSheet;
     $('#mineComputeCard').onclick = (e) => {
       if (e.target && e.target.closest('#mineRedeemQuickBtn')) return;
@@ -7216,17 +7290,27 @@
   }
 
   async function openRechargeSheet() {
-    const contact = (STATE.brand && STATE.brand.supportContact) || '平台客服';
-    openSheet('套餐开通 · 平台发码', `<div class="card" style="line-height:1.8">
-      <b>本平台不提供 APP 内自助付款。</b><br>
-      请联系 ${esc(contact)} 咨询套餐与收款方式。平台确认后向你的企业账户发放专属兑换码；收到码后在「我的 → 卡密兑换」输入，权益自动到账。
-      <div style="font-size:12px;color:var(--ink-3);margin-top:8px">套餐价格与额度以平台人工确认的报价为准；不要向不明账号转账。</div>
-    </div>`, `<button class="m-btn" id="rcCancel">关闭</button><button class="m-btn primary" id="rcRedeem">输入兑换码</button>`, () => {
+    const contact = String((STATE.brand && STATE.brand.supportContact) || '').trim();
+    let pkgs = [];
+    try { const d = await api('/api/pay/packages'); pkgs = (d && d.packages) || []; } catch (e) { /* 套餐列表失败不阻塞联系开通说明 */ }
+    const pkgHTML = pkgs.length ? pkgs.map((pk) => {
+      const buyable = pk.purchasable === true;
+      return `<div class="list-card" style="margin-bottom:8px;padding:12px;${buyable ? '' : 'opacity:.55'}">
+        <div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(pk.name)}</b><b>¥${esc(pk.priceYuan)}</b></div>
+        <div style="font-size:12px;color:var(--ink-3);margin-top:4px">时长 ${pk.liveHours || 0}h · 字数 ${pk.ttsChars || 0} · 算力 ${Number(pk.compute || 0) > 0 ? pk.compute : '不含'} · 有效期 ${pk.days || 0} 天</div>
+        <button class="m-btn sm block" style="margin-top:8px" disabled>${buyable ? '联系客服开通（不能在 APP 内付款）' : '暂不可购买：价格与额度待平台审核，请联系客服'}</button>
+      </div>`;
+    }).join('') : '<div style="font-size:12.5px;color:var(--ink-3)">套餐列表暂时加载不到，请直接联系客服确认。</div>';
+    openSheet('联系开通 / 输入兑换码', `<div class="card" style="line-height:1.8;margin-bottom:10px">
+      <b>本平台不提供 APP 内自助付款，也没有在线充值。</b><br>
+      ${contact ? '请联系客服 <b>' + esc(contact) + '</b> 咨询套餐与收款方式。' : '请联系为你开通账号的平台客服咨询套餐与收款方式（客服联系方式尚未配置到页面上）。'}
+      平台确认后向你的企业账户发放专属兑换码；收到码后点下方「输入兑换码」，权益自动到账。
+      <div style="font-size:12px;color:var(--ink-3);margin-top:8px">灰色套餐为暂不可购买（价格与额度待平台审核），点了也不会扣款；不要向不明账号转账。</div>
+    </div>${pkgHTML}`, `<button class="m-btn" id="rcCancel">关闭</button><button class="m-btn primary" id="rcRedeem">输入兑换码</button>`, () => {
       $('#rcCancel').onclick = closeSheet;
       $('#rcRedeem').onclick = () => { closeSheet(); openRedeemSheet(); };
     });
   }
-
   async function openClientsSheet() {
     try {
       const code = (STATE.brand && STATE.brand.code) || '';
