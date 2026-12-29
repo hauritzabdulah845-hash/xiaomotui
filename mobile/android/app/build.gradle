@@ -57,6 +57,17 @@ android {
     buildFeatures { buildConfig true }
 }
 
+/* 新图标 B 方案：定稿图标以 base64 内嵌在 scripts/generate-icons.js，
+   构建前生成 Android mipmap 覆盖仓库里的旧 PNG（GitHub 通道推不了二进制，
+   且 App 无 Workflows 权限改不了 CI，故挂 Gradle preBuild）。
+   需要构建机上有 node（GitHub ubuntu runner 自带）；生成失败直接让构建失败，
+   避免悄悄打出旧图标包。 */
+tasks.register('generateLauncherIcons', Exec) {
+    workingDir rootProject.projectDir.parentFile.parentFile
+    commandLine 'node', 'scripts/generate-icons.js', '--android'
+}
+tasks.named('preBuild') { dependsOn 'generateLauncherIcons' }
+
 dependencies {
     implementation 'androidx.core:core-ktx:1.13.1'
     implementation 'androidx.appcompat:appcompat:1.7.0'

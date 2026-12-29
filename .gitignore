@@ -53,3 +53,7 @@ mobile/keystore/
 
 # APK 构建产物不入库（只放服务器 public/download/）
 *.apk
+
+# 图标生成标记（scripts/generate-icons.js 运行时产物）
+public/.icon-generated.json
+mobile/android/app/src/main/res/.icon-generated.json
