@@ -466,14 +466,15 @@
     return j.data !== undefined ? j.data : j;
   }
 
-  /** 额度不足统一引导：弹层直达联系开通 / 兑换码 */
-  const QUOTA_ERR_RE = /余额不足|余额为 0|额度不足|额度已用完/;
+  /** 额度不足/到期统一引导：弹层直达联系开通 / 兑换码（到期开播被拦也走这里） */
+  const QUOTA_ERR_RE = /余额不足|余额为 0|额度不足|额度已用完|已到期|开播已暂停/;
   function maybeQuotaGuide(msg) {
     if (!QUOTA_ERR_RE.test(String(msg || ''))) return;
+    const expired = /到期|开播已暂停/.test(String(msg || ''));
     try {
       openSheet(
-        '额度不足',
-        `<div style="font-size:13.5px;color:var(--ink-2);line-height:1.7">${esc(msg)}<br>联系平台客服开通，或输入兑换码后即可继续使用（APP 内不能自助付款）。</div>`,
+        expired ? '账号已到期，开播已暂停' : '额度不足',
+        `<div style="font-size:13.5px;color:var(--ink-2);line-height:1.7">${esc(msg)}<br>${expired ? '你可以继续登录查看数据，兑换卡密或联系平台开通后即可恢复开播，不用重新注册。' : '联系平台客服开通，或输入兑换码后即可继续使用（APP 内不能自助付款）。'}</div>`,
         `<button class="m-btn block" id="quotaLater">稍后再说</button><button class="m-btn block primary" id="quotaBuy">联系开通 / 输入兑换码</button>`,
         () => {
           $('#quotaLater').onclick = closeSheet;
@@ -1097,7 +1098,7 @@
           localStorage.setItem('og_token', d.token);
           localStorage.removeItem('og_orig');
           STATE.mustChange = !!d.mustChangePassword;
-          toast('登录成功，欢迎回来');
+          toast(d.expired || (d.tenant && d.tenant.expired) ? '账号已到期：可登录查看，兑换卡密或联系开通后恢复开播' : '登录成功，欢迎回来');
           await reloadDB();
         } catch (e) {
           toast(u === 'admin' && e.message.includes('错误') ? '平台超管已修改默认密码，请手动输入登录' : e.message);
@@ -1734,6 +1735,17 @@
         </div>
       ` : ''}
 
+      ${tenant.expired ? `
+        <div class="card" style="margin:0 14px 10px;background:rgba(220,38,38,0.08);border-color:rgba(220,38,38,0.35);padding:12px">
+          <div style="font-size:14px;font-weight:700;color:#b91c1c">账号已到期，开播已暂停</div>
+          <div style="font-size:12.5px;color:var(--ink-2);line-height:1.7;margin-top:4px">你可以继续登录查看数据。兑换卡密或联系平台开通后即可恢复开播，不用重新注册。</div>
+          <div style="display:flex;gap:8px;margin-top:10px">
+            <button class="m-btn primary" id="expiredRedeemBtn" style="flex:1">输入兑换码</button>
+            <button class="m-btn" id="expiredContactBtn" style="flex:1">联系开通</button>
+          </div>
+        </div>
+      ` : ''}
+
       ${ctx.isPlatform ? `<div style="margin:0 2px">${buildPlatformBannerHTML()}</div>` : ''}
 
       <!-- 极简 3 栏核心资产卡（点任意项下钻明细/管理，4 钱包完整口径收进二级抽屉） -->
@@ -1812,6 +1824,10 @@
 
     const btnExitImp = $('#btnExitImp');
     if (btnExitImp) btnExitImp.onclick = exitImpersonate;
+    const expiredRedeemBtn = $('#expiredRedeemBtn');
+    if (expiredRedeemBtn) expiredRedeemBtn.onclick = openRedeemSheet;
+    const expiredContactBtn = $('#expiredContactBtn');
+    if (expiredContactBtn) expiredContactBtn.onclick = openRechargeSheet;
 
     $$('[data-enter-tenant]', vp).forEach((b) => {
       b.onclick = () => enterTenantAsAdmin(b.dataset.enterTenant, b.dataset.tname);
@@ -6729,7 +6745,7 @@
       <div class="mine-profile">
         <div class="mine-profile-name">${esc(user.name || user.username || '商户账号')}</div>
         <div class="mine-profile-sub">
-          ${esc(subAcc)}${user.role ? ' · ' + esc(user.role) : ''}${tenant.daysLeft != null ? ` · 试用剩 ${tenant.daysLeft} 天` : ''}
+          ${esc(subAcc)}${user.role ? ' · ' + esc(user.role) : ''}${tenant.expired ? ' · 已到期，开播已暂停（可兑换恢复）' : (tenant.daysLeft != null ? ` · ${tenant.plan === '试用' ? '试用' : '有效期'}剩 ${tenant.daysLeft} 天` : '')}
         </div>
       </div>
 
