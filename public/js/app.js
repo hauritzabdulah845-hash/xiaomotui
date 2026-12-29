@@ -77,18 +77,44 @@ async function api(url, method, data, opts) {
     if (timer) clearTimeout(timer);
   }
   if (j.code === 401 && TOKEN) { TOKEN = ''; localStorage.removeItem('og_token'); renderLogin(); throw new Error(j.msg || '登录已失效'); }
-  // 4031 = 初始口令未改：后端只放行改密接口，前端直接切到强制改密页
-  if (j.code === 4031) { MUST_CHANGE = true; renderForceChange(); throw new Error(j.msg || '请先修改初始密码'); }
+  // 4031 = 初始口令未改：后端只放行改密接口，前端直接切到强制改密页。
+  // 必须先把 appRoot 显示出来再渲染，否则改密页画在隐藏容器里，商家只看到 toast 停在登录页（审查 P0-9）。
+  if (j.code === 4031) { MUST_CHANGE = true; $('#loginRoot').innerHTML = ''; $('#appRoot').style.display = ''; renderForceChange(); throw new Error(j.msg || '请先修改初始密码'); }
   if (j.code && j.code !== 200) { maybeQuotaGuide(j.msg); throw new Error(j.msg || '请求失败'); }
   return j.data !== undefined ? j.data : j;
 }
-/** 额度不足统一引导：租户唯一该看到的「钱」提示——弹窗直达购买套餐 */
-const QUOTA_ERR_RE = /余额不足|余额为 0|额度不足|额度已用完/;
+/** 兑换卡密弹窗：过期自救与日常兑换共用，兑换成功后刷新（有效期/余额即时生效） */
+function openRedeemModal() {
+  openModal('输入兑换码',
+    '<div class="tip" style="margin-bottom:10px">输入平台发放的卡密或套餐码，权益自动到账；账号已到期的，兑换后有效期恢复、可以重新开播。没有兑换码请联系平台客服开通。</div>' +
+    '<div class="field"><label>兑换码</label><input id="redeemCodeInput" type="text" placeholder="如 XM-XXXX-XXXX" autocomplete="off"></div>',
+    [
+      { label: '取消', run: closeModal },
+      { label: '联系开通 / 查看套餐', run: () => { closeModal(); openPackageCheckout(); } },
+      { label: '立即兑换', cls: 'primary', run: async () => {
+        const code = ($('#redeemCodeInput') && $('#redeemCodeInput').value || '').trim();
+        if (!code) return toast('请先输入兑换码');
+        try {
+          const r = await api('/api/action/redeemCard', 'POST', { code });
+          closeModal();
+          toast(((r && r.content) || '兑换成功').replace(/\n/g, ' · '));
+          await reload();
+        } catch (e) { toast(e.message); }
+      } },
+    ]);
+  const inp = $('#redeemCodeInput'); if (inp) inp.focus();
+}
+/** 额度不足/到期统一引导：弹窗直达兑换卡密与联系开通（到期开播被拦时也走这里，不只 toast） */
+const QUOTA_ERR_RE = /余额不足|余额为 0|额度不足|额度已用完|已到期|开播已暂停/;
 function maybeQuotaGuide(msg) {
   if (!QUOTA_ERR_RE.test(String(msg || ''))) return;
-  openModal('额度不足', '<div class="tip">' + esc(msg) + '</div><div style="margin-top:10px;font-size:13px">购买套餐或兑换卡密后即可继续使用。</div>', [
+  const expired = /到期|开播已暂停/.test(String(msg || ''));
+  openModal(expired ? '账号已到期，开播已暂停' : '额度不足',
+    '<div class="tip">' + esc(msg) + '</div><div style="margin-top:10px;font-size:13px">' +
+    (expired ? '你可以继续登录查看数据。兑换卡密或联系平台开通后即可恢复开播，不用重新注册。' : '兑换卡密或联系平台开通后即可继续使用。') + '</div>', [
     { label: '稍后再说', run: closeModal },
-    { label: '联系开通 / 查看套餐', cls: 'primary', run: () => { closeModal(); openPackageCheckout(); } },
+    { label: '联系开通 / 查看套餐', run: () => { closeModal(); openPackageCheckout(); } },
+    { label: '输入兑换码', cls: 'primary', run: () => { closeModal(); openRedeemModal(); } },
   ]);
 }
 async function reload() { DB = await api('/api/bootstrap'); CTX = DB.__ctx || null; if (CTX && CTX.user) USER = Object.assign({}, USER, CTX.user); if (CTX && CTX.brand) applyBrandTheme(CTX.brand); render(); }
@@ -407,8 +433,15 @@ async function enter(d) {
   localStorage.setItem('og_token', TOKEN);
   localStorage.removeItem('og_orig');
   MUST_CHANGE = !!d.mustChangePassword;
+  // 首登强制改密必须先于 reload（审查 P0-9）：未改密时 bootstrap 被后端 4031 拦，
+  // 先 reload 会抛错停在登录页、改密页画进隐藏的 appRoot，商家无路可走。
+  if (MUST_CHANGE) {
+    $('#loginRoot').innerHTML = ''; $('#appRoot').style.display = '';
+    renderForceChange();
+    return;
+  }
   await reload();
-  if (MUST_CHANGE || (CTX && CTX.user && CTX.user.pwdMustChange)) {
+  if (CTX && CTX.user && CTX.user.pwdMustChange) {
     $('#loginRoot').innerHTML = ''; $('#appRoot').style.display = '';
     renderForceChange();
     return;
@@ -419,6 +452,9 @@ async function enter(d) {
   if (location.hash !== '#/' + CURRENT) location.hash = '/' + CURRENT;
   render();
   $('#loginRoot').innerHTML = ''; $('#appRoot').style.display = '';
+  if (d && (d.expired || (d.tenant && d.tenant.expired))) {
+    toast('账号已到期：可登录查看，兑换卡密或联系开通后恢复开播');
+  }
 }
 
 /* ---------------- 强制改密 ---------------- */
@@ -503,9 +539,15 @@ function render() {
   const banner = (CTX && CTX.user && CTX.user.impersonate)
     ? '<div class="impersonate-bar">正在以平台管理员身份查看该租户数据，此操作会记入审计日志。' +
       '<button id="exitImpersonate">退出并返回平台</button></div>' : '';
-  const trial = (CTX && CTX.tenant && CTX.tenant.plan === '试用' && CTX.tenant.daysLeft !== null && CTX.tenant.daysLeft <= 7)
-    ? '<div class="trial-bar">试用期还剩 ' + Math.max(0, CTX.tenant.daysLeft) + ' 天，购买正式套餐或兑换卡密可立即延长。' +
-      ' <button class="btn mini primary" id="trialBuyBtn" style="margin-left:8px">立即购买套餐</button></div>' : '';
+  const tenantExpired = !!(CTX && CTX.tenant && CTX.tenant.expired);
+  const trial = tenantExpired
+    ? '<div class="trial-bar" style="background:#fef2f2;border-color:#fecaca;color:#b91c1c"><b>账号已到期，开播已暂停。</b>' +
+      '你可以继续登录查看数据；兑换卡密或联系平台开通后即可恢复开播，不用重新注册。' +
+      ' <button class="btn mini primary" id="expiredRedeemBtn" style="margin-left:8px">输入兑换码</button>' +
+      ' <button class="btn mini" id="trialBuyBtn" style="margin-left:6px">联系开通 / 查看套餐</button></div>'
+    : (CTX && CTX.tenant && CTX.tenant.plan === '试用' && CTX.tenant.daysLeft !== null && CTX.tenant.daysLeft <= 7)
+      ? '<div class="trial-bar">试用期还剩 ' + Math.max(0, CTX.tenant.daysLeft) + ' 天，联系开通正式套餐或兑换卡密可延长；到期后仍可登录兑换，不会锁门外。' +
+        ' <button class="btn mini primary" id="trialBuyBtn" style="margin-left:8px">联系开通 / 查看套餐</button></div>' : '';
   if (m.custom === 'dashboard') c.innerHTML = banner + trial + dashboardHTML();
   else if (m.custom === 'matrix') c.innerHTML = banner + trial + matrixHTML();
   else if (m.custom === 'console') c.innerHTML = banner + trial + consoleHTML();
@@ -539,6 +581,7 @@ function render() {
   bindPage(m);
   const ei = $('#exitImpersonate'); if (ei) ei.onclick = exitImpersonate;
   const tb = $('#trialBuyBtn'); if (tb) tb.onclick = openPackageCheckout;
+  const er = $('#expiredRedeemBtn'); if (er) er.onclick = openRedeemModal;
 }
 $('#noticeBtn').onclick = showNotices;
 
@@ -4033,7 +4076,10 @@ async function openPackageCheckout() {
       '<h4 style="margin:16px 0 8px">最近订单</h4>' +
       '<div class="table-wrap"><table><thead><tr><th>订单号</th><th>套餐</th><th>金额</th><th>状态</th><th>操作</th></tr></thead><tbody>' +
       (ordRows || '<tr><td colspan="5" class="empty">暂无订单</td></tr>') + '</tbody></table></div>';
-    openModal('联系开通 / 套餐 · ' + esc((d.brand && d.brand.name) || '智讯云播'), html, [{ label: '关闭', run: closeModal }]);
+    openModal('联系开通 / 套餐 · ' + esc((d.brand && d.brand.name) || '智讯云播'), html, [
+      { label: '关闭', run: closeModal },
+      { label: '输入兑换码', cls: 'primary', run: () => { closeModal(); openRedeemModal(); } },
+    ]);
     document.querySelectorAll('[data-buy-pkg]').forEach(btn => btn.onclick = async () => {
       try {
         const res = await api('/api/pay/orders', 'POST', { packageId: btn.dataset.buyPkg });
@@ -4593,6 +4639,13 @@ window.addEventListener('hashchange', () => {
   try {
     const me = await api('/api/me');
     CTX = me; USER = me.user;
+    // 刷新恢复时同样先判强制改密（审查 P0-9）：否则 bootstrap 4031 后 token 被清、回登录页死循环
+    if (me.user && me.user.pwdMustChange) {
+      MUST_CHANGE = true;
+      $('#loginRoot').innerHTML = ''; $('#appRoot').style.display = '';
+      renderForceChange();
+      return;
+    }
     await reload();
     const rawTarget = (location.hash || '').replace(/^#\/?/, '').split('?')[0];
     const target = rawTarget === 'hub' ? 'console' : rawTarget;
