@@ -139,5 +139,5 @@ test('P2-3 复核区 hard：明确警告硬红线，建议合规工作台改写�
 test('P2-3 复核区容错：无 risk / 无 versions 时不崩', () => {
   const html = wizardAuditReviewHTML({ source: 'ai' });
   assert.ok(html.includes('已生成 1 套分段口播稿并存入话术库'), '缺 versions 时按 1 套兜底');
-  assert.ok(html.includes('AI 大模型引擎'), 'source=ai 时应标 AI 大模型引擎');
+  assert.ok(html.includes('大模型生成'), 'source=ai 时应标大模型生成');
 });

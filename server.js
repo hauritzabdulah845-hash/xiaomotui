@@ -291,7 +291,7 @@ function seed() {
     ],
     miniweb: [
       { id: uid(), key: 'companyName', value: '示例科技有限公司', note: '公司名称' },
-      { id: uid(), key: 'phone', value: '400-888-1234', note: '联系电话' },
+      { id: uid(), key: 'phone', value: '', note: '联系电话（未配置不显示）' },
       { id: uid(), key: 'theme', value: '亮色主题', note: '网站风格' }
     ],
     mapCustomers: [
@@ -2944,7 +2944,7 @@ async function handleAction(action, p, req) {
     case 'recharge': {
       const cx = store.context() || {};
       const canAdjust = cx.tenantId === PLATFORM_TENANT || cx.impersonate || process.env.ALLOW_DEMO_RECHARGE === '1';
-      if (!canAdjust) throw new Error('自助充值请通过「在线购买套餐」下单或兑换卡密');
+      if (!canAdjust) throw new Error('开通额度请联系平台客服开通，或输入兑换码兑换');
       const amt = Number(p.amount ?? p.points) || 0;
       if (!amt) throw new Error('充值数量不能为 0（参数 amount）');
       DB.ledgers.unshift({ id: uid(), type: p.type || '算力', direction: amt >= 0 ? '收入' : '支出', amount: Math.abs(amt), reason: p.reason || '平台调账', bizType: ledgerTypes.isBizType(p.bizType) ? p.bizType : '管理员调整', createdAt: now() });
@@ -6119,6 +6119,9 @@ if (p === '/api/pay/packages' && req.method === 'GET') {
           if (!taskId) return json(res, 400, { code: 400, msg: '请选择需要接入弹幕的直播任务' });
           const task = (DB.liveTasks || []).find((x) => x.id === taskId);
           if (!task) return json(res, 404, { code: 404, msg: '直播任务不存在' });
+          if (!String(data.shareUrl || data.url || data.roomId || '').trim()) {
+            return json(res, 400, { code: 400, msg: '请先粘贴直播间链接或分享口令，空链接不能启动弹幕采集' });
+          }
           const st = DB.settings || {};
           const sess = await barrageHub.startCollector({
             tenantId: ctx.dataTenant,
