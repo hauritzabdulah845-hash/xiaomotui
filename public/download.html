@@ -69,19 +69,19 @@
   <img class="hero-img" src="/img/hero-host.webp" alt="主播形象">
 
   <div class="feats">
-    <div class="feat"><b>无人值守直播</b><span>话术自动轮播，熄屏也能持续开播</span></div>
-    <div class="feat"><b>声音克隆</b><span>录一段样本，克隆自己的声音播</span></div>
-    <div class="feat"><b>弹幕智能互动</b><span>观众提问自动应答，不冷场</span></div>
-    <div class="feat"><b>多平台并发</b><span>多直播间同时开播，统一控场</span></div>
+    <div class="feat"><b>话术自动轮播</b><span>按段循环播报；熄屏/后台以机型与系统权限实测为准</span></div>
+    <div class="feat"><b>克隆音色</b><span>录样本生成克隆音色，以生成后试听结果为准</span></div>
+    <div class="feat"><b>弹幕互动</b><span>抖音填链接采集（待真机实测）· B站贴链接 · 快手电脑伴侣</span></div>
+    <div class="feat"><b>多直播位</b><span>多个直播位统一控场（按开通数量）</span></div>
   </div>
 
   <div id="mainBox">
     <div class="card">
       <a class="dl-btn" id="dlBtn" href="#" download>下载 Android 版</a>
-      <div class="dl-sub">适用于 Android 手机 · 安装包约 5MB</div>
+      <div class="dl-sub">适用于 Android 手机</div>
     </div>
     <div class="card ios-note">
-      iOS 用户暂无安装包，请用浏览器打开 <a href="/h5">网页版</a> 使用，功能一致。
+      iOS 用户暂无安装包，请用浏览器打开 <a href="/h5">网页版</a> 登录使用；后台播报、悬浮球等功能与安卓版不同，以实际页面为准。
     </div>
     <div class="card qr-box">
       <div class="qr" id="qrBox"></div>
@@ -103,7 +103,7 @@
   </div>
 
   <div class="card empty" id="emptyBox" style="display:none">
-    APP 正在准备中，敬请期待。<br>如需开通账号，请联系平台客服。
+    APP 正在准备中，敬请期待。<br>如需开通账号，请联系为你开通的平台客服<span id="emptySupport"></span>。
   </div>
 
   <div class="foot" id="foot"></div>
@@ -138,7 +138,7 @@
       if (b.logoUrl) $('logoBox').innerHTML = '<img src="' + b.logoUrl + '" alt="">';
       else if (b.logoText) $('logoBox').innerHTML = '<span class="lt">' + b.logoText + '</span>';
       var foot = [];
-      if (b.supportContact) foot.push('客服：' + b.supportContact);
+      if (b.supportContact) { foot.push('客服：' + b.supportContact); var es=$('emptySupport'); if(es) es.textContent='（客服：'+b.supportContact+'）'; }
       if (b.icpNote) foot.push(b.icpNote);
       $('foot').textContent = foot.join(' · ');
     }

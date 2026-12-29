@@ -65,9 +65,9 @@ test('静态：平台侧告警与额度引导入口存在', () => {
   // 平台告警：OEM 池面板 + 租户管理概览
   assert.match(app, /平台 TTS 密钥池未就绪/);
   assert.match(app, /goHostedKeys/);
-  // 额度引导：PC 弹窗跳购买套餐、H5 弹层跳在线购买套餐
+  // 额度引导：PC/H5 均跳联系开通/兑换码（不能在线付款）
   assert.match(app, /maybeQuotaGuide/);
-  assert.match(app, /去购买套餐/);
+  assert.match(app, /联系开通 \/ 查看套餐/);
   assert.match(h5, /maybeQuotaGuide/);
   assert.match(h5, /quotaBuy/);
 });
