@@ -12,10 +12,12 @@ const app = read('public/js/app.js');
 const server = read('server.js');
 const download = read('public/download.html');
 
-test('客服：默认空，历史假号在 normalize 与公开下发时都清掉，真实号保留', () => {
-  assert.equal(brand.defaultBrand().supportContact, '');
-  assert.equal(brand.normalizeBrand({ supportContact: '400-888-1234' }).supportContact, '');
-  assert.equal(brand.publicBrandView({ supportContact: '400-888-1234' }).supportContact, '');
+test('客服：默认客服生效，历史假号/空值落默认，真实号保留', () => {
+  assert.equal(brand.defaultBrand().supportContact, brand.DEFAULT_SUPPORT_CONTACT);
+  assert.equal(brand.normalizeBrand({ supportContact: '400-888-1234' }).supportContact, brand.DEFAULT_SUPPORT_CONTACT);
+  assert.equal(brand.publicBrandView({ supportContact: '400-888-1234' }).supportContact, brand.DEFAULT_SUPPORT_CONTACT);
+  assert.equal(brand.normalizeBrand({ supportContact: '' }).supportContact, brand.DEFAULT_SUPPORT_CONTACT);
+  assert.equal(brand.publicBrandView({ supportContact: '' }).supportContact, brand.DEFAULT_SUPPORT_CONTACT);
   assert.equal(brand.normalizeBrand({ supportContact: 'wx_kefu_01' }).supportContact, 'wx_kefu_01');
   assert.equal(brand.publicBrandView({ supportContact: 'wx_kefu_01' }).supportContact, 'wx_kefu_01');
   assert.ok(!server.includes("value: '400-888-1234'"), '种子数据不得再写假号');
