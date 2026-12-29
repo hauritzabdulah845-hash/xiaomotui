@@ -53,6 +53,15 @@ const liveSchedule = require('./lib/live-schedule');
 const fileLog = require('./lib/file-logger');
 const { redactAuditValue } = require('./lib/audit-redact');
 
+// 新图标（B 方案文本内嵌生成）：启动时生成 public/ 图标，标记一致则跳过；
+// 生成失败只记日志，绝不拖垮服务（旧图标仍可正常 serving）。
+try {
+  const r = require('./scripts/generate-icons').ensureIcons(__dirname, 'public');
+  if (!r.skipped) console.log('[icon] public 图标已生成 ' + r.written + ' 个文件');
+} catch (e) {
+  console.error('[icon] public 图标生成失败，继续使用现有图标：' + e.message);
+}
+
 /** 声音槽位单价（算力/个）：purchaseVoiceSlot 扣费与前端展示共用一处口径 */
 const VOICE_SLOT_PRICE = 50;
 /** 直播位直购单价（算力/个，一次性永久激活）：purchaseLiveSeat 扣费与前端展示共用一处口径 */
