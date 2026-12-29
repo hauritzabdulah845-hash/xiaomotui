@@ -1410,10 +1410,48 @@
     });
   }
 
+
+  /** PR3 统一余额条：H5 首页/我的/钱包与 PC 同口径（时长/字数/算力/到期日），
+   *  点数/余额无消费路径，不进余额条（钱包页对存量单独说明）。 */
+  function expiryLabelH5() {
+    const t = (STATE.ctx && STATE.ctx.tenant) || {};
+    const raw = String(t.expireAt || t.trialEndsAt || '').slice(0, 10);
+    if (t.expired) return '已到期' + (raw ? '（' + raw + '）' : '');
+    if (!raw) return '长期有效';
+    return raw + (t.daysLeft != null ? '（剩 ' + Math.max(0, t.daysLeft) + ' 天）' : '');
+  }
+  function balanceBarHTML() {
+    const bal = (STATE.ctx && STATE.ctx.balances) || {};
+    const item = (label, val, unit) =>
+      `<div style="flex:1;min-width:0;text-align:center"><div style="font-size:11px;color:var(--ink-3)">${label}</div>` +
+      `<div style="font-size:15px;font-weight:700;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${val}<small style="font-size:11px;font-weight:400;color:var(--ink-3)">${unit}</small></div></div>`;
+    return `<div class="card" style="margin:0 14px 10px;padding:10px 12px" aria-label="余额条">
+      <div style="display:flex;gap:6px;align-items:flex-start">
+        ${item('直播时长', Number(bal['直播时长'] || 0).toFixed(1), 'h')}
+        ${item('合成字数', Number(bal['合成字数'] || 0), '字')}
+        ${item('算力', Number(bal['算力'] || 0), '')}
+        <div style="flex:1.4;min-width:0;text-align:center"><div style="font-size:11px;color:var(--ink-3)">到期日</div>
+        <div style="font-size:13px;font-weight:700;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(expiryLabelH5())}</div></div>
+      </div>
+      <button class="m-btn primary block" data-balance-recharge style="margin-top:10px">联系开通 / 输入兑换码</button>
+      <div style="font-size:11px;color:var(--ink-3);margin-top:6px;text-align:center">算力用于买音色槽位（50/个）、新增直播位（500/个）等；APP 内不能自助付款</div>
+    </div>`;
+  }
+  function bindBalanceBar(scope) {
+    $$('[data-balance-recharge]', scope || document).forEach((b) => { b.onclick = openRechargeSheet; });
+  }
+  /** 直播位只表并发席位：时长是公共池账本，不在位上显示小时数，避免永久位「余 0h」像空位。 */
+  function seatMetaText(s) {
+    if (!s) return '';
+    if (s.permanent) return '永久激活 · 直播时长看余额条（公共池）';
+    if (s.expiry) return '席位有效期至 ' + String(s.expiry).slice(0, 10) + ' · 直播时长看余额条（公共池）';
+    return '直播时长看余额条（公共池），不在单个直播位上扣';
+  }
+
   function openWalletOverviewSheet() {
     const bal = (STATE.ctx && STATE.ctx.balances) || {};
     openSheet(
-      '账户资产与明细',
+      '账户余额与明细',
       `
         <div class="metrics-row" style="grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:14px">
           <div class="metric-box" data-ledger-pick="算力" role="button" tabindex="0" style="cursor:pointer;padding:12px">
@@ -1431,13 +1469,13 @@
             <b>${Number(bal['合成字数'] || 0)}</b>
             <small>语音合成额度</small>
           </div>
-          <div class="metric-box" data-ledger-pick="余额" role="button" tabindex="0" style="cursor:pointer;padding:12px">
-            <span>账户余额 ›</span>
-            <b>¥${Number(bal['余额'] || 0)}</b>
-            <small>点击查看流水</small>
+          <div class="metric-box" style="padding:12px">
+            <span>到期日</span>
+            <b style="font-size:15px">${esc(expiryLabelH5())}</b>
+            <small>到期后可登录兑换恢复</small>
           </div>
         </div>
-        <div style="font-size:12px;color:var(--ink-3);line-height:1.6">提示：点任意资产卡片可查看最近流水明细；后台完整 4 钱包账本与对账口径保持同步。</div>
+        <div style="font-size:12px;color:var(--ink-3);line-height:1.6">提示：点卡片可查看最近流水明细。直播时长、合成字数、算力是实际消费的三种额度，口径与首页/PC 余额条一致。${(Number(bal['点数'] || 0) > 0 || Number(bal['余额'] || 0) > 0) ? `<br>你账户里还有历史点数 ${Number(bal['点数'] || 0)} / 余额 ¥${Number(bal['余额'] || 0)}：这两项目前没有消费入口、不能抵扣开播或购买，如需处理请联系平台客服，不要当作可用额度。` : ''}</div>
       `,
       `<button class="m-btn block" id="woRedeem">${IC.ticket} 卡密兑换</button><button class="m-btn primary block" id="woRecharge">${IC.zap} 联系开通 / 兑换码</button>`,
       (body) => {
@@ -1468,7 +1506,7 @@
                 <span class="pill ${ok || isPresetFree ? 'ok' : 'warn'}">${esc(isPresetFree ? '试用已开通' : (s.status || '待激活'))}</span>
                 ${isCur ? '<span class="pill">当前</span>' : ''}
               </div>
-              <div style="font-size:12px;color:var(--ink-3);margin-top:4px">${cnt} 个任务 · 配额 ${Number(s.hours || 0).toFixed(1)} 小时${s.permanent ? ' · 永久激活' : ''}</div>
+              <div style="font-size:12px;color:var(--ink-3);margin-top:4px">${cnt} 个任务 · ${esc(seatMetaText(s))}</div>
             </div>
             <span class="mine-menu-arrow">›</span>
           </div>
@@ -1559,7 +1597,7 @@
                   <span class="pill ${ok || isPresetFree ? 'ok' : 'warn'}">${esc(isPresetFree ? '试用已开通' : (s.status || '待激活'))}</span>
                 </div>
                 <div style="font-size:12.5px;color:var(--ink-3);margin-top:5px">
-                  席位配额：<b>${Number(s.hours || 0)}</b> 小时 · ${esc(s.permanent ? '永久有效' : (s.expiry || '长期'))}
+                  ${esc(seatMetaText(s))}
                 </div>
               </div>
               ${!ok ? `<button class="m-btn sm ok-btn" data-act-seat="${esc(s.id)}">立即激活</button>` : '<span style="font-size:12px;color:#059669;font-weight:600">✓ 已激活</span>'}
@@ -1748,7 +1786,9 @@
 
       ${ctx.isPlatform ? `<div style="margin:0 2px">${buildPlatformBannerHTML()}</div>` : ''}
 
-      <!-- 极简 3 栏核心资产卡（点任意项下钻明细/管理，4 钱包完整口径收进二级抽屉） -->
+      ${ctx.isPlatform ? '' : balanceBarHTML()}
+
+      <!-- 极简 3 栏核心资产卡（点任意项下钻明细/管理） -->
       <div class="stat-trio">
         <div class="stat-trio-item" data-ledger-type="算力" role="button" tabindex="0">
           <span class="stat-trio-label">算力余额</span>
@@ -1812,6 +1852,7 @@
     $('#btnNotices').onclick = openNoticesSheet;
     $('#btnHomeAvatar').onclick = () => switchTab('mine');
     $('#heroGoLiveBtn').onclick = () => switchTab('live');
+    bindBalanceBar(vp);
     $('#heroDetailBtn').onclick = openWalletOverviewSheet;
     $('#homeSeatStatBtn').onclick = openSeatManageSheet;
     $('#homeVoiceLibLink').onclick = () => { STATE.voiceView = 'library'; switchTab('studio', 'voices'); };
@@ -1924,7 +1965,7 @@
               <span class="pill ${isLive ? 'live' : 'muted'}">${isLive ? '直播中' : '未开播'}</span>
             </div>
             <div class="seat-shell-meta">
-              ${seat ? (`状态：${esc(seat.status || '已激活')} · 配额 ${Number(seat.hours || 0)} 小时${seat.permanent ? ' · 永久' : ''}`) : '点右上角管理或新增直播位'}
+              ${seat ? (`状态：${esc(seat.status || '已激活')} · ${esc(seatMetaText(seat))}`) : '点右上角管理或新增直播位'}
             </div>
           </div>
           <button class="card-more" id="btnLiveSeatManage">管理 ›</button>
@@ -2025,12 +2066,17 @@
   }
 
   function liveReadiness(task) {
-    const seat = activeSeat();
+    // 按任务所属直播位判断，不按当前选中位：多位商家选中别的位时不能误拦/误放。
+    // 任务未绑位（历史数据）归默认激活位，与 tasksForSeat 的归属口径一致。
+    const seats = STATE.db.liveSeats || [];
+    const seat = (task && task.seatId)
+      ? (seats.find((s) => s.id === task.seatId || s.name === task.seatId) || null)
+      : (seats.find((s) => s.status === '已激活') || seats[0] || null);
     const balance = Number(STATE.ctx?.balances?.['直播时长'] || 0);
     const voice = (STATE.db.voiceClones || []).find(v => v.id === task?.voice?.anchor);
     const hasText = (task?.stream || []).some(x => String(x?.text || '').trim());
     const checks = [
-      { name: '直播位', ok: !!seat && seat.status === '已激活', hard: true, detail: seat ? (seat.status === '已激活' ? seat.name : '当前直播位未激活') : '请先激活直播位', action: 'seat' },
+      { name: '直播位', ok: !!seat && seat.status === '已激活', hard: true, detail: seat ? (seat.status === '已激活' ? ('任务所属直播位「' + seat.name + '」已激活') : ('任务所属直播位「' + seat.name + '」未激活，请先激活或把任务改绑到已激活的直播位')) : (task && task.seatId ? '任务绑定的直播位不存在，请在任务配置里改绑' : '请先激活直播位'), action: 'seat' },
       { name: '口播内容', ok: hasText, hard: true, detail: hasText ? ((task.stream || []).length + ' 段话术已配置') : '未检测到非空口播段；请检查任务配置', action: 'task' },
       { name: '声音路径', ok: !!voice && voice.status !== '训练中', hard: false, detail: voice ? (voice.status === '训练中' ? '音色训练中，暂用默认声音' : voice.name) : '未选专属音色，将使用默认声音', action: 'voice' },
       { name: '直播时长', ok: balance > 0, hard: true, detail: balance > 0 ? ('剩余 ' + balance.toFixed(1) + ' 小时') : '时长不足，请充值或兑换', action: 'wallet' },
@@ -2131,7 +2177,9 @@
     const cur = LIVE_WS.current;
     const balHours = Number((STATE.ctx && STATE.ctx.balances && STATE.ctx.balances['直播时长']) || 0).toFixed(1);
 
+    const isExampleTask = t.origin === 'preset' || /^示例/.test(String(t.name || ''));
     return `
+      ${isExampleTask ? `<div class="card" style="margin:0 12px 8px;background:rgba(245,158,11,0.14);border-color:rgba(245,158,11,0.4);padding:10px 12px;font-size:12.5px;line-height:1.6;color:var(--ink-2)"><b>这是示例任务。</b>话术、商品和直播间链接都是示例，开播前请替换成你自己的商品、话术与真实直播间链接，不要直接照示例对外播。</div>` : ''}
       ${buildLiveAssuranceHTML(t)}
       <!-- 核心直播监视器 -->
       <div class="stage-monitor ${isLive ? 'is-live' : ''}">
@@ -2924,7 +2972,7 @@
     const curRemixPool = (task && task.audio && task.audio.remixPoolId) || '';
     const streamText = task && Array.isArray(task.stream)
       ? task.stream.map((s) => '【' + (s.name || '段落') + '】' + s.text).join('\n')
-      : '【开场暖场】欢迎来到直播间，新进来的朋友点个关注，今天给大家把核心福利讲透。\n【痛点拆解】很多朋友平时买同类产品容易踩坑，核心就看材质和售后。\n【卖点循环】咱们今天直播间源头直发，拍下立享专属福利价，还送运费险。\n【逼单促单】库存只剩最后十几单，看到 1 号链接还在就能拍！';
+      : '【示例·开场（须替换）】欢迎来到直播间，这里换成你自己的开场白和本场主题。\n【示例·商品讲解（须替换）】这里写你的商品名称、规格和真实卖点，价格以商品页为准。\n【示例·互动（须替换）】有问题可以在公屏留言，这里换成你自己的答疑说法。\n【示例·收尾（须替换）】这里写你自己的下单方式和售后说明，不要写没核实过的承诺。';
 
     let pickedMode = String(curMode);
     let pickedLiveType = (task && task.liveType) || '带货';
@@ -2952,7 +3000,7 @@
         <div class="form-row2">
           <div class="form-field">
             <label>任务名称 *</label>
-            <input class="form-input" id="tkName" maxlength="30" placeholder="${copyMode && !copySource ? '先选择要复制的任务' : '最多 30 字'}" value="${esc(task ? task.name : (copyMode ? '' : '晚场带货 · 爆款专场'))}">
+            <input class="form-input" id="tkName" maxlength="30" placeholder="${copyMode && !copySource ? '先选择要复制的任务' : '最多 30 字'}" value="${esc(task ? task.name : '')}">
           </div>
           <div class="form-field">
             <label>直播平台</label>
@@ -3791,11 +3839,11 @@
       industry: '通用电商',
       style: 'passion',
       productId: '',
-      product: '双人核销火锅团购套餐',
-      selling: '鲜切吊龙不限量, 锅底全含, 不用预约随时退',
+      product: '',
+      selling: '',
       rules: '',
       afterSales: '',
-      price: '128元双人餐',
+      price: '',
       count: 3,
       showAdv: false,
       files: [],
@@ -3993,7 +4041,7 @@
           });
           $('#spNext1').onclick = () => {
             draft.title = ($('#spTitle') && $('#spTitle').value.trim()) || '';
-            if (draft.title && draft.product === '双人核销火锅团购套餐') draft.product = draft.title;
+            if (draft.title && !draft.product) draft.product = draft.title;
             draft.step = 1;
             renderWizardStep();
           };
@@ -5995,8 +6043,8 @@
       `
         <div class="card" style="margin:0 0 10px">
           <div class="card-head">
-            <span class="card-title">${IC.card} 多钱包明细 & 联系开通</span>
-            <button class="card-more" id="bhWalletBtn">4 项余额 ›</button>
+            <span class="card-title">${IC.card} 余额明细 & 联系开通</span>
+            <button class="card-more" id="bhWalletBtn">余额明细 ›</button>
           </div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
             <button class="m-btn sm primary" id="bhRechargeBtn">${IC.zap} 联系开通 / 兑换码</button>
@@ -6749,6 +6797,7 @@
         </div>
       </div>
 
+      ${ctx.isPlatform ? '' : balanceBarHTML()}
       <div class="mine-asset-grid">
         <div class="mine-asset-card" id="mineComputeCard" style="cursor:pointer">
           <div class="mine-asset-label">${IC.zap} 算力余额</div>
@@ -6811,6 +6860,7 @@
       </div>
     `;
 
+    bindBalanceBar(vp);
     $('#mineSwitchTopBtn').onclick = openAccountSwitchSheet;
     $('#mineComputeCard').onclick = (e) => {
       if (e.target && e.target.closest('#mineRedeemQuickBtn')) return;
@@ -7247,7 +7297,7 @@
       const buyable = pk.purchasable === true;
       return `<div class="list-card" style="margin-bottom:8px;padding:12px;${buyable ? '' : 'opacity:.55'}">
         <div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(pk.name)}</b><b>¥${esc(pk.priceYuan)}</b></div>
-        <div style="font-size:12px;color:var(--ink-3);margin-top:4px">时长 ${pk.liveHours || 0}h · 字数 ${pk.ttsChars || 0} · 有效期 ${pk.days || 0} 天</div>
+        <div style="font-size:12px;color:var(--ink-3);margin-top:4px">时长 ${pk.liveHours || 0}h · 字数 ${pk.ttsChars || 0} · 算力 ${Number(pk.compute || 0) > 0 ? pk.compute : '不含'} · 有效期 ${pk.days || 0} 天</div>
         <button class="m-btn sm block" style="margin-top:8px" disabled>${buyable ? '联系客服开通（不能在 APP 内付款）' : '暂不可购买：价格与额度待平台审核，请联系客服'}</button>
       </div>`;
     }).join('') : '<div style="font-size:12.5px;color:var(--ink-3)">套餐列表暂时加载不到，请直接联系客服确认。</div>';
