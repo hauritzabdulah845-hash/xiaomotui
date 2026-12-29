@@ -4959,6 +4959,10 @@ const SCOPES = {
   android: { targets: androidTargets, marker: 'mobile/android/app/src/main/res/.icon-generated.json' },
 };
 
+function sha256(buf) {
+  return crypto.createHash('sha256').update(buf).digest('hex');
+}
+
 function ensureIcons(rootDir, scope, opts = {}) {
   const def = SCOPES[scope];
   if (!def) throw new Error('未知图标范围: ' + scope);
@@ -4967,29 +4971,37 @@ function ensureIcons(rootDir, scope, opts = {}) {
   if (!opts.force) {
     try {
       const marker = JSON.parse(fs.readFileSync(markerPath, 'utf8'));
-      if (marker.sourceSha256 === SOURCE_SHA256 &&
-          targets.every(([rel]) => fs.existsSync(path.join(rootDir, rel)))) {
+      // 必须逐个校验文件内容哈希：git reset/checkout 会把已生成的图标还原成仓库旧图，
+      // 只查「文件存在」会误判为已生成而跳过，导致线上图标长期停留在旧版。
+      if (marker.sourceSha256 === SOURCE_SHA256 && marker.files && !Array.isArray(marker.files) &&
+          targets.every(([rel]) => {
+            const dest = path.join(rootDir, rel);
+            if (marker.files[rel] === undefined || !fs.existsSync(dest)) return false;
+            return sha256(fs.readFileSync(dest)) === marker.files[rel];
+          })) {
         return { scope, written: 0, skipped: true };
       }
     } catch (e) { /* 无标记或标记损坏：继续生成 */ }
   }
   const srcBuf = Buffer.from(SOURCE_PNG_BASE64, 'base64');
-  const actual = crypto.createHash('sha256').update(srcBuf).digest('hex');
-  if (actual !== SOURCE_SHA256) throw new Error('内嵌图标源图校验失败');
+  if (sha256(srcBuf) !== SOURCE_SHA256) throw new Error('内嵌图标源图校验失败');
   const src = decodePng(srcBuf);
   let written = 0;
+  const files = {};
   for (const [rel, make] of targets) {
     const dest = path.join(rootDir, rel);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     const tmp = dest + '.tmp-' + process.pid;
-    fs.writeFileSync(tmp, make(src));
+    const buf = make(src);
+    fs.writeFileSync(tmp, buf);
     fs.renameSync(tmp, dest);
+    files[rel] = sha256(buf);
     written++;
   }
   fs.writeFileSync(markerPath, JSON.stringify({
     sourceSha256: SOURCE_SHA256,
     generatedAt: new Date().toISOString(),
-    files: targets.map(([rel]) => rel),
+    files,
   }, null, 2) + '\n');
   return { scope, written, skipped: false };
 }

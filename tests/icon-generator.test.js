@@ -70,6 +70,24 @@ test('标记一致时跳过不覆盖，删文件后自动补生成', () => {
   assert.ok(fs.existsSync(iconPath));
 });
 
+test('文件被 git reset 还原成旧图（内容变化）时标记不能跳过，必须重新生成', () => {
+  const root = tmpRoot();
+  gen.ensureIcons(root, 'public');
+  const iconPath = path.join(root, 'public/icon-512.png');
+  const fresh = fs.readFileSync(iconPath);
+  fs.writeFileSync(iconPath, Buffer.from('旧版图标占位内容'));
+  const r = gen.ensureIcons(root, 'public');
+  assert.equal(r.skipped, false, '内容与标记哈希不符时应重新生成');
+  assert.equal(r.written, 10);
+  assert.deepEqual(fs.readFileSync(iconPath), fresh, '应恢复为新版图标');
+  // 旧格式（files 为数组、无哈希）标记也必须触发重新生成
+  const markerPath = path.join(root, 'public/.icon-generated.json');
+  const m = JSON.parse(fs.readFileSync(markerPath, 'utf8'));
+  m.files = Object.keys(m.files);
+  fs.writeFileSync(markerPath, JSON.stringify(m));
+  assert.equal(gen.ensureIcons(root, 'public').skipped, false, '旧格式标记不再信任');
+});
+
 test('未知范围抛错（服务端启动处靠 try/catch 兜底）', () => {
   assert.throws(() => gen.ensureIcons(tmpRoot(), 'ios'), /未知图标范围/);
 });
