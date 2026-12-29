@@ -397,7 +397,8 @@ function seed() {
     /* 开播任务：一条任务 = 一个直播位 + 一套话术 + 一套播控参数 */
     liveTasks: [
       {
-        id: uid(), name: '早场带货 · 榨汁杯', seatId: '', platform: '抖音',
+        id: uid(), name: '示例 · 早场带货 · 榨汁杯（须替换）', seatId: '', platform: '抖音', origin: 'preset',
+        remark: '示例任务：商品、话术与直播间链接均为示例，开播前须替换为自己的',
         liveUrl: 'https://live.douyin.com/000000000', roomId: '000000000',
         scriptId: '', status: '未开播', mode: '全自动',
         language: '中文', dialect: '普通话',
@@ -406,7 +407,7 @@ function seed() {
           { key: 'p2', name: '产品讲解', text: '这款便携榨汁杯三十秒出汁，杯体可拆洗，充一次电能用一整天。', minutes: 2, loop: false },
           { key: 'p3', name: '卖点循环', text: '再讲一遍：三十秒出汁、可拆洗、满电一天，今天下单还送便携袋。', minutes: 1, loop: true },
           { key: 'p4', name: '互动引导', text: '想要细节的朋友扣个 1，我把杯口、刀头、续航都拆开给你看。', minutes: 0, loop: false },
-          { key: 'p5', name: '收尾逼单', text: '福利价只到今晚十二点，拍下备注「直播」再加送一年保修。', minutes: 0, loop: false }
+          { key: 'p5', name: '收尾（示例，须替换）', text: '价格和售后以商品页说明为准，这里换成你自己的下单与售后说明。', minutes: 0, loop: false }
         ],
         voice: { anchor: '', partners: [], rotateMinutes: 15 },
         tellTime: { enabled: true, style: '完整', intervalMinutes: 0, template: '', quietStart: '23:00', quietEnd: '08:00', withOnline: true, anchorAt: 0 },
@@ -1322,12 +1323,12 @@ function blankTenantData(companyName, adminUser, brand) {
       }
     ];
     base.products = [
-      { id: uid(), name: '夏季冰丝防晒衣（示例商品）', price: 79, unit: '件', status: '在售', origin: 'preset', sellingPoints: ['UPF50+全波段防晒', '凉感透气不闷汗', '支持7天无理由退换'], notes: '点击可修改为您的真实商品', createdAt: now() }
+      { id: uid(), name: '夏季冰丝防晒衣（示例商品）', price: 79, unit: '件', status: '在售', origin: 'preset', sellingPoints: ['示例卖点（须替换为核实过的真实卖点）'], notes: '示例商品：开播前请改成您的真实商品、价格与卖点', createdAt: now() }
     ];
     base.autoReplies = [
-      { id: uid(), type: '关键词', keyword: '多少钱|价格|优惠', reply: '亲，今天直播间专属优惠价，点左下角小黄车看规格和立减券哦~', enabled: '启用', matchType: '包含', priority: 10, minIntervalSeconds: 12, createdAt: now() },
-      { id: uid(), type: '关键词', keyword: '怎么拍|链接|在哪买', reply: '点屏幕下方购物车 1 号链接就能直接拍，现在下单优先安排发货~', enabled: '启用', matchType: '包含', priority: 8, minIntervalSeconds: 12, createdAt: now() },
-      { id: uid(), type: '关键词', keyword: '发货|快递|几天到', reply: '今天拍下的订单 48 小时内按顺序发出，支持七天无理由退换~', enabled: '启用', matchType: '包含', priority: 6, minIntervalSeconds: 15, createdAt: now() }
+      { id: uid(), type: '关键词', keyword: '多少钱|价格|优惠', reply: '亲，价格和规格以商品页显示为准，点左下角购物车可以看详情哦~（示例回复，须替换）', enabled: '启用', matchType: '包含', priority: 10, minIntervalSeconds: 12, createdAt: now() },
+      { id: uid(), type: '关键词', keyword: '怎么拍|链接|在哪买', reply: '点屏幕下方购物车就能看商品详情和下单方式哦~（示例回复，须替换）', enabled: '启用', matchType: '包含', priority: 8, minIntervalSeconds: 12, createdAt: now() },
+      { id: uid(), type: '关键词', keyword: '发货|快递|几天到', reply: '发货时间和售后规则以商品页说明为准哦~（示例回复，须替换）', enabled: '启用', matchType: '包含', priority: 6, minIntervalSeconds: 15, createdAt: now() }
     ];
     // 重点行业包示例：私域经营打法（普通直播 + 定稿话术，新租户开箱可见可改）
     const privatePack = live.getIndustryPack('私域经营打法');
@@ -1344,6 +1345,7 @@ function blankTenantData(companyName, adminUser, brand) {
       base.liveTasks = [{
         id: uid(), name: '示例 · 私域经营打法《不出门、不开口、可复制》', seatId: '', platform: '抖音',
         origin: 'preset',   // 系统预置样例：不计入「我的开播任务」，可一键清理
+        remark: '示例任务：话术与直播间链接均为示例，开播前须替换为自己的商品、话术与真实链接',
         liveUrl: 'https://live.douyin.com/000000000', roomId: '000000000',
         scriptId: packScriptId, status: '未开播', mode: '全自动',
         liveType: '普通', industry: '私域经营打法',
@@ -1432,7 +1434,7 @@ function balanceOf(type) {
 function charge(type, amount, reason, bizType) {
   if (!amount) return;
   const bal = balanceOf(type);
-  if (bal < amount) throw new Error(`${type}余额不足（当前 ${bal}，本次需要 ${amount}），请到「账户与财务」充值`);
+  if (bal < amount) throw new Error(`${type}余额不足（当前 ${bal}，本次需要 ${amount}），请点「联系开通 / 输入兑换码」补充`);
   DB.ledgers.unshift({ id: uid(), type, direction: '支出', amount, reason, bizType: ledgerTypes.isBizType(bizType) ? bizType : ledgerTypes.inferBizType({ reason, direction: '支出' }), createdAt: now() });
 }
 
