@@ -6294,7 +6294,7 @@ if (p === '/api/pay/packages' && req.method === 'GET') {
         if (p === '/api/platform/overview' && req.method === 'GET') {
           if (!requirePerm(res, ctx, 'tenant.read')) return;
           const plat = withTenant(PLATFORM_TENANT, () => ({
-            brands: Array.isArray(DB.brands) && DB.brands.length ? JSON.parse(JSON.stringify(DB.brands)) : [brandLib.defaultBrand()],
+            brands: Array.isArray(DB.brands) && DB.brands.length ? JSON.parse(JSON.stringify(DB.brands)).map((b) => Object.assign({}, b, { supportContact: brandLib.cleanSupportContact(b.supportContact) })) : [brandLib.defaultBrand()],
             pay: payLib.describePay(DB.settings || {}),
           }));
           return json(res, 200, { code: 200, data: {
@@ -6909,7 +6909,8 @@ if (p === '/api/pay/packages' && req.method === 'GET') {
           // 品牌只读：订单/租户页要拿品牌名；写操作单独要求 settings.oem
           if (!requirePerm(res, ctx, 'overview.view')) return;
           requirePlatform();
-          const brands = withTenant(PLATFORM_TENANT, () => (Array.isArray(DB.brands) ? JSON.parse(JSON.stringify(DB.brands)) : []));
+          const brands = withTenant(PLATFORM_TENANT, () => (Array.isArray(DB.brands) ? JSON.parse(JSON.stringify(DB.brands)) : []))
+            .map((b) => Object.assign({}, b, { supportContact: brandLib.cleanSupportContact(b.supportContact) }));
           return json(res, 200, { code: 200, data: { items: brands, defaultBrand: brandLib.defaultBrand() } });
         }
         if (p === '/api/platform/brands' && req.method === 'POST') {
