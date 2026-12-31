@@ -57,3 +57,4 @@ mobile/keystore/
 # 图标生成标记（scripts/generate-icons.js 运行时产物）
 public/.icon-generated.json
 mobile/android/app/src/main/res/.icon-generated.json
+mobile/ios/.icon-generated.json

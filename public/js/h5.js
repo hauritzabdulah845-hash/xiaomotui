@@ -5898,12 +5898,29 @@
     );
   }
 
+  // 客服联系方式分行显示：默认「微信 LKYSYS001 · 电话 18874413798」拆成微信一行、电话一行，
+  // 每行独占一个 div 且不再用 break-all，避免电话号码被截断拆到两行中间。
+  // 只有一段联系方式（如单个微信号/单个电话）时返回一行，不强行拆分。
+  function supportContactLinesH5(contact) {
+    const raw = String(contact || '').trim();
+    if (!raw) return [];
+    let lines = raw.split(/\r?\n|·|•|\|/).map((s) => s.trim()).filter(Boolean);
+    if (lines.length === 1) {
+      const m = raw.match(/^(.+?)\s+(电话|手机|热线)\s*[:：]?\s*(.+)$/);
+      if (m) lines = [m[1].trim(), (m[2] + ' ' + m[3]).trim()];
+    }
+    return lines.length ? lines : [raw];
+  }
+
   function openSpecialistSheet() {
     const br = STATE.brand || (STATE.ctx && STATE.ctx.brand) || {};
     const bName = br.name || '智讯云播';
     const contact = String(br.supportContact || '').trim();
-    const qrImg = safeImgSrcH5(br.supportQrUrl);
+    // 后端品牌默认已下发平台微信二维码（lib/brand.js cleanSupportQrUrl）；前端再兜底一层，
+    // 兼容旧缓存/未走 publicBrandView 的品牌数据，有联系方式时始终展示专员微信扫码图。
+    const qrImg = safeImgSrcH5(br.supportQrUrl) || (contact ? '/img/support-qr.png' : '');
     const qrFallback = (!qrImg && contact && contact.length <= 140) ? qrSvgH5(contact) : '';
+    const contactLines = supportContactLinesH5(contact);
     openSheet(
       '客户专员',
       `
@@ -5926,7 +5943,7 @@
             <div style="margin-top:12px;padding:10px 12px;border-radius:10px;background:var(--bg-2);display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:left">
               <div style="min-width:0">
                 <div style="font-size:11px;color:var(--ink-3)">客服热线 / 微信</div>
-                <div style="font-size:14px;font-weight:700;color:var(--ink);word-break:break-all">${esc(contact)}</div>
+                ${contactLines.map((line) => '<div style="font-size:14px;font-weight:700;color:var(--ink);line-height:1.6;word-break:normal;overflow-wrap:anywhere">' + esc(line) + '</div>').join('')}
               </div>
               <button class="m-btn sm primary" id="spCopyBtn">复制</button>
             </div>

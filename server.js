@@ -1426,8 +1426,10 @@ bootstrapStore();
 
 /** 当前租户某类额度余额（由流水汇总，不单独存余额字段，避免对不上账） */
 function balanceOf(type) {
-  return (DB.ledgers || []).filter(l => l.type === type)
+  const sum = (DB.ledgers || []).filter(l => l.type === type)
     .reduce((s, l) => s + (l.direction === '收入' ? 1 : -1) * Number(l.amount || 0), 0);
+  // 流水金额按小时两位小数（或整数额度）入账；汇总后清掉浮点尾巴，避免 99.98000000000002 之类显示到账面
+  return Math.round(sum * 100) / 100;
 }
 
 /** 扣费：余额不足直接抛错，避免白送算力。bizType 为业务变更类型（明细细化），不传时按事由推断 */
@@ -1587,6 +1589,8 @@ function startTaskInternal(t, nowMs, opts) {
   assertTenantCanStart();
   const hours = balanceOf('直播时长');
   if (hours <= 0) throw new Error('直播时长余额为 0，请先购买套餐或兑换卡密再开播');
+  // 不足 1 分钟按 1 分钟计费（0.02 小时）：余额连最小计费单位都不到时直接拦下，不产生白播
+  if (hours < 0.02) throw new Error('直播时长余额不足 1 分钟（当前 ' + hours + ' 小时），请先补充时长再开播');
   if (t.status === eng.STATUS.LIVE) return { item: t, view: taskView(t), msg: '已经在直播中' };
 
   applyTaskTimeSlot(t, ts);
@@ -1648,12 +1652,20 @@ function stopTaskInternal(t, nowMs, opts) {
   const usedMin = Math.round(usedMs / 60000);
   const usedHours = Math.round((Math.max(1, usedMin) / 60) * 100) / 100;
   let chargeMsg = '';
+  let billedHours = 0;
+  let unpaidHours = 0;
   if (usedMs > 0) {
-    try {
-      charge('直播时长', usedHours, '开播消耗（' + Math.max(1, usedMin) + ' 分钟）', '自动扣除');
-      chargeMsg = '本次消耗 ' + usedHours + ' 小时';
-    } catch (e) {
-      chargeMsg = '扣费失败：' + e.message;
+    // 按实际已用时长结算，但只扣到账面余额为止：超出的部分不再静默丢失，记进场次备注标「部分结算」。
+    // （旧逻辑余额不足时整笔扣费失败、余额原样可再花，等于超播免费。）
+    const balBefore = balanceOf('直播时长');
+    billedHours = Math.round(Math.min(usedHours, Math.max(0, balBefore)) * 100) / 100;
+    unpaidHours = Math.round((usedHours - billedHours) * 100) / 100;
+    if (billedHours > 0) {
+      charge('直播时长', billedHours, '开播消耗（' + Math.max(1, usedMin) + ' 分钟）', '自动扣除');
+      chargeMsg = '本次消耗 ' + billedHours + ' 小时';
+    }
+    if (unpaidHours > 0) {
+      chargeMsg += (chargeMsg ? '；' : '本场 ') + '剩余 ' + unpaidHours + ' 小时因余额不足未扣（已关播，实际已播 ' + usedHours + ' 小时）';
     }
   }
   if (!Array.isArray(DB.liveSessions)) DB.liveSessions = [];
@@ -1661,8 +1673,9 @@ function stopTaskInternal(t, nowMs, opts) {
     id: uid(), taskId: t.id, task: t.name, platform: t.platform || '',
     startedAt, endedAt: new Date(ts).toISOString(),
     billedMs: usedMs, minutes: Math.max(1, usedMin), hours: usedHours,
-    status: '已结算', peakSegment: (eng.computeState(t, ts).current || {}).name || '',
-    note: chargeMsg.startsWith('扣费失败') ? chargeMsg : '',
+    billedHours, unpaidHours,
+    status: unpaidHours > 0 ? '部分结算' : '已结算', peakSegment: (eng.computeState(t, ts).current || {}).name || '',
+    note: unpaidHours > 0 ? chargeMsg : '',
     createdAt: now(),
   };
   const rev = liveSchedule.buildSessionReview({
@@ -1711,6 +1724,18 @@ function runLiveSchedulerTick(nowMs) {
             stopTaskInternal(t, ts, { auto: true });
             dirty = true;
             actions++;
+          } catch (e) { /* ignore */ }
+        }
+        // 1.5) 时长余额耗尽自动关播：已播时长（暂停不计）顶到账面余额时关播结算，剩余不足部分记部分结算
+        if (ev.action !== 'stop' && (t.status === eng.STATUS.LIVE || t.status === eng.STATUS.PAUSED)) {
+          try {
+            const accruedMin = Math.round(eng.elapsedMs(t, ts) / 60000);
+            const accruedHours = Math.round((accruedMin / 60) * 100) / 100;
+            if (accruedHours > 0 && balanceOf('直播时长') <= accruedHours) {
+              stopTaskInternal(t, ts, { auto: true });
+              dirty = true;
+              actions++;
+            }
           } catch (e) { /* ignore */ }
         }
         // 2) 运行中或待开播任务的分时段话术策略切换
@@ -2211,10 +2236,11 @@ async function handleAction(action, p, req) {
       return { content: r.content, source: r.source, item, risk: audit, notice: live.riskReport(audit) };
     }
     case 'rewriteScript': {
-      charge('算力', 3, 'AI 话术改写', '文本生成');
       const src = String(p.content || '').trim();
       if (!src) throw new Error('请先粘贴或导入需要改写的话术');
       if (src.length > 20000) throw new Error('原话术过长，请控制在 20000 字以内');
+      // 先校验入参再扣费：空原文/超长直接报错，不白扣 3 算力
+      charge('算力', 3, 'AI 话术改写', '文本生成');
       const platform = String(p.platform || '通用').trim();
       const style = String(p.style || '自然口语').trim();
       const r = await ai.generate({
@@ -4831,7 +4857,10 @@ function currentBrand(req, opts) {
     const t = store.getTenant(o.tenantId);
     if (t && t.brandId) brandId = t.brandId;
   }
-  return brandLib.resolveBrand(brands, { brandId, code: o.code, host });
+  const brand = brandLib.resolveBrand(brands, { brandId, code: o.code, host });
+  // 默认品牌存量旧套餐（19.9/99/269/899 旧四档）自动迁到 ¥3/小时、月租 ¥150 新定价；
+  // OEM 自定义套餐与已改过价格/时长的默认套餐原样保留（effectivePackages 只换未改动旧四档）。
+  return Object.assign({}, brand, { packages: brandLib.effectivePackages(brand) });
 }
 
 function publicBaseUrl(req) {
@@ -6294,7 +6323,7 @@ if (p === '/api/pay/packages' && req.method === 'GET') {
         if (p === '/api/platform/overview' && req.method === 'GET') {
           if (!requirePerm(res, ctx, 'tenant.read')) return;
           const plat = withTenant(PLATFORM_TENANT, () => ({
-            brands: Array.isArray(DB.brands) && DB.brands.length ? JSON.parse(JSON.stringify(DB.brands)).map((b) => Object.assign({}, b, { supportContact: brandLib.cleanSupportContact(b.supportContact) })) : [brandLib.defaultBrand()],
+            brands: Array.isArray(DB.brands) && DB.brands.length ? JSON.parse(JSON.stringify(DB.brands)).map((b) => Object.assign({}, b, { supportContact: brandLib.cleanSupportContact(b.supportContact), supportQrUrl: brandLib.cleanSupportQrUrl(b.supportQrUrl), packages: brandLib.effectivePackages(b) })) : [brandLib.defaultBrand()],
             pay: payLib.describePay(DB.settings || {}),
           }));
           return json(res, 200, { code: 200, data: {
@@ -6910,7 +6939,7 @@ if (p === '/api/pay/packages' && req.method === 'GET') {
           if (!requirePerm(res, ctx, 'overview.view')) return;
           requirePlatform();
           const brands = withTenant(PLATFORM_TENANT, () => (Array.isArray(DB.brands) ? JSON.parse(JSON.stringify(DB.brands)) : []))
-            .map((b) => Object.assign({}, b, { supportContact: brandLib.cleanSupportContact(b.supportContact) }));
+            .map((b) => Object.assign({}, b, { supportContact: brandLib.cleanSupportContact(b.supportContact), supportQrUrl: brandLib.cleanSupportQrUrl(b.supportQrUrl), packages: brandLib.effectivePackages(b) }));
           return json(res, 200, { code: 200, data: { items: brands, defaultBrand: brandLib.defaultBrand() } });
         }
         if (p === '/api/platform/brands' && req.method === 'POST') {
