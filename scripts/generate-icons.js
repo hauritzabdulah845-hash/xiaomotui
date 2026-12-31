@@ -7,17 +7,19 @@
  * 生成各位置需要的尺寸。零第三方依赖，与本项目口径一致。
  *
  * 用法：
- *   node scripts/generate-icons.js            # 生成 public + Android 全部
+ *   node scripts/generate-icons.js            # 生成 public + Android + iOS 全部
  *   node scripts/generate-icons.js --public   # 只生成 public/（服务端启动用）
  *   node scripts/generate-icons.js --android  # 只生成 Android mipmap（APK 构建用）
+ *   node scripts/generate-icons.js --ios      # 只生成 iOS AppIcon（在 Mac 上打 iOS 包前手动跑一次）
  *   node scripts/generate-icons.js --force    # 忽略标记，强制重新生成
  *
  * 防重复覆盖：每个范围写一个标记文件（源图 sha256 + 文件清单），
  * 标记一致且文件齐全时直接跳过，不解码、不写盘。
  * 生成失败只抛错给调用方，服务端启动处已 try/catch，不拖垮服务。
  *
- * 限制：iOS 图标（mobile/ios/.../icon-1024.png）没有构建/启动生成时机，
- * 本方案覆盖不了，仍是旧图；需日后用真文件替换（见 PR 说明）。
+ * iOS 图标（mobile/ios/.../icon-1024.png）已纳入本生成器（ios 范围）：仓库里直接提交
+ * 生成好的 icon-1024.png，Xcode 不需要任何生成步骤即可用上新图；若二进制在传输中丢失，
+ * 在 Mac 上跑一次 `node scripts/generate-icons.js --ios` 即可恢复。
  */
 'use strict';
 const fs = require('fs');
@@ -4954,9 +4956,16 @@ function androidTargets() {
   list.push([`${base}/mipmap-xxxhdpi/ic_launcher_foreground.png`, s => encodePng(padded(s, 432, 0.75))]);
   return list;
 }
+function iosTargets() {
+  // 源图本身即 1024×1024 满版不透明，iOS AppIcon 直接用原尺寸（不裁圆角、不加安全区收边）
+  return [
+    ['mobile/ios/ZhixunLiveCloud/Assets.xcassets/AppIcon.appiconset/icon-1024.png', s => encodePng(resize(s, 1024))],
+  ];
+}
 const SCOPES = {
   public: { targets: publicTargets, marker: 'public/.icon-generated.json' },
   android: { targets: androidTargets, marker: 'mobile/android/app/src/main/res/.icon-generated.json' },
+  ios: { targets: iosTargets, marker: 'mobile/ios/.icon-generated.json' },
 };
 
 function sha256(buf) {
@@ -5009,8 +5018,8 @@ function ensureIcons(rootDir, scope, opts = {}) {
 if (require.main === module) {
   const args = process.argv.slice(2);
   const force = args.includes('--force');
-  const scopes = args.includes('--public') ? ['public']
-    : args.includes('--android') ? ['android'] : ['public', 'android'];
+  const specific = ['public', 'android', 'ios'].filter((s) => args.includes('--' + s));
+  const scopes = specific.length ? specific : ['public', 'android', 'ios'];
   const rootDir = path.join(__dirname, '..');
   for (const scope of scopes) {
     const r = ensureIcons(rootDir, scope, { force });

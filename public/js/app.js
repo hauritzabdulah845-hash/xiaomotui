@@ -39,9 +39,12 @@ function applyBrandTheme(b) {
   if (BRAND.name) {
     document.title = BRAND.name + ' · AI 直播语音中控';
     const logoB = document.querySelector('.sidebar .logo b');
-    const logoS = document.querySelector('.sidebar .logo span');
+    // slogan 在 .logo-text 内的 span 里；不要选到 .logo-mark（图标），否则 textContent 会把 LOGO 图冲掉
+    const logoS = document.querySelector('.sidebar .logo-text > span');
+    const logoImg = document.querySelector('.sidebar .logo-img');
     if (logoB) logoB.textContent = BRAND.name;
     if (logoS) logoS.textContent = BRAND.slogan || 'AI 直播语音中控';
+    if (logoImg && BRAND.logoUrl) logoImg.src = BRAND.logoUrl;
   }
 }
 async function loadPublicBrand() {
@@ -372,6 +375,7 @@ function renderLogin() {
     const noticeBar = (BRAND && BRAND.notice)
       ? '<div class="tip" style="margin-bottom:10px">📢 ' + esc(BRAND.notice) + '</div>' : '';
     $('#loginRoot').innerHTML = '<div class="login-page"><div class="login-card">' +
+      '<img class="login-logo" src="' + esc((BRAND && BRAND.logoUrl) || '/img/logo.png') + '" alt="">' +
       '<h1>' + esc(bName) + '</h1><p>' + esc(bSlogan) + '</p>' + maintBar + noticeBar +
       '<div class="login-tabs"><button data-tab="login" class="' + (tab === 'login' ? 'on' : '') + '">登录</button>' +
       (regOpen ? '<button data-tab="reg" class="' + (tab === 'reg' ? 'on' : '') + '">免费开通</button>' : '') + '</div>' +
@@ -4323,7 +4327,7 @@ function openBrandModal(existing) {
     F('primaryColor', '主色调 Hex（如 #2f6bff）'),
     F('heroImageUrl', 'H5 首页主视觉图 URL（选填，留空用默认图）', 'text', [], true),
     F('supportContact', '客服联系方式（必填真实电话/微信，商家登录页/充值/下载页显示；留空则不显示）'),
-    F('supportQrUrl', '客户专员二维码图片 URL（选填，留空按联系方式自动生码）', 'text', [], true),
+    F('supportQrUrl', '客户专员二维码图片 URL（留空使用平台默认微信二维码，填自己的合法图片 URL 可覆盖）', 'text', [], true),
     F('trialDays', '新用户试用天数', 'number'),
     F('trialHours', '新用户赠送直播时长(小时)', 'number'),
     F('trialChars', '新用户赠送合成字数', 'number'),

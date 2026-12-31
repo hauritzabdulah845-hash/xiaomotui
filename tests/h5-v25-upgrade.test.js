@@ -2,7 +2,7 @@
  * H5 v2.5 极简升级与算力直购永久直播位回归测试（2026-12-07）
  *
  * 覆盖：
- *  1. lib/brand.js: supportQrUrl 默认空、safeUrl 过滤非法协议、publicBrandView 下发
+ *  1. lib/brand.js: supportQrUrl 默认平台微信二维码、safeUrl 过滤非法协议、publicBrandView 下发
  *  2. lib/schema.js: liveSeats.fields.permanent 为 bool
  *  3. 集成：bootstrap.__ctx.seatPrice === 500
  *  4. 集成：purchaseLiveSeat 单个/批量扣算力、自动顺延命名、永久激活字段、流水写入、activateSeat 幂等
@@ -27,9 +27,9 @@ const schemaLib = require(path.join(ROOT, 'lib/schema.js'));
 
 /* -------------------- 1. 单元测试 -------------------- */
 
-test('品牌 supportQrUrl：默认空、相对路径与 https 可存、非法协议清空', () => {
+test('品牌 supportQrUrl：默认平台微信二维码、相对路径与 https 可存、非法协议落默认图', () => {
   const d = brandLib.defaultBrand();
-  assert.equal(d.supportQrUrl, '');
+  assert.equal(d.supportQrUrl, '/img/support-qr.png');
 
   const bRel = brandLib.normalizeBrand({ supportQrUrl: '/img/support-qr.png' }, d);
   assert.equal(bRel.supportQrUrl, '/img/support-qr.png');
@@ -38,7 +38,7 @@ test('品牌 supportQrUrl：默认空、相对路径与 https 可存、非法协
   assert.equal(bHttps.supportQrUrl, 'https://cdn.example.com/qr.webp');
 
   const bBad = brandLib.normalizeBrand({ supportQrUrl: 'javascript:alert(1)' }, d);
-  assert.equal(bBad.supportQrUrl, '');
+  assert.equal(bBad.supportQrUrl, '/img/support-qr.png');
 
   const pub = brandLib.publicBrandView(bHttps);
   assert.equal(pub.supportQrUrl, 'https://cdn.example.com/qr.webp');
@@ -225,7 +225,7 @@ test('集成：bootstrap 下发 seatPrice=500 与 supportQrUrl 字段', async ()
   assert.equal(boot.j.code, 200);
   assert.equal(boot.data.__ctx.seatPrice, 500);
   assert.ok('supportQrUrl' in boot.data.__ctx.brand);
-  assert.equal(boot.data.__ctx.brand.supportQrUrl, '');
+  assert.equal(boot.data.__ctx.brand.supportQrUrl, '/img/support-qr.png');
   assert.equal(boot.data.__ctx.balances['算力'], 50, '试用新企业初始应有 50 算力（只够克隆 1 个音色）');
   assert.equal((boot.data.liveSeats || []).length, 1, '试用新企业应自带 1 个直播位');
   assert.equal(boot.data.liveSeats[0].status, '已激活', '试用直播位开箱已激活');
@@ -341,7 +341,7 @@ test('集成：OEM 品牌接口保存与更新 supportQrUrl 并经 /api/brand �
   const pub2 = await req('/api/brand?brand=oemqrtest');
   assert.equal(pub2.data.supportQrUrl, '/img/kf-qr.webp');
 
-  // PATCH 非法协议被 safeUrl 过滤清空
+  // PATCH 非法协议被 safeUrl 过滤后落平台默认微信二维码
   const patchBad = await req('/api/platform/brands/' + encodeURIComponent(brandId), {
     method: 'PATCH',
     token: adminToken,
@@ -349,5 +349,5 @@ test('集成：OEM 品牌接口保存与更新 supportQrUrl 并经 /api/brand �
   });
   assert.equal(patchBad.j.code, 200);
   const pub3 = await req('/api/brand?brand=oemqrtest');
-  assert.equal(pub3.data.supportQrUrl, '');
+  assert.equal(pub3.data.supportQrUrl, '/img/support-qr.png');
 });

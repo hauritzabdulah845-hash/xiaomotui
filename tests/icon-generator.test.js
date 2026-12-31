@@ -1,7 +1,7 @@
 'use strict';
 /**
  * 新图标生成器回归测试（B 方案：文本内嵌 base64，运行时/构建时生成）
- * 覆盖：public/Android 全部目标生成、尺寸正确、round 圆角透明、
+ * 覆盖：public/Android/iOS 全部目标生成、尺寸正确、round 圆角透明、
  * favicon.ico 结构、标记防重复覆盖、删文件后自动补生成。
  * 运行：node --test tests/icon-generator.test.js
  */
@@ -88,6 +88,18 @@ test('文件被 git reset 还原成旧图（内容变化）时标记不能跳过
   assert.equal(gen.ensureIcons(root, 'public').skipped, false, '旧格式标记不再信任');
 });
 
+test('iOS 范围生成 AppIcon 1024：源图原尺寸，且与 public/icon.png 同图', () => {
+  const root = tmpRoot();
+  const r = gen.ensureIcons(root, 'ios');
+  assert.equal(r.written, 1);
+  const iosPath = path.join(root, 'mobile/ios/ZhixunLiveCloud/Assets.xcassets/AppIcon.appiconset/icon-1024.png');
+  assert.deepEqual(pngSize(fs.readFileSync(iosPath)), [1024, 1024]);
+  // 与 public icon.png（同为 1024 生成）字节一致：证明三端用的是同一张定稿图标
+  const r2 = gen.ensureIcons(root, 'public');
+  assert.equal(r2.written, 10);
+  assert.deepEqual(fs.readFileSync(iosPath), fs.readFileSync(path.join(root, 'public/icon.png')));
+});
+
 test('未知范围抛错（服务端启动处靠 try/catch 兜底）', () => {
-  assert.throws(() => gen.ensureIcons(tmpRoot(), 'ios'), /未知图标范围/);
+  assert.throws(() => gen.ensureIcons(tmpRoot(), 'nope-unknown-scope'), /未知图标范围/);
 });
