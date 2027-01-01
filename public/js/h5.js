@@ -2738,6 +2738,7 @@
             const r = await api('/api/barrage/start', 'POST', { taskId: task.id, shareUrl, mode: reqMode });
             box.style.display = 'block';
             box.innerHTML = `已启动：<b>${esc(r.platformName)}</b>（<code>${esc(r.mode)}</code> · 状态 <b>${esc(r.status)}</b>）`
+              + (r.notice ? `<br><span style="color:#fbbf24">${esc(r.notice)}</span>` : '')
               + (r.lastError ? `<br><span style="color:#fca5a5">${esc(r.lastError)}</span>` : '')
               + (r.extensionZipUrl ? `<br><a href="${esc(r.extensionZipUrl)}" target="_blank" style="color:var(--brand-2)">下载 Chrome/Edge 扩展包(推荐/防CSP)</a>` : '')
               + (r.companionUrl ? `<br><a href="${esc(r.companionUrl)}" target="_blank" style="color:var(--brand-2)">安装浏览器弹幕伴侣脚本 (v2.0 智能选区)</a>` : '');

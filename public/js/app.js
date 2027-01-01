@@ -2103,6 +2103,7 @@ function openBarrageConnectModal(taskId) {
           });
           const box = $('#bcResult'); box.style.display = 'block';
           box.innerHTML = '<div>状态：<b>' + esc(r.status) + '</b>（模式 <code>' + esc(r.mode) + '</code>' + (r.lastError ? ' · ' + esc(r.lastError) : '') + '）</div>' +
+            (r.notice ? '<div style="margin-top:6px;color:#b45309">' + esc(r.notice) + '</div>' : '') +
             '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">' +
               (r.extensionZipUrl ? '<a class="btn primary" href="' + esc(r.extensionZipUrl) + '" target="_blank" rel="noopener">📦 下载 Chrome/Edge 扩展包 (免油猴/防CSP)</a>' : '') +
               '<a class="btn" href="' + esc(r.companionUrl) + '" target="_blank" rel="noopener">下载 Tampermonkey 脚本 (v2.0 智能选区)</a>' +

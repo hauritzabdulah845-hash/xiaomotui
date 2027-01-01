@@ -6223,17 +6223,23 @@ if (p === '/api/pay/packages' && req.method === 'GET') {
             return json(res, 400, { code: 400, msg: '请先粘贴直播间链接或分享口令，空链接不能启动弹幕采集' });
           }
           const st = DB.settings || {};
-          const sess = await barrageHub.startCollector({
-            tenantId: ctx.dataTenant,
-            taskId,
-            platform: data.platform || task.platform || 'douyin',
-            roomId: data.roomId || '',
-            shareUrl: data.shareUrl || data.url || '',
-            mode: data.mode || 'auto',
-            signApiUrl: st.barrageSignApiUrl || '',
-            signApiKey: st.barrageSignApiKey || '',
-            biliCookie: st.barrageBiliCookie || '',
-          });
+          let sess;
+          try {
+            sess = await barrageHub.startCollector({
+              tenantId: ctx.dataTenant,
+              taskId,
+              platform: data.platform || task.platform || 'douyin',
+              roomId: data.roomId || '',
+              shareUrl: data.shareUrl || data.url || '',
+              mode: data.mode || 'auto',
+              signApiUrl: st.barrageSignApiUrl || '',
+              signApiKey: st.barrageSignApiKey || '',
+              biliCookie: st.barrageBiliCookie || '',
+            });
+          } catch (e) {
+            if (e && e.statusCode === 400) return json(res, 400, { code: 400, msg: e.message });
+            throw e;
+          }
           const tok = barrageToken(ctx.dataTenant, taskId);
           const base = publicBaseUrl(req);
           store.audit(ctx, 'AI直播', '启动弹幕直连', taskId, `${sess.platform}:${sess.mode}`, ctx.ip);

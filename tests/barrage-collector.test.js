@@ -268,3 +268,46 @@ test('6. BarrageHub WS 断线自动重连、Cookie 透传与手动停止取消�
   hub.stopCollector('task_bili');
   assert.equal(hub.get('task_bili').status, 'stopped');
 });
+
+test('7. 模式/链接校验：选错模式、坏链接、空链接当场报错，抖音自动无签名明示降级通道', async () => {
+  const hub = bc.createBarrageHub({ onEvent: async () => ({ ok: true }) });
+
+  // 坏链接：未知平台域名不再默认当抖音
+  assert.equal(bc.parseShareUrl('https://example.com/live/123456').ok, false);
+  // 无房间号
+  assert.equal(bc.parseShareUrl('https://live.douyin.com/').ok, false);
+
+  // 空链接
+  await assert.rejects(
+    hub.startCollector({ tenantId: 't', taskId: 'bad1', shareUrl: '', mode: 'auto' }),
+    /空链接不能启动/);
+  // 坏链接
+  await assert.rejects(
+    hub.startCollector({ tenantId: 't', taskId: 'bad2', shareUrl: 'https://example.com/live/123456', mode: 'auto' }),
+    /不是支持的直播平台/);
+  // 选错模式：抖音链接选 B站模式 / 快手链接选抖音模式 / B站链接选抖音模式
+  await assert.rejects(
+    hub.startCollector({ tenantId: 't', taskId: 'bad3', shareUrl: 'https://live.douyin.com/123456789', mode: 'native-ws' }),
+    /B站贴链接采集.*抖音|改选/);
+  await assert.rejects(
+    hub.startCollector({ tenantId: 't', taskId: 'bad4', shareUrl: 'https://live.kuaishou.com/u/host1', mode: 'sign-wss' }),
+    /抖音填链接采集.*改选/);
+  await assert.rejects(
+    hub.startCollector({ tenantId: 't', taskId: 'bad5', shareUrl: 'https://live.bilibili.com/21452505', mode: 'sign-wss' }),
+    /改选/);
+  // 无效模式
+  await assert.rejects(
+    hub.startCollector({ tenantId: 't', taskId: 'bad6', shareUrl: 'https://live.douyin.com/123456789', mode: 'whatever' }),
+    /采集模式无效/);
+
+  // 抖音自动 + 无签名配置：不静默降级，notice 明说等待 APP 壳内直连/电脑伴侣
+  const sess = await hub.startCollector({
+    tenantId: 't', taskId: 'dy_auto', shareUrl: 'https://live.douyin.com/123456789', mode: 'auto',
+  });
+  assert.equal(sess.platform, 'douyin');
+  assert.equal(sess.mode, 'companion');
+  assert.equal(sess.status, 'waiting');
+  assert.match(sess.notice, /未配置签名服务/);
+  assert.match(sess.notice, /已采条数大于 0 才算接通/);
+  hub.stopCollector('dy_auto');
+});
