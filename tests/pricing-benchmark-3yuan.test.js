@@ -27,11 +27,15 @@ const oldFullPackages = () => brandLib.DEFAULT_PACKAGES.map((p) => {
 
 /* -------------------- 纯函数口径 -------------------- */
 
-test('月租不含时长：月租包 ¥150/0 小时/0 字，其余时长档 priceYuan = liveHours × 3', () => {
+test('租金不含时长：月/季/年租金档 0 小时/0 字，体验时长档 priceYuan = liveHours × 3', () => {
   assert.equal(brandLib.DEFAULT_PACKAGES.length, 4);
   for (const p of brandLib.DEFAULT_PACKAGES) {
-    if (p.id === 'pkg_month_std') continue;
-    assert.equal(p.priceYuan, p.liveHours * 3, p.id + ' 应为 ¥3/小时');
+    if (p.id === 'pkg_trial_plus') {
+      assert.equal(p.priceYuan, p.liveHours * 3, p.id + ' 应为 ¥3/小时');
+    } else {
+      assert.equal(p.liveHours, 0, p.id + ' 租金档不含直播时长');
+      assert.equal(p.ttsChars, 0, p.id + ' 租金档不含字数');
+    }
   }
   const month = brandLib.DEFAULT_PACKAGES.find((p) => p.id === 'pkg_month_std');
   assert.equal(month.priceYuan, 150, '月租 ¥150');
@@ -116,6 +120,20 @@ test('存量迁移：上一版默认四档（月度包含 50 小时、赠 200）
   assert.equal(migrated[1].liveHours, 0, '存量含 50 小时的月度包应自动迁到月租不含时长');
   assert.equal(migrated[1].ttsChars, 0);
   assert.equal(migrated[1].compute, 200);
+});
+
+test('存量迁移：上一版默认四档（季/年含时长）未改动 → 迁到租金不含时长', () => {
+  const previous3 = brandLib.DEFAULT_PACKAGES.map((p) => {
+    const prev = brandLib.PREVIOUS3_DEFAULT_PACKAGES.find((x) => x.id === p.id);
+    return Object.assign({}, p, prev);
+  });
+  assert.equal(previous3[2].liveHours, 150);
+  assert.equal(previous3[3].liveHours, 600);
+  const migrated = brandLib.effectivePackages({
+    id: 'brand_default', code: 'default', packages: previous3,
+  });
+  assert.deepEqual(migrated.map((p) => p.liveHours), [20, 0, 0, 0]);
+  assert.deepEqual(migrated.map((p) => p.priceYuan), [60, 150, 450, 1800]);
 });
 
 test('存量迁移：normalizeBrand 保存旧四档（默认品牌）落库为新定价', () => {
@@ -206,8 +224,10 @@ test('集成：套餐目录 ¥150 月租（0 时长）可售，四档 purchasabl
   assert.equal(pay.data.packages.length, 4);
   for (const p of pay.data.packages) {
     assert.equal(p.purchasable, true, p.id + ' 应可购买：' + JSON.stringify(p));
-    if (p.id !== 'pkg_month_std') {
+    if (p.id === 'pkg_trial_plus') {
       assert.equal(p.priceYuan, p.liveHours * 3, p.id + ' 单价应为 ¥3/小时');
+    } else {
+      assert.equal(p.liveHours, 0, p.id + ' 租金档不含时长');
     }
   }
   const month = pay.data.packages.find((p) => p.id === 'pkg_month_std');
