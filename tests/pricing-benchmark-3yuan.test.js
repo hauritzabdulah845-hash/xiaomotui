@@ -1,7 +1,7 @@
 'use strict';
 /**
- * 定价基准回归（老板口径：直播时长 ¥3/小时、月租 ¥150）：
- * 1. 纯函数：DEFAULT_PACKAGES 四档统一 ¥3/小时，月度包 ¥150/50 小时，字数与时长自洽，
+ * 定价基准回归（老板口径：月租 ¥150 不含时长，直播时长 ¥3/小时另购）：
+ * 1. 纯函数：时长档统一 ¥3/小时，月租包 ¥150/0 小时/0 字，字数与时长自洽，
  *    saleSafety（10% 毛利下限）放行；旧四档（19.9/99/269/899）只在默认品牌未改动时自动迁移，
  *    OEM 自定义套餐不覆盖。
  * 2. 集成：真实 server —— 套餐目录 purchasable、手动关播按分钟扣到账面、余额耗尽自动关播并部分结算、
@@ -27,16 +27,18 @@ const oldFullPackages = () => brandLib.DEFAULT_PACKAGES.map((p) => {
 
 /* -------------------- 纯函数口径 -------------------- */
 
-test('¥3/小时：四档套餐 priceYuan = liveHours × 3，月度包 ¥150/50 小时', () => {
+test('月租不含时长：月租包 ¥150/0 小时/0 字，其余时长档 priceYuan = liveHours × 3', () => {
   assert.equal(brandLib.DEFAULT_PACKAGES.length, 4);
   for (const p of brandLib.DEFAULT_PACKAGES) {
+    if (p.id === 'pkg_month_std') continue;
     assert.equal(p.priceYuan, p.liveHours * 3, p.id + ' 应为 ¥3/小时');
   }
   const month = brandLib.DEFAULT_PACKAGES.find((p) => p.id === 'pkg_month_std');
   assert.equal(month.priceYuan, 150, '月租 ¥150');
-  assert.equal(month.liveHours, 50, '150 ÷ 3 = 50 小时');
+  assert.equal(month.liveHours, 0, '月租不含直播时长（2027-01-01 老板确认）');
+  assert.equal(month.ttsChars, 0, '字数随时长，月租不含字数');
   assert.equal(month.days, 30);
-  assert.equal(month.compute, 200, '月度包赠送算力 200（2027-01-01 由 800 改，防攒下 500 算力永久直播位）');
+  assert.equal(month.compute, 200, '月租随赠算力 200（2027-01-01 由 800 改，防攒下 500 算力永久直播位）');
 });
 
 test('字数自洽：每档含字数 ≥ 时长 × 12240 字/小时，播满不先撞字数上限', () => {
@@ -47,18 +49,16 @@ test('字数自洽：每档含字数 ≥ 时长 × 12240 字/小时，播满不�
   }
 });
 
-test('售卖审核：四档全部通过 saleSafety（¥150 档最坏成本 ¥129.90、10% 毛利下限放行）', () => {
+test('售卖审核：四档全部通过 saleSafety（月租档 0 时长 0 字、成本 0）', () => {
   for (const p of brandLib.DEFAULT_PACKAGES) {
     const s = pricing.saleSafety(p);
     assert.equal(s.ok, true, p.id + ' 应可售：' + JSON.stringify(s));
   }
   const month = brandLib.DEFAULT_PACKAGES.find((p) => p.id === 'pkg_month_std');
   const s = pricing.saleSafety(month);
-  assert.equal(s.cost, 129.9, '50 小时最坏成本（字数×2 计费 + 服务器摊销）');
+  assert.equal(s.cost, 0, '月租不含时长/字数，最坏成本为 0');
   assert.ok(s.minimumPrice <= 150, '最低售价应不高于 ¥150：' + s.minimumPrice);
   assert.equal(s.minMargin, 0.1);
-  // 25% 严门槛下 ¥150 本就会被拦（老板确认价），钉住门槛已按确认口径下调而不是误改回 25%
-  assert.equal(pricing.saleSafety(month, { minMargin: 0.25 }).ok, false);
   // 明显亏本价仍然拦得住
   assert.equal(pricing.saleSafety({ priceYuan: 100, liveHours: 50, ttsChars: 612000 }).ok, false);
 });
@@ -103,12 +103,27 @@ test('存量迁移：上一版默认四档（月度包赠 800 算力）未改动
   assert.equal(kept[1].compute, 500, '人工改过的算力必须保留');
 });
 
+test('存量迁移：上一版默认四档（月度包含 50 小时、赠 200）未改动 → 迁到月租 0 时长', () => {
+  const previous2 = brandLib.DEFAULT_PACKAGES.map((p) => {
+    const prev = brandLib.PREVIOUS2_DEFAULT_PACKAGES.find((x) => x.id === p.id);
+    return Object.assign({}, p, prev);
+  });
+  assert.equal(previous2[1].liveHours, 50);
+  const migrated = brandLib.effectivePackages({
+    id: 'brand_default', code: 'default', packages: previous2,
+  });
+  assert.equal(migrated[1].priceYuan, 150);
+  assert.equal(migrated[1].liveHours, 0, '存量含 50 小时的月度包应自动迁到月租不含时长');
+  assert.equal(migrated[1].ttsChars, 0);
+  assert.equal(migrated[1].compute, 200);
+});
+
 test('存量迁移：normalizeBrand 保存旧四档（默认品牌）落库为新定价', () => {
   const saved = brandLib.normalizeBrand({
     id: 'brand_default', code: 'default', name: '智讯云播', packages: oldFullPackages(),
   });
   assert.equal(saved.packages[1].priceYuan, 150);
-  assert.equal(saved.packages[1].liveHours, 50);
+  assert.equal(saved.packages[1].liveHours, 0, '月租不含时长，迁移后 0 小时');
 
   const storedOld = Object.assign({}, brandLib.defaultBrand(), { packages: oldFullPackages() });
   const resaved = brandLib.normalizeBrand({}, storedOld);
@@ -185,17 +200,20 @@ test.after(() => {
   if (dataDir) fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
-test('集成：套餐目录 ¥150 月租可售，四档 purchasable 且单价 ¥3/小时', async () => {
+test('集成：套餐目录 ¥150 月租（0 时长）可售，四档 purchasable，时长档单价 ¥3/小时', async () => {
   const pay = await req('/api/pay/packages', { token: tenantToken });
   assert.equal(pay.j.code, 200, JSON.stringify(pay.j));
   assert.equal(pay.data.packages.length, 4);
   for (const p of pay.data.packages) {
     assert.equal(p.purchasable, true, p.id + ' 应可购买：' + JSON.stringify(p));
-    assert.equal(p.priceYuan, p.liveHours * 3, p.id + ' 单价应为 ¥3/小时');
+    if (p.id !== 'pkg_month_std') {
+      assert.equal(p.priceYuan, p.liveHours * 3, p.id + ' 单价应为 ¥3/小时');
+    }
   }
   const month = pay.data.packages.find((p) => p.id === 'pkg_month_std');
   assert.equal(month.priceYuan, 150);
-  assert.equal(month.liveHours, 50);
+  assert.equal(month.liveHours, 0, '月租不含时长');
+  assert.equal(month.ttsChars, 0);
 
   const brand = await req('/api/brand');
   assert.equal(brand.data.packages[1].priceYuan, 150, '公开品牌视图月租同样 ¥150');
