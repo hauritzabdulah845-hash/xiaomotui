@@ -36,6 +36,7 @@ test('¥3/小时：四档套餐 priceYuan = liveHours × 3，月度包 ¥150/50 
   assert.equal(month.priceYuan, 150, '月租 ¥150');
   assert.equal(month.liveHours, 50, '150 ÷ 3 = 50 小时');
   assert.equal(month.days, 30);
+  assert.equal(month.compute, 200, '月度包赠送算力 200（2027-01-01 由 800 改，防攒下 500 算力永久直播位）');
 });
 
 test('字数自洽：每档含字数 ≥ 时长 × 12240 字/小时，播满不先撞字数上限', () => {
@@ -83,6 +84,23 @@ test('存量迁移：默认品牌旧四档未改动 → 自动迁到新定价；
 
   const view = brandLib.publicBrandView({ id: 'brand_default', code: 'default', name: '智讯云播', packages: oldFullPackages() });
   assert.equal(view.packages[1].priceYuan, 150, 'publicBrandView 同样迁移，下发口径一致');
+});
+
+test('存量迁移：上一版默认四档（月度包赠 800 算力）未改动 → 迁到赠 200；改过算力不覆盖', () => {
+  const previous = brandLib.DEFAULT_PACKAGES.map((p) => {
+    const prev = brandLib.PREVIOUS_DEFAULT_PACKAGES.find((x) => x.id === p.id);
+    return Object.assign({}, p, prev);
+  });
+  assert.equal(previous[1].compute, 800);
+  const migrated = brandLib.effectivePackages({
+    id: 'brand_default', code: 'default', packages: previous,
+  });
+  assert.equal(migrated[1].compute, 200, '存量月度包 800 算力应自动迁到 200');
+  assert.deepEqual(migrated.map((p) => p.compute), [200, 200, 2500, 10000]);
+
+  const customized = previous.map((p, i) => (i === 1 ? Object.assign({}, p, { compute: 500 }) : p));
+  const kept = brandLib.effectivePackages({ id: 'brand_default', code: 'default', packages: customized });
+  assert.equal(kept[1].compute, 500, '人工改过的算力必须保留');
 });
 
 test('存量迁移：normalizeBrand 保存旧四档（默认品牌）落库为新定价', () => {
